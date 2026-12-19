@@ -74,6 +74,10 @@ def _forms_match(query_word: str, text_word: str) -> bool:
         return True
     if len(left) >= 4 and right.startswith(left):
         return True
+    from govorilka import words  # отложенный импорт: словарь грузится, только когда понадобился
+
+    if words.normal(query_word) == words.normal(text_word):  # «людей» и «человека» сходятся по словарю
+        return True
     return len(right) >= 4 and left.startswith(right)
 
 

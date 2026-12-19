@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from govorilka import glossary, lexicon, textclean
+from govorilka import glossary, lexicon, textclean, words
 
 log = logging.getLogger(__name__)
 
@@ -74,6 +74,7 @@ class Transcript:
             text = textclean.clean(utterance.text)
             text = lexicon.correct(text, [*self.aliases.values(), *self.names])
             text = glossary.correct(text)
+            text = words.correct(text)  # осечки распознавания поправляются по словарю русского языка
             if text != utterance.text:
                 utterance = replace(utterance, text=text)
             self._items = sorted([*self._items, utterance], key=lambda u: u.start)

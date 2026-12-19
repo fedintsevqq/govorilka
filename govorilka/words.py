@@ -1,0 +1,137 @@
+"""Словарь русского языка: три миллиона словоформ — что настоящее слово, а что осечка распознавания.
+
+Источник — морфологический словарь OpenCorpora (pymorphy3-dicts-ru, CC BY-SA; см. THIRD_PARTY_NOTICES.md).
+Данные лежат в govorilka/data/morph, грузятся один раз при первом обращении: около 0,03 с и 30 МБ памяти.
+
+Что даёт:
+- known: есть ли слово в языке («света» — есть, «марына» — нет);
+- correction: осечку распознавания («марына», «олга») поправляем на настоящее слово — с той же первой
+  буквой и одной правкой. Если кандидатов несколько, выбираем осмысленный: имя из списка имён или
+  самую вероятную по звучанию замену (ы/и, о/а — распознавание их путает чаще всего);
+- normal: нормальная форма слова («встречами» → «встреча») — для поиска по формам слов.
+"""
+
+from __future__ import annotations
+
+import logging
+from functools import lru_cache
+
+from govorilka.config import PACKAGE_DIR
+
+log = logging.getLogger(__name__)
+
+MORPH_DIR = PACKAGE_DIR / "data" / "morph"
+
+_CYRILLIC = "абвгдеёжзийклмнопрстуфхцчшщъыьэюя"
+_ALPHABET = _CYRILLIC + _CYRILLIC.upper()
+MIN_LEN = 4  # короткие слова не трогаем: «уд», «сад» править нельзя
+
+# Замены, которые распознавание путает чаще всего: безударные о/а, ы/и после согласных, е/и/я.
+_CONFUSABLE = {frozenset(pair) for pair in (("ы", "и"), ("о", "а"), ("е", "и"), ("е", "я"), ("а", "я"), ("у", "ю"), ("э", "е"), ("ё", "е"))}
+
+_morph = None
+
+
+def _analyzer():
+    global _morph
+    if _morph is None:
+        import pymorphy3  # тяжёлый импорт: грузим, только когда словарь понадобился
+
+        try:
+            _morph = pymorphy3.MorphAnalyzer(path=str(MORPH_DIR))
+        except Exception as exc:  # noqa: BLE001 — без словаря работаем как раньше, просто без правок
+            log.error("Словарь русского языка не загрузился: %s", exc)
+            _morph = False
+    return _morph or None
+
+
+def known(word: str) -> bool:
+    """Есть ли слово в языке. Заглавные буквы не важны: «Ольге» — да, «марына» — нет."""
+    morph = _analyzer()
+    if morph is None or len(word) < 2:
+        return False
+    return morph.word_is_known(word)
+
+
+@lru_cache(maxsize=100_000)
+def normal(word: str) -> str:
+    """Нормальная форма слова: «встречами» → «встреча». Незнакомые слова остаются как есть."""
+    morph = _analyzer()
+    if morph is None or len(word) < 2:
+        return word.lower()
+    try:
+        return morph.parse(word)[0].normal_form
+    except Exception:  # noqa: BLE001 — сломанное слово не должно ломать поиск
+        return word.lower()
+
+
+def _edits(word: str) -> list[tuple[str, frozenset[str]]]:
+    """Слова в одной правке от данного и что в ней поменялось: буква → буква (или вставка/удаление)."""
+    out: list[tuple[str, frozenset[str]]] = []
+    for i in range(len(word)):
+        for c in _CYRILLIC:
+            if c != word[i]:
+                out.append((word[:i] + c + word[i + 1:], frozenset((word[i], c))))  # замена буквы
+            out.append((word[:i] + c + word[i:], frozenset((c,))))  # пропущена буква
+        if i + 1 < len(word) and word[i] != word[i + 1]:
+            swapped = word[:i] + word[i + 1] + word[i] + word[i + 2:]
+            out.append((swapped, frozenset((word[i], word[i + 1]))))  # буквы перепутаны местами
+        out.append((word[:i] + word[i + 1:], frozenset((word[i],))))  # лишняя буква
+    for c in _CYRILLIC:
+        out.append((word + c, frozenset((c,))))  # пропущена последняя буква
+    return out
+
+
+def _fits_case(candidate: str, word: str) -> str:
+    return candidate.capitalize() if word[:1].isupper() else candidate
+
+
+def correction(word: str) -> str | None:
+    """Правка осечки распознавания на ближайшее настоящее слово. Не уверены — возвращаем None.
+
+    Берём только слова с той же первой буквой и одной правкой. Из нескольких кандидатов: имя из
+    списка имён — главный; иначе — единственный кандидат; иначе — единственная правдоподобная
+    по звучанию замена. Остальное не трогаем: лучше осечка, чем выдуманное слово.
+    """
+    morph = _analyzer()
+    if morph is None or len(word) < MIN_LEN or not all(c in _ALPHABET for c in word):
+        return None
+    low = word.lower()
+    if morph.word_is_known(low):
+        return None
+    candidates: dict[str, frozenset[str]] = {}
+    for cand, edit in _edits(low):
+        if cand[0] != low[0] or not morph.word_is_known(cand):
+            continue
+        candidates.setdefault(cand, edit)
+    if not candidates:
+        return None
+    from govorilka.names import known_name  # отложенный импорт: names → transcript → words
+
+    named = [cand for cand in candidates if known_name(cand.capitalize())]
+    if word[:1].isupper() and len(named) == 1:  # имя с заглавной — почти наверняка это оно
+        return _fits_case(named[0], word)
+    if len(candidates) == 1:
+        return _fits_case(next(iter(candidates)), word)
+    confusable = [
+        cand for cand, edit in candidates.items()
+        if (len(edit) == 2 and frozenset(edit) in _CONFUSABLE) or edit <= {"ь", "ъ"}  # олга → ольга
+    ]
+    if len(confusable) == 1:
+        return _fits_case(confusable[0], word)
+    return None
+
+
+def correct(text: str) -> str:
+    """Правит осечки распознавания в тексте. Настоящие слова и незнакомые термины не трогает."""
+    import re
+
+    out = text
+    for match in reversed(list(re.finditer(r"[а-яёa-z]+", text, re.IGNORECASE))):
+        token = match.group(0)
+        if len(token) < MIN_LEN:
+            continue
+        fixed = correction(token)
+        if fixed and fixed != token:
+            out = out[: match.start()] + fixed + out[match.end():]
+    return out
