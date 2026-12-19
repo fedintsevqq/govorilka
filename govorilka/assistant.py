@@ -30,7 +30,7 @@ from govorilka import net
 
 log = logging.getLogger(__name__)
 
-CONTEXT_LINES = 40  # сколько последних реплик видит модель: хватает на тему разговора и не тормозит
+CONTEXT_LINES = 15  # сколько последних реплик видит модель: хватает на тему, а лишние реплики только отвлекают
 ANSWER_TOKENS = 260
 TIMEOUT_S = 120
 SECRET_NAME = "assistant-api-key"
@@ -179,11 +179,12 @@ SYSTEM = (
 
 
 def build_messages(question: str, context: list[str], profile: str) -> list[dict[str, str]]:
+    """Вопрос — первым, разговор — справкой после: маленькая модель иначе отвечает про контекст, а не про вопрос."""
     about = f"Сведения о человеке и теме:\n{profile.strip()}\n\n" if profile.strip() else ""
     history = "\n".join(context[-CONTEXT_LINES:])
     return [
         {"role": "system", "content": SYSTEM},
-        {"role": "user", "content": f"{about}Разговор (последние реплики):\n{history}\n\nВопрос собеседника: {question}"},
+        {"role": "user", "content": f"Вопрос собеседника: {question}\n\n{about}Разговор (последние реплики, для справки):\n{history}"},
     ]
 
 

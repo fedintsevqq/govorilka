@@ -344,6 +344,7 @@ def test_garbage_from_the_model_is_recognised():
 
 
 def test_server_with_broken_gpu_math_is_restarted_on_the_processor(monkeypatch, tmp_path):
+    monkeypatch.setattr(summary, "_METAL_VERIFIED", False)
     started = []
 
     class Server:
@@ -394,3 +395,28 @@ def test_empty_summary_model_resolves_by_memory_but_own_choice_wins(tmp_path, mo
         Listener(), Settings(transcripts_dir=str(tmp_path), summary_model="yandexgpt-5-lite-8b"), hotkeys=NoHotkeys()
     )
     assert own.summary_model().key == "yandexgpt-5-lite-8b"  # свой выбор не перебиваем
+
+
+def test_the_video_chip_probe_runs_only_once_per_session(monkeypatch, tmp_path):
+    monkeypatch.setattr(summary, "_METAL_VERIFIED", False)
+    chats = []
+
+    class Server:
+        def __init__(self, engine, model, threads=None, gpu=True):
+            self.metal = gpu
+
+        def wait_ready(self, cancelled=None):
+            pass
+
+        def chat(self, system, user, max_tokens=0):
+            chats.append(user)
+            return "План: доделать релиз."
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr(summary, "LlamaServer", Server)
+    first = summary.start_server(tmp_path, tmp_path)
+    second = summary.start_server(tmp_path, tmp_path)
+    assert first.metal and second.metal
+    assert len(chats) == 1  # проверка видеоядра — один раз за сеанс, а не перед каждыми итогами

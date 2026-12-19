@@ -79,6 +79,14 @@ def test_profile_and_context_reach_the_model():
     assert "Я тимлид" in messages[1]["content"] and "Собеседник 1: Привет" in messages[1]["content"]
 
 
+def test_the_question_goes_first_so_the_model_answers_it_and_not_the_context():
+    # маленькая модель после сорока реплик отвечала про разговор, а не про вопрос
+    messages = assistant.build_messages("Когда релиз?", ["Собеседник 1: Привет", "Я: Завтра"], "")
+    content = messages[1]["content"]
+    assert content.startswith("Вопрос собеседника: Когда релиз?")
+    assert content.index("Когда релиз?") < content.index("Собеседник 1: Привет")
+
+
 # ---------- подключение к записи и настройкам ----------
 
 
