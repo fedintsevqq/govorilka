@@ -29,11 +29,11 @@ class SpeakerModel:
 
     def __init__(self, on_status: models.StatusCallback = lambda _: None) -> None:
         from onnx_asr.loader import Manager
+        from onnx_asr.model_specs import create_se_resolver
 
         models.ensure_downloaded("se", models.SPEAKER_REPO, "модель голосов", on_status)
-        self._model = Manager(providers=models.CPU).create_se(
-            models.SPEAKER_REPO, models.local_dir(models.SPEAKER_REPO)
-        )
+        resolver = create_se_resolver(models.SPEAKER_REPO, local_dir=models.local_dir(models.SPEAKER_REPO))
+        self._model = Manager(onnx_config={"providers": models.CPU}).create_se(resolver)
         self._lock = threading.Lock()
 
     def embed(self, audio: np.ndarray) -> np.ndarray:
