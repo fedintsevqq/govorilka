@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from govorilka.search import Match, line_matches, search, words
+from govorilka.search import Match, line_matches, relevant_lines, search, words
 
 
 def test_words_are_normalized_without_case_and_yo():
@@ -108,3 +108,27 @@ def test_open_call_opens_only_files_from_the_transcripts_folder(tmp_path: Path, 
     finally:
         outside.unlink()
     assert len(opened) == 1
+
+
+def test_relevant_lines_picks_those_with_more_words_in_common():
+    lines = [
+        "Рефакторинг затронет два файла, но код тестами прикрыт",
+        "Дедлайн у нас в четверг, потом релиз",
+        "Кода в рефакторинге чуть, зато тесты надёжнее",
+    ]
+    picked = relevant_lines("Когда закончим рефакторинг кода", lines, limit=2)
+    assert picked[0].startswith("Кода")  # два слова темы против одного
+    assert picked[1].startswith("Рефакторинг")
+    assert "Дедлайн" not in "\n".join(picked)
+
+
+def test_relevant_lines_respects_limit_and_prefers_recent_lines():
+    lines = [f"Вопрос про проект номер {i}" for i in range(10)]
+    picked = relevant_lines("проект", lines, limit=3)
+    assert len(picked) == 3
+    assert picked == list(reversed(lines[-3:]))  # все равны — важнее свежие, они идут первыми
+
+
+def test_relevant_lines_ignores_words_missing_from_lines():
+    assert relevant_lines("отчёт", ["Тут ничего про это"], limit=5) == []
+    assert relevant_lines("", ["Что угодно"], limit=5) == []

@@ -21,7 +21,7 @@ _MARKUP = re.compile(r"[*_`#>\-•]+")
 
 # Русские окончания от длинных к коротким: обрезаем до основы, чтобы «встреча», «встречу»
 # и «встречами» сходились. Основа короче четырёх букв не остаётся: короткие слова ищем точно.
-_ENDINGS = (
+ENDINGS = (
     "ами", "ями", "ого", "его", "ому", "ему", "ыми", "ими",
     "ться", "тся", "ешь", "ете", "ите", "уть", "ать", "ять", "ить", "еть",
     "ой", "ей", "ий", "ый", "ая", "яя", "ую", "юю", "ое", "ее", "ые", "ие",
@@ -46,18 +46,18 @@ class Match:
     line: int  # номер строки в файле (с единицы)
 
 
-def _norm(word: str) -> str:
+def norm(word: str) -> str:
     return word.lower().replace("ё", "е")
 
 
 def words(text: str) -> list[str]:
     """Слова текста в нормализованном виде: нижний регистр, «ё» как «е», без знаков препинания."""
-    return [_norm(word) for word in _WORD.findall(text)]
+    return [norm(word) for word in _WORD.findall(text)]
 
 
-def _stem(word: str) -> str:
+def stem(word: str) -> str:
     """Основа слова: обрезает типовое окончание, оставляя не меньше четырёх букв."""
-    for ending in _ENDINGS:
+    for ending in ENDINGS:
         if word.endswith(ending) and len(word) - len(ending) >= 4:
             return word[: -len(ending)]
     return word
@@ -69,7 +69,7 @@ def _forms_match(query_word: str, text_word: str) -> bool:
     Сравниваем основы: «встреча», «встречу» и «встречами» сходятся, обрезанное голосом окончание — тоже,
     а короткие слова ищем точно, чтобы «кот» не находил «котировку».
     """
-    left, right = _stem(query_word), _stem(text_word)
+    left, right = stem(query_word), stem(text_word)
     if left == right:
         return True
     if len(left) >= 4 and right.startswith(left):
@@ -135,3 +135,22 @@ def search(folder: Path | str, query: str, limit: int = MAX_RESULTS) -> list[Mat
         if len(out) >= limit:
             break
     return out
+
+
+def relevant_lines(query: str, lines: list[str], limit: int = 8) -> list[str]:
+    """Реплики, важные для вопроса: чем больше слов запроса совпадает (в любой форме), тем выше.
+
+    Переиспользуется подсказками в звонке: модель отвечает с опорой на те места разговора, где
+    обсуждалось то, о чём спрашивают, а не только на последние фразы.
+    """
+    wanted = words(query)
+    if not wanted:
+        return []
+    scored: list[tuple[int, int, str]] = []
+    for index, line in enumerate(lines):
+        found = words(line)
+        hits = sum(1 for wanted_word in wanted if any(_forms_match(wanted_word, word) for word in found))
+        if hits:
+            scored.append((-hits, -index, line))  # при равенстве свежие реплики важнее
+    scored.sort()
+    return [line for _, _, line in scored[:limit]]

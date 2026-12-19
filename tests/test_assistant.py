@@ -214,3 +214,22 @@ def test_api_chat_sends_system_and_question_with_the_token_limit(monkeypatch):
     assert chat.chat("система", "вопрос", max_tokens=500) == "Ответ"  # тот же интерфейс, что у llama-server итогов
     assert seen["messages"] == [{"role": "system", "content": "система"}, {"role": "user", "content": "вопрос"}]
     assert seen["max_tokens"] == 500
+
+
+def test_build_messages_picks_topic_lines_from_earlier_conversation():
+    context = [f"Строка {i}" for i in range(30)]
+    context[3] = "Рефакторинг модуля затронет два файла"
+    context[7] = "Рефакторинг начнём в среду"
+    content = assistant.build_messages("Когда закончим рефакторинг", context, "")[1]["content"]
+    assert "Рефакторинг модуля затронет два файла" in content  # реплики из начала разговора найдены по теме
+    assert "Рефакторинг начнём в среду" in content
+    assert "Строка 5" not in content  # посторонние реплики в подборку не попадают
+    assert content.count("Из разговора по теме вопроса:") == 1
+    assert content.index("Вопрос собеседника") < content.index("Из разговора")  # вопрос по-прежнему первым
+
+
+def test_build_messages_skips_topic_section_when_nothing_relevant():
+    context = [f"Строка {i}" for i in range(30)]
+    content = assistant.build_messages("Что с бюджетом", context, "")[1]["content"]
+    assert "Из разговора по теме вопроса:" not in content
+    assert "Строка 29" in content  # последние реплики на месте
