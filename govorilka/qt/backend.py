@@ -26,7 +26,6 @@ from PySide6.QtGui import QCursor, QDesktopServices, QGuiApplication, QWindow
 from govorilka.audio_base import PermissionDeniedError
 from govorilka.config import MODELS_DIR, SAMPLE_RATE, SOURCE_MIC, SOURCE_SYSTEM, Settings
 from govorilka.controller import AppState, ClaudeResult, Controller, Listener
-from govorilka import summary
 from govorilka.engines import LOADING
 from govorilka.recognizer import Recognizer
 from govorilka.hotkeys import (
@@ -88,8 +87,6 @@ def access_state(granted: bool | None) -> str:
 
 def settings_to_map(settings: Settings) -> dict[str, object]:
     data = asdict(settings)
-    if not data.get("summary_model"):
-        data["summary_model"] = summary.default_llm()  # пусто — модель, подходящая памяти этого компьютера
     for field_name, label in (("hotkey", "hotkeyLabel"), ("dictation_hotkey", "dictationLabel")):
         try:
             data[label] = format_chord(parse_chord(getattr(settings, field_name)))

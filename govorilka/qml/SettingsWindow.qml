@@ -702,7 +702,9 @@ Window {
                     ModelCard {
                         required property var modelData
                         info: modelData
+                        // «пусто» в настройках — модель по памяти компьютера: её и показываем выбранной
                         selected: win.draft.summary_model === modelData.key
+                                  || (win.draft.summary_model === "" && backend.summaryModel.key === modelData.key)
                         downloading: backend.llmDownloading === modelData.key
                         fraction: backend.llmDownloadFraction
                         busy: backend.llmDownloading !== ""
