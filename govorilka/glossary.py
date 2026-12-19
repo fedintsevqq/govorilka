@@ -15,7 +15,7 @@ from collections import Counter
 from collections.abc import Iterable
 from pathlib import Path
 
-from govorilka import lexicon
+from govorilka import lexicon, words
 from govorilka.config import DATA_DIR, PACKAGE_DIR
 from govorilka.search import norm, stem
 
@@ -148,8 +148,11 @@ def suggest(lines: Iterable[str]) -> list[tuple[str, str]]:
             if not lexicon.distance_one(word, rare):
                 continue
             named, name_rare = known_name(word), known_name(rare)
+            if words.known(rare) and words.known(word):
+                continue  # два настоящих слова рядом — это не ошибка распознавания, а разные слова
             if named and not name_rare:  # настоящее имя — истина в последней инстанции, даже если реже
-                ok = rare_count + count >= MIN_LEARN_COUNT
+                # осечку рядом с именем ловим и по двум репликам: «марына» — не слово, «Марина» — имя
+                ok = rare_count + count >= (MIN_LEARN_COUNT if words.known(rare) else 2)
             elif name_rare and not named:
                 continue  # каноном должно быть имя, а не наоборот
             else:

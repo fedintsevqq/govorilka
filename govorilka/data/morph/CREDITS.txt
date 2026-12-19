@@ -1,0 +1,7 @@
+Морфологический словарь русского языка — данные из пакета pymorphy3-dicts-ru
+(https://github.com/no-plagiarism/pymorphy3-dicts), словарь OpenCorpora на основе
+грамматического словаря А. А. Зализняка.
+
+Лицензия данных: Creative Commons Attribution-ShareAlike (CC BY-SA).
+Авторство указано здесь и в THIRD_PARTY_NOTICES.md в корне проекта.
+Собрать эти файлы заново можно скриптом tools/build_lexicon.py.

@@ -20,7 +20,7 @@ datas = collect_data_files("onnx_asr")  # предобработчики зву�
 # livekit грузит нативную библиотеку WebRTC (эхоподавление) из своего пакета через importlib.resources
 datas += collect_data_files("livekit", includes=["rtc/resources/*"])
 # интерфейс: окна QML и иконки лежат рядом с кодом, из собранного приложения их читает Qt
-datas += [("govorilka/qml", "govorilka/qml"), ("govorilka/assets", "govorilka/assets")]
+datas += [("govorilka/qml", "govorilka/qml"), ("govorilka/assets", "govorilka/assets"), ("govorilka/data", "govorilka/data")]
 
 
 def qt_qml_modules():
@@ -75,6 +75,8 @@ a = Analysis(
         "av",
         "onnxruntime",
         "soxr",
+        "pymorphy3",  # словарь русского языка: данные лежат в govorilka/data/morph
+        "dawg_python",
         "livekit.rtc",
         "livekit.rtc.resources",
         "govorilka.qt.app",
