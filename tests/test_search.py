@@ -132,3 +132,22 @@ def test_relevant_lines_respects_limit_and_prefers_recent_lines():
 def test_relevant_lines_ignores_words_missing_from_lines():
     assert relevant_lines("отчёт", ["Тут ничего про это"], limit=5) == []
     assert relevant_lines("", ["Что угодно"], limit=5) == []
+
+
+def test_filters_by_speaker_and_period(tmp_path: Path):
+    from datetime import datetime
+
+    (tmp_path / "2026-12-01_10-00.md").write_text(
+        "# Старый созвон\nДата: 01.12.2026 10:00\n**[0:05] Аня:** обсудим бюджет на квартал\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "2026-12-18_12-00.md").write_text(
+        "# Свежий созвон\nДата: 18.12.2026 12:00\n**[0:05] Аня:** бюджет готов\n\n**[1:00] Борис:** бюджет согласован\n",
+        encoding="utf-8",
+    )
+    now = datetime(2026, 12, 18, 13, 0)
+    assert [m.text for m in search(tmp_path, "бюджет", speaker="борис", now=now)] == ["бюджет согласован"]
+    assert [m.when for m in search(tmp_path, "бюджет", days=1, now=now)] == ["18.12.2026 12:00"] * 2
+    assert [m.text for m in search(tmp_path, "бюджет", days=1, speaker="аня", now=now)] == ["бюджет готов"]
+    assert len(search(tmp_path, "бюджет", now=now)) == 3   # без фильтров — всё время, все люди
+    assert [m.text for m in search(tmp_path, "бюджет", days=2, now=now)] == ["бюджет готов", "бюджет согласован"]

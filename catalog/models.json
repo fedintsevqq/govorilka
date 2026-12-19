@@ -76,6 +76,22 @@
         "urls": [
           "https://github.com/ggml-org/llama.cpp/releases/download/b11550/llama-b11550-bin-macos-x64.tar.gz"
         ]
+      },
+      "linux-x64": {
+        "asset": "llama-b11550-bin-ubuntu-x64.tar.gz",
+        "sha256": "e7576bb22c4a41c035beffad928305f797e86a73d67e8e5cc4221b91f7e5c33c",
+        "binary": "llama-b11550/llama-server",
+        "urls": [
+          "https://github.com/ggml-org/llama.cpp/releases/download/b11550/llama-b11550-bin-ubuntu-x64.tar.gz"
+        ]
+      },
+      "linux-arm64": {
+        "asset": "llama-b11550-bin-ubuntu-arm64.tar.gz",
+        "sha256": "6962885a067763e27e2beff952dea1760644359c488e522e1de849f31da23ff7",
+        "binary": "llama-b11550/llama-server",
+        "urls": [
+          "https://github.com/ggml-org/llama.cpp/releases/download/b11550/llama-b11550-bin-ubuntu-arm64.tar.gz"
+        ]
       }
     }
   }

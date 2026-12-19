@@ -74,3 +74,22 @@ def test_transcript_add_cleans_text_and_fixes_spellings():
     t = Transcript(datetime(2026, 12, 19), "Созвон")
     t.add(Utterance("Я", 1, "э-э, ну мы как бы запустим кубер в джире", 2, "system"))
     assert t.snapshot()[0][0].text == "Мы запустим Kubernetes в Jira"
+
+
+def test_personal_pairs_can_be_added_and_removed(tmp_path, monkeypatch):
+    monkeypatch.setattr(glossary, "PERSONAL_FILE", tmp_path / "glossary.txt")
+    assert glossary.add_pair("Кубер", "Kubernetes")
+    assert glossary.personal_pairs() == [("кубер", "Kubernetes")]
+    assert glossary.correct("Соберём кубер кластер") == "Соберём Kubernetes кластер"
+    assert glossary.add_pair("кубер", "Kubernetes")   # такую же пару не дублируем
+    assert glossary.personal_pairs() == [("кубер", "Kubernetes")]
+    assert glossary.add_pair("кубер", "K8s")          # существующую переписываем
+    assert glossary.personal_pairs() == [("кубер", "K8s")]
+    assert glossary.remove_pair("Кубер")
+    assert glossary.personal_pairs() == []
+    assert glossary.correct("Соберём кубер кластер") == "Соберём Kubernetes кластер"   # встроенная пара осталась
+    assert glossary.add_pair("штукас", "Штукенция")
+    assert glossary.correct("Возьми штукас") == "Возьми Штукенция"
+    assert glossary.remove_pair("штукас")
+    assert glossary.correct("Возьми штукас") == "Возьми штукас"   # личную пару убрали — больше не правим
+    assert not glossary.add_pair("", "Kubernetes")     # пустую пару не пишем

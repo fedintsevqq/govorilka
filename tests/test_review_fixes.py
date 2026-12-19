@@ -137,7 +137,7 @@ def test_diarizer_failure_keeps_the_text():
     )
     processor.handle(_final())
     processor.handle(_final())
-    assert [(e.kind, e.text, e.speaker) for e in events] == [("final", "текст", "Собеседник")] * 2
+    assert [(e.kind, e.text, e.speaker) for e in events] == [("final", "Текст", "Собеседник")] * 2   # начало реплики — с большой буквы
     assert len(problems) == 1  # о сбое голосов говорим один раз
 
 

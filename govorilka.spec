@@ -75,8 +75,9 @@ a = Analysis(
         "av",
         "onnxruntime",
         "soxr",
-        "pymorphy3",  # словарь русского языка: данные лежат в govorilka/data/morph
+        "pymorphy3",  # словарь русского языка: данные лежат в архиве govorilka/data/morph.tar.gz
         "dawg_python",
+        "piper.voice",  # озвучка подсказок голосом (Piper)
         "livekit.rtc",
         "livekit.rtc.resources",
         "govorilka.qt.app",

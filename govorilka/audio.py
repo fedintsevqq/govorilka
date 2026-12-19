@@ -6,7 +6,9 @@ from govorilka.audio_base import CHUNK_SECONDS, AudioChunk, AudioError, Capture,
 
 if sys.platform == "darwin":
     from govorilka.audio_mac import AudioSystem
-else:
+elif sys.platform == "win32":
     from govorilka.audio_windows import AudioSystem
+else:
+    from govorilka.audio_linux import AudioSystem   # Linux: запись недоступна, но всё остальное работает
 
 __all__ = ["CHUNK_SECONDS", "AudioChunk", "AudioError", "AudioSystem", "Capture", "DeviceInfo", "to_mono_16k"]

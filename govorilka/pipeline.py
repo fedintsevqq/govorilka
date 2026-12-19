@@ -11,6 +11,7 @@ from typing import Literal
 
 import numpy as np
 
+from govorilka import textclean
 from govorilka.audio_base import AudioChunk
 from govorilka.config import SAMPLE_RATE
 from govorilka.recognizer import Recognizer
@@ -122,6 +123,7 @@ class PhraseProcessor:
             log.exception("Не переподписал прошлые фразы (%s)", self.speaker)
 
     def _emit(self, kind: Kind, speaker: str, text: str, start: float, end: float) -> None:
+        text = textclean.tidy(text)  # и черновики в ленте показываются читаемыми: без запинок и с правильными терминами
         try:
             self._on_text(TextEvent(self.source, speaker, kind, text, start, end))
         except Exception:

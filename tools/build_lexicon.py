@@ -1,4 +1,4 @@
-"""Собирает govorilka/data/morph — словарь русского языка для Говорилки.
+"""Собирает govorilka/data/morph.tar.gz — словарь русского языка для Говорилки.
 
 Берёт данные морфологического словаря из пакета pymorphy3-dicts-ru (словарь OpenCorpora на основе
 грамматического словаря А. А. Зализняка, CC BY-SA — см. THIRD_PARTY_NOTICES.md). Запускать только
@@ -6,12 +6,12 @@
 
     python tools/build_lexicon.py
 
-Скрипт качает wheel с PyPI, распаковывает и копирует данные в govorilka/data/morph.
+Скрипт качает wheel с PyPI и собирает архив govorilka/data/morph.tar.gz (он распаковывается
+в данные пользователя при первом обращении к словарю).
 """
 
 from __future__ import annotations
 
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,7 +19,7 @@ import zipfile
 from pathlib import Path
 
 PACKAGE = "pymorphy3-dicts-ru"
-TARGET = Path(__file__).resolve().parent.parent / "govorilka" / "data" / "morph"
+TARGET = Path(__file__).resolve().parent.parent / "govorilka" / "data" / "morph.tar.gz"
 
 
 def main() -> int:
@@ -30,10 +30,11 @@ def main() -> int:
         extract = Path(tmp) / "data"
         zipfile.ZipFile(wheel).extractall(extract)
         source = next(extract.glob("pymorphy3_dicts_ru/data"))
-        TARGET.mkdir(parents=True, exist_ok=True)
-        for item in source.iterdir():
-            shutil.copy2(item, TARGET / item.name)
-    print(f"Готово: {TARGET} ({sum(f.stat().st_size for f in TARGET.iterdir()) // 2**20} МБ)")
+        import tarfile
+        with tarfile.open(TARGET, "w:gz") as tar:
+            for item in sorted(source.iterdir()):
+                tar.add(item, arcname=item.name)
+    print(f"Готово: {TARGET} ({TARGET.stat().st_size // 2**20} МБ)")
     return 0
 
 

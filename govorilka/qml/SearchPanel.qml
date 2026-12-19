@@ -9,10 +9,11 @@ Item {
     property string query: ""
     property var results: []
     property bool searched: false
+    property int periodDays: 0   // 0 — всё время, иначе за последние дни
 
     function runSearch() {
         root.searched = true
-        root.results = backend.searchCalls(field.text.trim()) || []
+        root.results = backend.searchCalls(field.text.trim(), speakerField.text.trim(), root.periodDays) || []
     }
 
     function reset() {
@@ -60,6 +61,43 @@ Item {
                 }
             }
             IconButton { iconName: "search"; tip: "Искать"; onClicked: root.runSearch() }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+            Text {
+                text: "Кто сказал:"
+                font.pixelSize: Theme.fontMeta
+                color: Theme.textTertiary
+            }
+            Rectangle {
+                Layout.preferredWidth: 160
+                implicitHeight: 32
+                radius: Theme.radiusControl
+                color: Theme.core
+                border.color: speakerField.activeFocus ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.6) : Theme.shellLine
+                TextField {
+                    id: speakerField
+                    anchors.fill: parent
+                    leftPadding: 12
+                    color: Theme.text
+                    placeholderText: "любой"
+                    placeholderTextColor: Theme.textTertiary
+                    font.pixelSize: 13
+                    selectByMouse: true
+                    background: Item {}
+                    Accessible.name: "Фильтр по участнику"
+                    onTextChanged: if (root.query.trim() !== "") debounce.restart()
+                    onAccepted: root.runSearch()
+                }
+            }
+            Item { width: 4 }
+            ChipToggle { exclusive: true; text: "Всё время"; checked: root.periodDays === 0; onClicked: (root.periodDays = 0, root.query.trim() !== "" ? root.runSearch() : undefined) }
+            ChipToggle { exclusive: true; text: "Сегодня"; checked: root.periodDays === 1; onClicked: (root.periodDays = 1, root.query.trim() !== "" ? root.runSearch() : undefined) }
+            ChipToggle { exclusive: true; text: "Неделя"; checked: root.periodDays === 7; onClicked: (root.periodDays = 7, root.query.trim() !== "" ? root.runSearch() : undefined) }
+            ChipToggle { exclusive: true; text: "Месяц"; checked: root.periodDays === 31; onClicked: (root.periodDays = 31, root.query.trim() !== "" ? root.runSearch() : undefined) }
+            Item { Layout.fillWidth: true }
         }
 
         Text {

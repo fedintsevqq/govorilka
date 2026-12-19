@@ -48,3 +48,48 @@ def test_suggest_does_not_touch_pairs_of_real_words():
 def test_suggest_catches_a_name_misspelling_quickly():
     # «марына» — не слово, «Марина» — имя: ловим и без долгих повторов
     assert glossary.suggest(["Марына сказала", "марына пришла", "Марина ушла"]) == [("марына", "Марина")]
+
+
+def test_unload_frees_the_dictionary_for_later():
+    assert words.known("света")
+    words.unload()          # модели выгружены — словарь отдыхает
+    assert words.normal.cache_info().currsize == 0
+    assert words.known("света")   # следующее обращение загрузило всё заново
+
+
+def test_data_dir_extracts_the_archive_on_first_use(tmp_path, monkeypatch):
+    import tarfile
+
+    pkg, data = tmp_path / "pkg", tmp_path / "data"
+    (pkg / "data").mkdir(parents=True)
+    data.mkdir()
+    file = tmp_path / "words.dawg"
+    file.write_bytes(b"fake")
+    with tarfile.open(pkg / "data" / "morph.tar.gz", "w:gz") as tar:
+        tar.add(file, arcname="words.dawg")
+    monkeypatch.setattr(words, "PACKAGE_DIR", pkg)
+    monkeypatch.setattr(words, "DATA_DIR", data)
+    monkeypatch.setattr(words, "ARCHIVE", pkg / "data" / "morph.tar.gz")
+    folder = words._data_dir()
+    assert folder == data / "morph" and (folder / "words.dawg").read_bytes() == b"fake"
+    (folder / "words.dawg").write_bytes(b"already")   # второй раз не распаковываем заново
+    assert words._data_dir() == folder
+
+
+def test_hostile_archive_is_rejected(tmp_path, monkeypatch):
+    import tarfile
+
+    import pytest
+
+    pkg, data = tmp_path / "pkg", tmp_path / "data"
+    (pkg / "data").mkdir(parents=True)
+    data.mkdir()
+    evil = tmp_path / "evil"
+    evil.write_bytes(b"x")
+    with tarfile.open(pkg / "data" / "morph.tar.gz", "w:gz") as tar:
+        tar.add(evil, arcname="../evil")
+    monkeypatch.setattr(words, "PACKAGE_DIR", pkg)
+    monkeypatch.setattr(words, "DATA_DIR", data)
+    monkeypatch.setattr(words, "ARCHIVE", pkg / "data" / "morph.tar.gz")
+    with pytest.raises(RuntimeError):
+        words._data_dir()

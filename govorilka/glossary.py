@@ -51,14 +51,38 @@ def _read_pairs(path: Path) -> list[tuple[str, list[str]]]:
     return pairs
 
 
-def _table() -> dict[str, str]:
-    """Вариант (нормализованный) → написание. Личный словарь перекрывает встроенный."""
-    table: dict[str, str] = {}
-    for path in (BUILTIN_FILE, PERSONAL_FILE):
-        for canonical, variants in _read_pairs(path):
+_builtin_cache: dict[str, str] | None = None  # встроенный словарь не меняется: читаем его один раз
+_full_cache: tuple[float, dict[str, str], re.Pattern[str]] | None = None  # полная таблица + регулярка, по mtime личного файла
+
+
+def _full() -> tuple[dict[str, str], re.Pattern[str]]:
+    """Таблица «вариант → написание» и регулярка по ней. Личный словарь перекрывает встроенный."""
+    global _builtin_cache, _full_cache
+    if _builtin_cache is None:
+        cache: dict[str, str] = {}
+        for canonical, variants in _read_pairs(BUILTIN_FILE):
+            for variant in variants:
+                cache[variant] = canonical
+        _builtin_cache = cache
+    mtime = PERSONAL_FILE.stat().st_mtime if PERSONAL_FILE.exists() else 0.0
+    if _full_cache is None or _full_cache[0] != mtime:
+        table = dict(_builtin_cache)
+        for canonical, variants in _read_pairs(PERSONAL_FILE):
             for variant in variants:
                 table[variant] = canonical
-    return table
+        _full_cache = (mtime, table, _pattern(table))
+    return _full_cache[1], _full_cache[2]
+
+
+def _table() -> dict[str, str]:
+    """Вариант (нормализованный) → написание."""
+    return _full()[0]
+
+
+def _invalidate() -> None:
+    """Мы сами переписали личный словарь: кэш перестроится при следующем обращении."""
+    global _full_cache
+    _full_cache = None
 
 
 def _pattern(table: dict[str, str]) -> re.Pattern[str]:
@@ -83,11 +107,11 @@ def _canonical(table: dict[str, str], token: str) -> str | None:
 
 def correct(text: str) -> str:
     """Заменяет варианты на каноническое написание. Формы слов, которых нет в словаре, не трогает."""
-    table = _table()
+    table, pattern = _full()
     if not table:
         return text
     flat = text.replace("ё", "е").replace("Ё", "Е")  # длина та же — позиции совпадают с оригиналом
-    pieces = [(m.start(), m.end(), _canonical(table, norm(m.group(1)))) for m in _pattern(table).finditer(flat)]
+    pieces = [(m.start(), m.end(), _canonical(table, norm(m.group(1)))) for m in pattern.finditer(flat)]
     for start, end, canonical in reversed(pieces):
         if canonical:
             text = text[:start] + canonical + text[end:]
@@ -96,16 +120,46 @@ def correct(text: str) -> str:
 
 def terms(text: str) -> list[str]:
     """Какие термины из словаря прозвучали в тексте — в порядке появления и в правильном написании."""
-    table = _table()
+    table, pattern = _full()
     if not table:
         return []
     flat = text.replace("ё", "е").replace("Ё", "Е")
     found: list[str] = []
-    for match in _pattern(table).finditer(flat):
+    for match in pattern.finditer(flat):
         canonical = _canonical(table, norm(match.group(1)))
         if canonical and canonical not in found:
             found.append(canonical)
     return found
+
+
+def personal_pairs() -> list[tuple[str, str]]:
+    """Пары личного словаря (вариант, написание) — как их показываем в настройках."""
+    return [(variant, canonical) for canonical, variants in _read_pairs(PERSONAL_FILE) for variant in variants]
+
+
+def add_pair(variant: str, canonical: str) -> bool:
+    """Добавляет пару в личный словарь: «как слышится» → «как правильно». Существующую переписывает."""
+    variant, canonical = norm(variant.strip()), canonical.strip()
+    if not variant or not canonical:
+        return False
+    kept = [(c, v) for c, vs in _read_pairs(PERSONAL_FILE) for v in vs if v != variant]
+    with PERSONAL_FILE.open("w", encoding="utf-8") as out:
+        for c, v in kept:
+            out.write(f"{c}\t{v}\n")
+        out.write(f"{canonical}\t{variant}\n")
+    _invalidate()
+    return True
+
+
+def remove_pair(variant: str) -> bool:
+    """Убирает вариант из личного словаря."""
+    variant = norm(variant.strip())
+    kept = [(c, v) for c, vs in _read_pairs(PERSONAL_FILE) for v in vs if v != variant]
+    with PERSONAL_FILE.open("w", encoding="utf-8") as out:
+        for c, v in kept:
+            out.write(f"{c}\t{v}\n")
+    _invalidate()
+    return True
 
 
 def _known() -> set[str]:
@@ -174,5 +228,6 @@ def learn(lines: Iterable[str]) -> list[tuple[str, str]]:
     with PERSONAL_FILE.open("a", encoding="utf-8") as out:
         for rare, dominant in pairs:
             out.write(f"{dominant}\t{rare}\n")
+    _invalidate()
     log.info("Словарь запомнил написания: %s", pairs)
     return pairs

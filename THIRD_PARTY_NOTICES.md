@@ -50,6 +50,18 @@ x265 — https://bitbucket.org/multicoreware/x265_git; сборка колёс �
 https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html. Если вам нужны исходные тексты именно тех версий, что
 лежат в нашей сборке, напишите в [Issues](https://github.com/fedintsevqq/govorilka/issues): пришлём ссылку.
 
+### Piper: озвучка подсказок голосом (GPL-3.0-or-later)
+
+Голосовая озвучка ответов ([govorilka/tts.py](govorilka/tts.py)) использует пакет
+[piper-tts](https://pypi.org/project/piper-tts/) — **GPL-3.0-or-later**. Его зависимости: piper-phonemize
+со встроенным синтезатором [espeak-ng](https://github.com/espeak-ng/espeak-ng) (GPL-3.0-or-later) и
+[onnxruntime](https://github.com/microsoft/onnxruntime) (MIT). Исходники: https://github.com/OHF-Voice/piper1-gpl.
+
+⚠️ **Важно.** piper-tts распространяется под GPL-3.0-or-later. Если вы распространяете сборку Говорилки вместе
+с Piper, объединённая сборка подпадает под GPL-3.0 — соблюдайте её условия, в частности по предоставлению
+исходного кода. Говорилка подключает Piper отдельным модулем: без установленного пакета озвучка лишь показывает
+подсказку об установке, и убрав строку `piper-tts` из requirements.txt, вы получаете сборку без него.
+
 ## Что скачивается отдельно при использовании
 
 Эти компоненты не входят в файл программы. Говорилка скачивает их с Hugging Face и GitHub по вашей просьбе или при
@@ -89,6 +101,15 @@ https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html. Если вам нуж�
 Условия YandexGPT 5 Lite 8B — собственная лицензия Яндекса, она лежит в репозитории модели; перед коммерческим
 использованием прочтите её сами. Файл модели в наш установщик не входит: Говорилка скачивает его с Hugging Face по
 вашей просьбе, условия лицензии смотрите на странице модели.
+
+### Голоса Piper для озвучки
+
+| Модель | Лицензия | Автор и источник |
+|---|---|---|
+| ru_RU-dmitri-medium, ru_RU-irina-medium | MIT | RHASSPY / contributors, https://huggingface.co/rhasspy/piper-voices |
+
+Голоса (по 63 МБ) Говорилка скачивает с Hugging Face при первом ответе с включённой озвучкой и проверяет
+контрольными суммами архива. Файлы моделей в установщик не входят.
 
 ## Сервисы, к которым вы можете подключиться
 

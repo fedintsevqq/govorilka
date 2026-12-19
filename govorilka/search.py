@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 
 # Строки транскрипта в Markdown (см. transcript.format_line)
@@ -121,24 +122,44 @@ def _search_file(path: Path, text: str, query: str, budget: int) -> list[Match]:
     return found
 
 
-def search(folder: Path | str, query: str, limit: int = MAX_RESULTS) -> list[Match]:
-    """Ищет по сохранённым расшифровкам в папке. Новые созвоны идут первыми."""
+def search(folder: Path | str, query: str, limit: int = MAX_RESULTS, speaker: str = "", days: int = 0, now=None) -> list[Match]:
+    """Ищет по сохранённым расшифровкам в папке. Новые созвоны идут первыми.
+
+    Фильтры: speaker — реплики только этого участника (без учёта регистра);
+    days — только созвоны за последние дни (1 — сегодня, 7 — неделя, 31 — месяц).
+    """
     wanted = words(query)
     if not wanted:
         return []
     root = Path(folder) if folder else None
     if root is None or not root.is_dir():
         return []
+    speaker = speaker.strip().lower()
+    deadline = (now or datetime.now()) - timedelta(days=days) if days else None
     out: list[Match] = []
     for path in sorted(root.glob("*.md"), reverse=True):  # имя начинается с даты: новые созвоны выше
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        out.extend(_search_file(path, text, query, limit - len(out)))
+        for match in _search_file(path, text, query, limit - len(out)):
+            if speaker and speaker not in match.speaker.lower():
+                continue
+            if deadline is not None:
+                when = _parse_when(match.when)
+                if when is None or when < deadline:
+                    continue
+            out.append(match)
         if len(out) >= limit:
             break
     return out
+
+
+def _parse_when(when: str) -> datetime | None:
+    try:
+        return datetime.strptime(when, "%d.%m.%Y %H:%M")
+    except ValueError:
+        return None
 
 
 def relevant_lines(query: str, lines: list[str], limit: int = 8) -> list[str]:

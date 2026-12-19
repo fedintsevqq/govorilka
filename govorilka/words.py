@@ -1,7 +1,8 @@
 """Словарь русского языка: три миллиона словоформ — что настоящее слово, а что осечка распознавания.
 
 Источник — морфологический словарь OpenCorpora (pymorphy3-dicts-ru, CC BY-SA; см. THIRD_PARTY_NOTICES.md).
-Данные лежат в govorilka/data/morph, грузятся один раз при первом обращении: около 0,03 с и 30 МБ памяти.
+Данные лежат в архиве govorilka/data/morph.tar.gz: при первом обращении распаковываются в данные
+пользователя и грузятся за 0,03 с (память около 30 МБ, выгружается вместе с моделями).
 
 Что даёт:
 - known: есть ли слово в языке («света» — есть, «марына» — нет);
@@ -14,13 +15,32 @@
 from __future__ import annotations
 
 import logging
+import tarfile
 from functools import lru_cache
+from pathlib import Path
 
-from govorilka.config import PACKAGE_DIR
+from govorilka.config import DATA_DIR, PACKAGE_DIR
 
 log = logging.getLogger(__name__)
 
-MORPH_DIR = PACKAGE_DIR / "data" / "morph"
+ARCHIVE = PACKAGE_DIR / "data" / "morph.tar.gz"
+
+
+def _data_dir() -> Path:
+    """Папка со словарём: распакованная рядом с кодом (удобно в разработке) или в данных пользователя."""
+    plain = PACKAGE_DIR / "data" / "morph"
+    if (plain / "words.dawg").exists():
+        return plain
+    target = DATA_DIR / "morph"
+    if not (target / "words.dawg").exists():
+        target.mkdir(parents=True, exist_ok=True)
+        with tarfile.open(ARCHIVE) as tar:
+            names = tar.getnames()
+            if any(name.startswith("/") or ".." in Path(name).parts for name in names):
+                raise RuntimeError("подозрительный архив словаря")
+            tar.extractall(target)
+        log.info("Словарь русского языка распакован в %s", target)
+    return target
 
 _CYRILLIC = "абвгдеёжзийклмнопрстуфхцчшщъыьэюя"
 _ALPHABET = _CYRILLIC + _CYRILLIC.upper()
@@ -32,13 +52,20 @@ _CONFUSABLE = {frozenset(pair) for pair in (("ы", "и"), ("о", "а"), ("е", "
 _morph = None
 
 
+def unload() -> None:
+    """Выгружает словарь из памяти (~30 МБ). Следующее обращение загрузит его заново за 0,03 с."""
+    global _morph
+    _morph = None
+    normal.cache_clear()
+
+
 def _analyzer():
     global _morph
     if _morph is None:
         import pymorphy3  # тяжёлый импорт: грузим, только когда словарь понадобился
 
         try:
-            _morph = pymorphy3.MorphAnalyzer(path=str(MORPH_DIR))
+            _morph = pymorphy3.MorphAnalyzer(path=str(_data_dir()))
         except Exception as exc:  # noqa: BLE001 — без словаря работаем как раньше, просто без правок
             log.error("Словарь русского языка не загрузился: %s", exc)
             _morph = False

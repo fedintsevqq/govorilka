@@ -23,7 +23,7 @@ from govorilka.audio import AudioError
 from govorilka.audio_base import PermissionDeniedError
 from urllib.parse import quote
 
-from govorilka import ai, assistant, desktop_apps, features, glossary, models, search, secrets_store, summary, updates, version
+from govorilka import ai, assistant, desktop_apps, features, glossary, models, search, secrets_store, summary, textclean, tts, updates, version, words
 from govorilka.claude_bridge import ClaudeNotFoundError, build_prompt, open_in_claude
 from govorilka.dictation import Dictation, SpeechGate
 from govorilka.config import FROZEN, DATA_DIR, SOURCE_SYSTEM, SPEAKER_FILE, SPEAKER_OTHERS, Settings, load_settings, save_settings
@@ -349,6 +349,8 @@ class Controller:
             if self._dictation_run is not None:
                 return False
             self.engines = None
+            words.unload()  # словарь русского языка (~30 МБ) отдыхает вместе с моделями
+            tts.unload()  # и голос тоже
         finally:
             self._engines_lock.release()
         self._unload_timer = None
@@ -484,10 +486,16 @@ class Controller:
             for server in server_box:
                 server.stop()
 
-        helper = assistant.CallAssistant(connect, settings.assistant_profile, self.listener.on_assistant,
+        helper = assistant.CallAssistant(connect, settings.assistant_profile, self._assistant_event,
                                          auto=settings.assistant_auto, stop_server=stop_server)
         self._assistant = helper
         helper.start()
+
+    def _assistant_event(self, kind: str, text: str) -> None:
+        """События подсказок: показываем в интерфейсе и, если включено, читаем ответ вслух."""
+        self.listener.on_assistant(kind, text)
+        if kind == "done" and text and self.settings.assistant_voice:
+            tts.speak_async(text, self.settings.assistant_voice_id or "dmitri", on_error=self.listener.on_error)
 
     def _stop_assistant(self) -> None:
         helper, self._assistant = self._assistant, None
@@ -552,6 +560,18 @@ class Controller:
         changed = self.transcript.edit_note(utterance, text)  # type: ignore[arg-type]
         if changed and not self.save_now():
             self.listener.on_error("Отметка изменилась в ленте, но файл сохранить не получилось: проверьте место на диске.")
+        return changed
+
+    def edit_utterance(self, utterance: object, text: str) -> bool:
+        """Поправить реплику вручную: текст сохранится в ленте и в файле транскрипта."""
+        if not self.transcript:
+            return False
+        if self.state in (AppState.STOPPING, AppState.FILE, AppState.STARTING):
+            self.listener.on_error("Идёт обработка записи. Поправьте реплику через секунду.")
+            return False
+        changed = self.transcript.edit_utterance(utterance, text)  # type: ignore[arg-type]
+        if changed and not self.save_now():
+            self.listener.on_error("Реплика изменилась в ленте, но файл сохранить не получилось: проверьте место на диске.")
         return changed
 
     def elapsed(self) -> float:
@@ -760,7 +780,8 @@ class Controller:
             raise summary.SummaryError(f"{exc} — или выключите этот способ в настройках, раздел «Итоги»") from exc
         on_status("Спрашиваю нейросеть…")
         try:
-            return summary.summarize(assistant.ApiChat(endpoint, cancelled), text, on_status, cancelled)
+            return summary.summarize(assistant.ApiChat(endpoint, cancelled), text, on_status, cancelled,
+                                     template=self.settings.summary_template)
         except assistant.AssistantError as exc:
             if cancelled():
                 raise summary.SummaryError("Отменено") from None
@@ -787,7 +808,7 @@ class Controller:
 
         threading.Thread(target=stop_on_cancel, name="summary-cancel", daemon=True).start()
         try:
-            return summary.summarize(server, text, on_status, cancelled)
+            return summary.summarize(server, text, on_status, cancelled, template=self.settings.summary_template)
         except summary.SummaryError:
             if cancelled():
                 raise summary.SummaryError("Отменено") from None
@@ -807,9 +828,19 @@ class Controller:
             return True
         return False
 
-    def search_calls(self, query: str) -> list[search.Match]:
-        """Умный поиск по прошлым созвонам в папке сохранённых расшифровок."""
-        return search.search(self.settings.transcripts_path, query)
+    def search_calls(self, query: str, speaker: str = "", days: int = 0) -> list[search.Match]:
+        """Умный поиск по прошлым созвонам в папке сохранённых расшифровок. Фильтры: участник и период."""
+        return search.search(self.settings.transcripts_path, query, speaker=speaker, days=days)
+
+    def glossary_pairs(self) -> list[tuple[str, str]]:
+        """Пары личного словаря для окна настроек: (вариант, написание)."""
+        return glossary.personal_pairs()
+
+    def glossary_add(self, variant: str, canonical: str) -> bool:
+        return glossary.add_pair(variant, canonical)
+
+    def glossary_remove(self, variant: str) -> bool:
+        return glossary.remove_pair(variant)
 
     def open_call(self, file: str | Path) -> bool:
         """Открывает файл прошлого созвона в программе по умолчанию. Только из папки расшифровок."""
@@ -1067,7 +1098,7 @@ class Controller:
         if wait_released is not None:
             wait_released()
         self._end_dictation(run)
-        self.listener.on_dictation_text(text)
+        self.listener.on_dictation_text(textclean.tidy(text, self.settings.participant_names))  # как в транскрипте
 
     def _end_dictation(self, run: _DictationRun) -> None:
         with self._dictation_lock:
