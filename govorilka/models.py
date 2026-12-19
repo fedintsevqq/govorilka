@@ -28,7 +28,7 @@ StatusCallback = Callable[[str], None]
 
 VAD_NAME = "silero"
 SPEAKER_REPO = "Wespeaker/wespeaker-voxceleb-resnet34-LM"
-CPU = ["CPUExecutionProvider"]  # на macOS onnx-asr сам включает CoreML, а он падает на GigaAM
+CPU = ["CPUExecutionProvider"]  # считаем на процессоре: CoreML на Mac падает на GigaAM
 POLL_S = 0.5
 MB = 1024 * 1024
 
@@ -38,13 +38,13 @@ def local_dir(name: str) -> Path:
 
 
 def _resolver(kind: str, name: str, offline: bool) -> Any:  # noqa: ANN401 — внутренний класс onnx-asr
-    from onnx_asr.loader import create_asr_resolver, create_se_resolver, create_vad_resolver
+    from onnx_asr.model_specs import create_asr_resolver, create_se_resolver, create_vad_resolver
 
     if kind == "asr":  # модель распознавания может быть из каталога, с Hugging Face или из папки человека
         ref = asr_models.parse(name)
-        return create_asr_resolver(ref.load_name, ref.local_dir, offline=offline or ref.local_only)
+        return create_asr_resolver(ref.load_name, local_dir=ref.local_dir, offline=offline or ref.local_only)
     factory = {"vad": create_vad_resolver, "se": create_se_resolver}[kind]
-    return factory(name, local_dir(name), offline=offline)
+    return factory(name, local_dir=local_dir(name), offline=offline)
 
 
 def _quantization(kind: str, name: str) -> str | None:
@@ -66,7 +66,7 @@ def _expected_bytes(resolver: Any, quantization: str | None = None) -> int | Non
     try:
         from huggingface_hub import HfApi
 
-        files = list(resolver.model_type._get_model_files(quantization).values())  # noqa: SLF001
+        files = list(resolver.model_spec.file_patterns(quantization).values())
         files = [f.replace("?", ".") if "?" in f else f for f in files]  # «encoder?int8.onnx» — это «encoder.int8.onnx»
         patterns = ["config.json", "config.yaml", *files, *(f.removeprefix("**/") for f in files)]
         patterns += [str(Path(f).with_suffix(".onnx?data")) for f in files if f.endswith(".onnx")]

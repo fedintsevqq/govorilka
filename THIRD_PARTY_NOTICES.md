@@ -10,16 +10,16 @@
 | Компонент | Версия | Лицензия | Автор и источник |
 |---|---|---|---|
 | Qt и PySide6 | 6.11 | LGPL-3.0 | The Qt Company, https://www.qt.io, https://pyside.org |
-| onnx-asr | 0.12.0 | MIT | Ilya Stupakov, https://github.com/istupakov/onnx-asr |
+| onnx-asr | 0.13.0 | MIT | Ilya Stupakov, https://github.com/istupakov/onnx-asr |
 | ONNX Runtime | 1.31 (на Mac Intel 1.23) | MIT | Microsoft, https://onnxruntime.ai |
 | NumPy | 2.5 | BSD-3-Clause | NumPy Developers, https://numpy.org |
 | SciPy | 1.18 | BSD-3-Clause | SciPy Developers, https://scipy.org |
-| python-soxr (libsoxr) | 1.1 | LGPL-2.1 или новее | Rob Sykes (libsoxr), dofuuz (обёртка), https://github.com/dofuuz/python-soxr |
-| PyAV | 19.0 | BSD-3-Clause | PyAV Contributors, https://github.com/PyAV-Org/PyAV |
+| python-soxr (libsoxr) | 1.2 | LGPL-2.1 или новее | Rob Sykes (libsoxr), dofuuz (обёртка), https://github.com/dofuuz/python-soxr |
+| PyAV | 19.1 | BSD-3-Clause | PyAV Contributors, https://github.com/PyAV-Org/PyAV |
 | FFmpeg и кодеки внутри PyAV | 9.0 | LGPL-2.1 и GPL-2.0 (см. ниже) | FFmpeg developers, https://ffmpeg.org |
-| LiveKit (эхоподавление WebRTC) | 1.1 | Apache-2.0 | LiveKit, https://livekit.io |
+| LiveKit (эхоподавление WebRTC) | 1.3 | Apache-2.0 | LiveKit, https://livekit.io |
 | PyAudioWPatch (только Windows) | 0.2.12 | Apache-2.0 | s0d3s, https://github.com/s0d3s/PyAudioWPatch |
-| comtypes (только Windows) | 1.4 | MIT | Thomas Heller, Enthought, https://github.com/enthought/comtypes |
+| comtypes (только Windows) | 1.5 | MIT | Thomas Heller, Enthought, https://github.com/enthought/comtypes |
 | truststore | 0.10 | MIT | Seth Michael Larson, https://github.com/sethmlarson/truststore |
 | Python | 3.12 | PSF License | Python Software Foundation, https://www.python.org |
 | PyInstaller (упаковка) | 6.x | GPL-2.0 с исключением для собранных программ | https://pyinstaller.org |

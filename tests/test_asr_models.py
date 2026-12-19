@@ -23,15 +23,12 @@ def test_catalog_models_and_their_int8_versions_are_parsed():
 
 
 def test_every_catalog_model_parses_into_its_own_folder_and_onnx_asr_knows_it():
-    import inspect
+    from onnx_asr.model_specs import create_asr_resolver
 
-    from onnx_asr import loader
-
-    known = inspect.getsource(loader)
     folders = set()
     for model in asr_models.CATALOG:
         ref = asr_models.parse(model.key)
-        assert f'"{ref.load_name}"' in known, model.key  # имя, которое понимает onnx-asr
+        create_asr_resolver(ref.load_name, local_dir=ref.local_dir, offline=True)  # имя, которое понимает onnx-asr
         assert "/" not in ref.local_dir.name and ref.local_dir.parent == MODELS_DIR
         folders.add(ref.local_dir)
         assert 1 <= model.speed <= 5 and 80 <= model.accuracy <= 100 and model.size_mb > 0
@@ -95,11 +92,11 @@ def test_a_folder_model_is_never_downloaded_or_prefetched(tmp_path, monkeypatch)
 
 
 def test_int8_download_size_counts_the_int8_files():
-    from onnx_asr.loader import create_asr_resolver
+    from onnx_asr.model_specs import create_asr_resolver
 
-    resolver = create_asr_resolver("gigaam-v3-e2e-rnnt", MODELS_DIR / "x", offline=True)
-    fp32 = list(resolver.model_type._get_model_files(None).values())
-    int8 = list(resolver.model_type._get_model_files("int8").values())
+    resolver = create_asr_resolver("gigaam-v3-e2e-rnnt", local_dir=MODELS_DIR / "x", offline=True)
+    fp32 = list(resolver.model_spec.file_patterns(None).values())
+    int8 = list(resolver.model_spec.file_patterns("int8").values())
     assert any("encoder.onnx" in f for f in fp32) and any("encoder?int8" in f for f in int8)
 
 
