@@ -37,7 +37,7 @@ def test_catalog_is_ordered_from_recommended_and_every_model_is_pinned():
     for entry in summary.CATALOG:
         assert len(entry.sha256) == 64 and entry.url.startswith("https://huggingface.co/")
         assert entry.min_ram_gb < entry.comfortable_ram_gb
-    assert summary.engine_build() is not None  # на машинах сборки (Windows x64, Mac arm64/x64) движок есть
+    assert summary.engine_build() is not None  # на машинах сборки (Windows x64, Mac arm64/x64, Linux x64/arm64) движок есть
 
 
 # ---------- загрузка с докачкой ----------

@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from govorilka import glossary, lexicon, textclean, words
+from govorilka import textclean
 
 log = logging.getLogger(__name__)
 
@@ -71,13 +71,19 @@ class Transcript:
             name = self.aliases.get(utterance.voice_id) if utterance.voice_id else None
             if name and utterance.speaker != name:
                 utterance = replace(utterance, speaker=name)
-            text = textclean.clean(utterance.text)
-            text = lexicon.correct(text, [*self.aliases.values(), *self.names])
-            text = glossary.correct(text)
-            text = words.correct(text)  # осечки распознавания поправляются по словарю русского языка
+            text = textclean.tidy(utterance.text, [*self.aliases.values(), *self.names])
             if text != utterance.text:
                 utterance = replace(utterance, text=text)
             self._items = sorted([*self._items, utterance], key=lambda u: u.start)
+
+    def edit_utterance(self, old: Utterance, text: str) -> bool:
+        """Меняет текст реплики вручную — в отличие от edit_note, подходит и для реплик людей."""
+        with self._lock:
+            for index, item in enumerate(self._items):
+                if item is old or item == old:
+                    self._items[index] = replace(item, text=text)
+                    return True
+        return False
 
     def edit_note(self, old: Utterance, text: str | None) -> bool:
         """Меняет текст отметки или убирает её (text=None). Работает только с отметками и заметками, не с репликами людей."""

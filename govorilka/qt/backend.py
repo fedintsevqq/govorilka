@@ -1109,10 +1109,27 @@ class Backend(QObject):
 
     @Slot(str, result="QVariantList")
     @safe_slot
-    def searchCalls(self, query: str) -> list:  # noqa: N802
-        """Умный поиск по прошлым созвонам: сохранённые расшифровки, слова в любом падеже."""
+    def glossaryPairs(self) -> list:  # noqa: N802
+        """Пары личного словаря: как слышится → как правильно."""
+        return [{"variant": variant, "canonical": canonical} for variant, canonical in self.controller.glossary_pairs()]
+
+    @Slot(str, str)
+    @safe_slot
+    def addGlossaryPair(self, variant: str, canonical: str) -> None:  # noqa: N802
+        if self.controller.glossary_add(variant, canonical):
+            self.toast.emit("Записал в словарь", "info")
+
+    @Slot(str)
+    @safe_slot
+    def removeGlossaryPair(self, variant: str) -> None:  # noqa: N802
+        self.controller.glossary_remove(variant)
+
+    @Slot(str, str, int, result="QVariantList")
+    @safe_slot
+    def searchCalls(self, query: str, speaker: str = "", days: int = 0) -> list:  # noqa: N802
+        """Умный поиск по прошлым созвонам: сохранённые расшифровки, слова в любом падеже. Фильтры: участник, период."""
         out: list[dict[str, str]] = []
-        for match in self.controller.search_calls(query.strip()):
+        for match in self.controller.search_calls(query.strip(), speaker=speaker.strip(), days=days):
             out.append(
                 {
                     "file": str(match.file),
@@ -1206,6 +1223,21 @@ class Backend(QObject):
         if item is not None and self.controller.edit_mark(item, None):
             self._refresh()
             self.toast.emit("Отметка убрана", "success")
+
+    @Slot(int, str)
+    @safe_slot
+    def editSpeech(self, row: int, text: str) -> None:  # noqa: N802
+        """Поправить реплику вручную: текст меняется в ленте и в файле транскрипта."""
+        rows = self._model.rows
+        if not 0 <= row < len(rows) or rows[row].kind == "partial":
+            return
+        text = text.strip()
+        if not text:
+            self.toast.emit("Пустой текст не сохранить", "error")
+            return
+        if self.controller.edit_utterance(rows[row].key, text):
+            self._refresh()
+            self.toast.emit("Реплика обновлена, в файле тоже", "success")
 
     def _mark_at(self, row: int) -> object | None:
         rows = self._model.rows

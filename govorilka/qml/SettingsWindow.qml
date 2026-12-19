@@ -77,6 +77,7 @@ Window {
         unloadBox.currentIndex = Math.max(0, [5, 10, 30, 0].indexOf(draft.unload_after_min))
         themeBox.currentIndex = ["system", "dark", "light"].indexOf(draft.theme)
         actionBox.currentIndex = draft.hotkey_action === "record" ? 1 : 0
+        glossaryList.reload()
         show()
         raise()
         requestActivate()
@@ -575,6 +576,22 @@ Window {
                         ChipToggle { exclusive: true; text: "Модель на компьютере"; iconName: "power"; checked: !assistantSection.api; onClicked: win.setValue("assistant_source", "local"); tip: "Разговор не покидает компьютер. Нужна память и время на ответ" }
                         ChipToggle { exclusive: true; text: "Через нейросеть в интернете"; iconName: "sparkle"; checked: assistantSection.api; onClicked: win.setValue("assistant_source", "api"); tip: "OpenAI, DeepSeek, OpenRouter, Claude или свой адрес по вашему ключу: быстрее и умнее" }
                     }
+                    Label { text: "Озвучка ответа голосом" }
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 7
+                        ChipToggle { exclusive: true; text: "Без голоса"; checked: win.draft.assistant_voice !== true; onClicked: win.setValue("assistant_voice", false); tip: "Ответ только текстом" }
+                        ChipToggle { exclusive: true; text: "Дмитрий"; iconName: "speaker"; checked: win.draft.assistant_voice === true && win.draft.assistant_voice_id !== "irina"; onClicked: (win.setValue("assistant_voice", true), win.setValue("assistant_voice_id", "dmitri")); tip: "Мужской голос: ответ читается вслух" }
+                        ChipToggle { exclusive: true; text: "Ирина"; iconName: "speaker"; checked: win.draft.assistant_voice === true && win.draft.assistant_voice_id === "irina"; onClicked: (win.setValue("assistant_voice", true), win.setValue("assistant_voice_id", "irina")); tip: "Женский голос: ответ читается вслух" }
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: "Ответ читает локальная нейросеть Piper: речь синтезируется на этом компьютере, текст никуда не уходит. Голосовая модель (около 63 МБ) скачается при первом ответе. Piper распространяется под GPL-3.0 — см. THIRD_PARTY_NOTICES.md."
+                        font.pixelSize: 12
+                        lineHeight: 1.2
+                        color: Theme.textTertiary
+                    }
                     Text {
                         visible: !assistantSection.api
                         Layout.fillWidth: true
@@ -700,6 +717,21 @@ Window {
                     checked: win.draft.summary_cloud === true
                     onToggled: (v) => win.setValue("summary_cloud", v)
                 }
+                Label { text: "Шаблон итогов" }
+                ComboField {
+                    id: summaryTemplate
+                    model: ["Общий итог созвона", "Стендап", "Разговор один на один", "Клиентский звонок"]
+                    currentIndex: Math.max(0, ["", "standup", "one_on_one", "client"].indexOf(win.draft.summary_template))
+                    onActivated: win.setValue("summary_template", ["", "standup", "one_on_one", "client"][currentIndex])
+                }
+                Text {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: "Шаблон подсказывает модели, какой разбор вести: стендап (сделано / в работе / планы / помехи), разговор один на один (настрой, трудности, обратная связь) или клиентский звонок (задача клиента, возражения, следующие шаги)."
+                    font.pixelSize: 12
+                    lineHeight: 1.2
+                    color: Theme.textTertiary
+                }
                 Repeater {
                     model: backend.llmCatalog
                     ModelCard {
@@ -719,6 +751,109 @@ Window {
                     }
                 }
                 StorageRow { kind: "llm" }
+            }
+
+            Section {
+                id: glossarySection
+                heading: "Личный словарь"
+                Text {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: "Слова, которые Говорилка пишет правильно: имена, названия, термины. Пара «как слышится → как правильно» работает в диктовке, расшифровке и подсказках. Свои пары Говорилка запоминает и сама — когда вы правите слово дважды."
+                    font.pixelSize: 12
+                    lineHeight: 1.2
+                    color: Theme.textTertiary
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Rectangle {
+                        Layout.preferredWidth: 190
+                        implicitHeight: 38
+                        radius: 12
+                        color: Theme.core
+                        border.color: newVariant.activeFocus ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.6) : Theme.shellLine
+                        TextField {
+                            id: newVariant
+                            anchors.fill: parent
+                            leftPadding: 12
+                            color: Theme.text
+                            placeholderText: "Как слышится"
+                            placeholderTextColor: Theme.textTertiary
+                            font.pixelSize: 13
+                            selectByMouse: true
+                            background: Item {}
+                            onAccepted: glossaryAdd.clicked()
+                        }
+                    }
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: 38
+                        radius: 12
+                        color: Theme.core
+                        border.color: newCanonical.activeFocus ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.6) : Theme.shellLine
+                        TextField {
+                            id: newCanonical
+                            anchors.fill: parent
+                            leftPadding: 12
+                            color: Theme.text
+                            placeholderText: "Как правильно: например, Kubernetes"
+                            placeholderTextColor: Theme.textTertiary
+                            font.pixelSize: 13
+                            selectByMouse: true
+                            background: Item {}
+                            onAccepted: glossaryAdd.clicked()
+                        }
+                    }
+                    PillButton {
+                        id: glossaryAdd
+                        text: "Добавить"
+                        enabled: newVariant.text.trim() !== "" && newCanonical.text.trim() !== ""
+                        onClicked: {
+                            backend.addGlossaryPair(newVariant.text.trim(), newCanonical.text.trim())
+                            newVariant.text = ""
+                            newCanonical.text = ""
+                            glossaryList.reload()
+                        }
+                    }
+                }
+                ColumnLayout {
+                    id: glossaryList
+                    property var pairs: []
+                    function reload() { pairs = backend.glossaryPairs() || [] }
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Repeater {
+                        model: glossaryList.pairs
+                        delegate: RowLayout {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Text {
+                                Layout.fillWidth: true
+                                elide: Text.ElideRight
+                                text: modelData.variant + "  →  " + modelData.canonical
+                                font.pixelSize: 13
+                                color: Theme.text
+                            }
+                            PillButton {
+                                text: "Убрать"
+                                implicitHeight: 28
+                                tip: "Убрать пару из словаря"
+                                onClicked: { backend.removeGlossaryPair(modelData.variant); glossaryList.reload() }
+                            }
+                        }
+                    }
+                }
+                Text {
+                    visible: glossaryList.pairs.length === 0
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: "Пока пусто. Добавьте пару вручную или научите Говорилку: поправьте слово в тексте, и она запомнит замену."
+                    font.pixelSize: 12
+                    lineHeight: 1.2
+                    color: Theme.textTertiary
+                }
             }
 
             Section {

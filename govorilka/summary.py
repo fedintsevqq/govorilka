@@ -85,6 +85,16 @@ ENGINES = {
         "48a3f733cd19b1b620997656ea77c109176aa5605b7d98ef26d81d11989001cb",
         f"llama-{ENGINE_BUILD}/llama-server",
     ),
+    ("linux", "x64"): EngineBuild(
+        f"llama-{ENGINE_BUILD}-bin-ubuntu-x64.tar.gz",
+        "e7576bb22c4a41c035beffad928305f797e86a73d67e8e5cc4221b91f7e5c33c",
+        f"llama-{ENGINE_BUILD}/llama-server",
+    ),
+    ("linux", "arm64"): EngineBuild(
+        f"llama-{ENGINE_BUILD}-bin-ubuntu-arm64.tar.gz",
+        "6962885a067763e27e2beff952dea1760644359c488e522e1de849f31da23ff7",
+        f"llama-{ENGINE_BUILD}/llama-server",
+    ),
 }
 
 
@@ -462,7 +472,13 @@ def _install_engine(build: EngineBuild, on_status: Callable[[str], None], cancel
                 bundle.extractall(staging)
         else:
             with tarfile.open(archive) as bundle:
-                bundle.extractall(staging, filter="data")  # без путей за пределы папки и без чужих владельцев
+                try:
+                    bundle.extractall(staging, filter="data")  # без путей за пределы папки и без чужих владельцев
+                except TypeError:  # Python < 3.11.4 не знает filter= — проверяем имена сами
+                    names = bundle.getnames()
+                    if any(name.startswith("/") or ".." in Path(name).parts for name in names):
+                        raise SummaryError("Подозрительный архив движка") from None
+                    bundle.extractall(staging)
         binary = staging / build.binary
         if not binary.is_file():
             raise SummaryError("В архиве движка не нашлось llama-server")
@@ -698,6 +714,43 @@ FORMAT = (
     "Без вступлений и заключений, только разделы. Не выдумывай то, чего не говорили."
 )
 
+TAIL = "Без вступлений и заключений, только разделы. Не выдумывай то, чего не говорили."
+
+TEMPLATES: dict[str, str] = {
+    # «» — общий формат (FORMAT выше); остальное — шаблоны для типичных созвонов
+    "standup": (
+        "Составь итоги стендапа в Markdown строго по разделам, пропуская пустые. "
+        "Начинай ответ сразу со строки «### Сделано»:\n"
+        "### Сделано\nЧто успели с прошлого раза, по пунктам.\n"
+        "### В работе\nЧто делаем сейчас и на каком этапе.\n"
+        "### Планы\nЧто дальше, со сроками, если их назвали.\n"
+        "### Помехи\nЧто мешает или блокирует. Если такого нет, раздел пропусти.\n" + TAIL
+    ),
+    "one_on_one": (
+        "Составь итоги разговора один на один в Markdown строго по разделам, пропуская пустые. "
+        "Начинай ответ сразу со строки «### Настрой»:\n"
+        "### Настрой\nОщущения от разговора в 1–2 предложениях.\n"
+        "### Что получилось\nУспехи, которые назвали.\n"
+        "### Трудности\nЧто тяжело, что тревожит, какие опасения прозвучали.\n"
+        "### Обратная связь\nЧто сказали друг другу: похвала и пожелания.\n"
+        "### Договорённости\nЗадачи и обещания: «Кто — что — срок», если назвали.\n" + TAIL
+    ),
+    "client": (
+        "Составь итоги клиентского звонка в Markdown строго по разделам, пропуская пустые. "
+        "Начинай ответ сразу со строки «### Клиент»:\n"
+        "### Клиент\nКомпания, собеседник и его роль, если назвали.\n"
+        "### Задача клиента\nЧто ему нужно и что сейчас не работает.\n"
+        "### Что мы предложили\nРешение, условия, цены — всё, что назвали.\n"
+        "### Сомнения и возражения\nЧто клиента остановило.\n"
+        "### Следующие шаги\n«Кто — что — когда»: демо, счёт, следующий звонок.\n" + TAIL
+    ),
+}
+
+
+def template_format(template: str) -> str:
+    """Инструкция формата итогов: выбранный шаблон или общий формат."""
+    return TEMPLATES.get(template, FORMAT)
+
 
 def clean_answer(text: str) -> str:
     """Убирает рассуждения моделей (<think>…</think>) и лишние пустые строки."""
@@ -773,12 +826,16 @@ def split_transcript(text: str, limit: int = CHUNK_CHARS) -> list[str]:
 
 
 def summarize(server: LlamaServer, transcript: str, on_status: Callable[[str], None] = lambda _: None,
-              cancelled: Callable[[], bool] = lambda: False) -> str:
-    """Итоги разговора. Длинный разговор сначала сжимается по частям в заметки, потом из заметок — итоги."""
+              cancelled: Callable[[], bool] = lambda: False, template: str = "") -> str:
+    """Итоги разговора. Длинный разговор сначала сжимается по частям в заметки, потом из заметок — итоги.
+
+    template — шаблон итогов («», standup, one_on_one, client): какой разбор вести.
+    """
+    fmt = template_format(template)
     chunks = split_transcript(transcript)
     if len(chunks) == 1:
         on_status("Составляю итоги…")
-        return clean_answer(server.chat(SYSTEM, f"Разговор:\n\n{transcript}\n\n{FORMAT}"))
+        return clean_answer(server.chat(SYSTEM, f"Разговор:\n\n{transcript}\n\n{fmt}"))
     notes = []
     for number, chunk in enumerate(chunks, 1):
         if cancelled():
@@ -793,4 +850,4 @@ def summarize(server: LlamaServer, transcript: str, on_status: Callable[[str], N
         )))
     on_status("Составляю итоги…")
     joined = "\n\n".join(f"Заметки по части {i}:\n{note}" for i, note in enumerate(notes, 1))
-    return clean_answer(server.chat(SYSTEM, f"Заметки по всему разговору:\n\n{joined}\n\n{FORMAT}"))
+    return clean_answer(server.chat(SYSTEM, f"Заметки по всему разговору:\n\n{joined}\n\n{fmt}"))

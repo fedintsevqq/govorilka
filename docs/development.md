@@ -19,7 +19,10 @@ mkdir -p bin && swiftc -O mac/audiotap.swift -o bin/govorilka-audiotap
 .venv/bin/python -m govorilka
 ```
 
-Тесты: `python -m pytest -q tests` (Qt работает без экрана, программная отрисовка). Самопроверки без окна, их же гоняет CI в собранных приложениях:
+Тесты: `python -m pytest -q tests/test_qt.py` (интерфейс) и `python -m pytest -q tests --ignore=tests/test_qt.py`
+(остальное) — двумя прогонами, так стабильнее (Qt без экрана, программная отрисовка). Те же тесты гоняет
+CI на Linux, Mac и Windows ([tests.yml](../.github/workflows/tests.yml)) — Linux ловит окружные ошибки
+(пути, архивы, регистры файлов). Самопроверки без окна, их же гоняет CI в собранных приложениях:
 
 - `Govorilka --selftest tests/fixtures/speech_ru.wav` — файл через весь путь (декодер, детектор речи, распознавание, голоса, эхоподавление), результат в `selftest.txt`;
 - `Govorilka --selftest-ui` — окна QML грузятся без ошибок и рисуют не пустоту, иконки на месте, результат в `selftest-ui.txt`.
@@ -44,6 +47,7 @@ git tag v0.3.0 && git push origin v0.3.0
 - `audio.py` — выбирает захват звука под ОС;
 - `audio_windows.py` — микрофон и loopback через WASAPI;
 - `audio_mac.py` — микрофон и системный звук через помощника `mac/audiotap.swift` (AVAudioEngine и ScreenCaptureKit);
+- `audio_linux.py` — заглушка: на Linux запись недоступна, всё остальное работает (нужно для CI);
 - `vad.py` — детектор речи Silero (нейросеть 2 МБ) и запасной по громкости;
 - `segmenter.py` — нарезка звука на фразы по паузам, длинную фразу режет в самом тихом месте;
 - `speakers.py` — отпечатки голосов (wespeaker), пересчёт голосов по ходу записи и после неё;
@@ -60,6 +64,13 @@ git tag v0.3.0 && git push origin v0.3.0
 - `echo.py` — фильтр эха колонок;
 - `session.py` — одна запись: устройства, потоки, автосохранение;
 - `transcript.py` — реплики и Markdown;
+- `textclean.py` — чистка текста: запинки, регистры, числа и даты; `tidy()` собирает всю цепочку правок;
+- `words.py` — словарь русского языка (OpenCorpora): правка осечек и поиск по формам; данные лежат архивом
+  `govorilka/data/morph.tar.gz` (собирает `tools/build_lexicon.py`) и распаковываются в данные пользователя
+  при первом обращении;
+- `glossary.py` — правильные написания: большой словарь, личный (`glossary.txt`) и авто-обучение после созвонов;
+- `tts.py` — озвучка ответов голосом: локальная нейросеть Piper, голоса скачиваются с Hugging Face (см.
+  THIRD_PARTY_NOTICES.md про GPL);
 - `claude_bridge.py` — запуск Claude Code в терминале;
 - `ai.py` — какие нейросети поддерживаются, проверка страны, текст для чатов;
 - `desktop_apps.py` — поиск и запуск настольных ChatGPT и Claude;

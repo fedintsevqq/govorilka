@@ -164,7 +164,8 @@ def test_bundled_base_follows_the_platform(monkeypatch, tmp_path):
 
 @pytest.mark.skipif(sys.platform == "darwin", reason="порядок поиска на Windows")
 def test_own_install_beats_the_bundled_copy_and_bundled_is_the_fallback(tmp_path, monkeypatch):
-    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))   # Path.home() на Windows…
+    monkeypatch.setenv("HOME", str(tmp_path))          # …а на macOS и Linux — по HOME
     monkeypatch.setattr(shutil, "which", lambda name: None)
     bundled = make_bundled(tmp_path / "desktop", "2.1.308", "h")
     monkeypatch.setattr(claude_bridge, "bundled_base", lambda: tmp_path / "desktop")

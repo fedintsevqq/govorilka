@@ -12,7 +12,8 @@ Item {
     property string hotkeyLabel: ""
     property bool recording: false
     signal renameRequested(string voiceId, string name, color tint)
-    signal editMarkRequested(int row, string text)
+            signal editMarkRequested(int row, string text)
+    signal editSpeechRequested(int row, string text)
     signal copyRequested(int startRow, int startPos, int endRow, int endPos)
     signal copyAllRequested()
 
@@ -228,6 +229,16 @@ Item {
             property alias header: header
             width: parent.width
             implicitHeight: body.implicitHeight + (showHeader ? header.height + 18 : 6)
+
+            HoverHandler { id: rowHover }   // правка реплики: карандаш появляется при наведении
+            IconButton {
+                visible: rowHover.hovered && !speech.partial && !root.hasSelection
+                x: speech.width - 30
+                y: 12
+                iconName: "edit"
+                tip: "Поправить реплику: текст сохранится в ленте и в файле"
+                onClicked: root.editSpeechRequested(speech.parent.index, speech.parent.text)
+            }
 
             Rectangle {   // кружок с инициалом
                 visible: speech.showHeader

@@ -689,6 +689,7 @@ ApplicationWindow {
                     onCopyRequested: (startRow, startPos, endRow, endPos) => backend.copySelection(startRow, startPos, endRow, endPos)
                     onCopyAllRequested: backend.copyTranscript()
                     onEditMarkRequested: (row, text) => markSheet.ask(row, text)
+                    onEditSpeechRequested: (row, text) => speechSheet.ask(row, text)
                 }
             }
         }
@@ -720,6 +721,7 @@ ApplicationWindow {
     PermissionSheet { id: permissionSheet }
     RenameSheet { id: renameSheet }
     MarkSheet { id: markSheet }
+    SpeechSheet { id: speechSheet }
 
     Onboarding { id: tour }
     FeatureGuide { id: featureGuide }

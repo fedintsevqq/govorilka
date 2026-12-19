@@ -162,7 +162,9 @@ def stream_chat(
                     on_delta("".join(parts))
     except urllib.error.HTTPError as exc:
         try:
-            detail = exc.read().decode("utf-8", "replace")[:300] if exc.fp else ""
+            detail = exc.read()   # у пустой ошибки разные Python подкладывают и bytes, и str
+            detail = detail.decode("utf-8", "replace") if isinstance(detail, bytes) else str(detail)
+            detail = detail[:300]
         except OSError:  # сервер оборвал соединение, не дослав пояснение: обойдёмся кодом ответа
             detail = ""
         if exc.code in (401, 403):

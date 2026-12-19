@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 
 # Звуки-запинки: не слова, убрать безопасно всегда.
 _NOISE = ("э", "ээ", "э-э", "э-э-э", "эээ", "ээээ", "м", "мм", "м-м", "м-м-м", "ммм", "хм", "хмм", "мхм", "умм", "эмм")
@@ -153,3 +154,17 @@ def caps(text: str) -> str:
 def clean(text: str) -> str:
     """Вся чистка по порядку: запинки и паразиты, даты, цифры, заглавные."""
     return caps(numbers(dates(remove_fillers(text))))
+
+
+def tidy(text: str, names: Iterable[str] = ()) -> str:
+    """Текст сразу в читаемом виде: все слои чистки по порядку.
+
+    Запинки и цифры, имена (по известным), термины из словаря написаний, осечки распознавания
+    по словарю русского языка. Один и тот же порядок — в транскрипте, диктовке и черновиках.
+    """
+    from govorilka import glossary, lexicon, words  # отложенные импорты: словари грузятся по требованию
+
+    text = clean(text)
+    text = lexicon.correct(text, names)
+    text = glossary.correct(text)
+    return words.correct(text)
