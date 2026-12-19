@@ -23,7 +23,7 @@ from govorilka.audio import AudioError
 from govorilka.audio_base import PermissionDeniedError
 from urllib.parse import quote
 
-from govorilka import ai, assistant, desktop_apps, features, models, search, secrets_store, summary, updates, version
+from govorilka import ai, assistant, desktop_apps, features, glossary, models, search, secrets_store, summary, updates, version
 from govorilka.claude_bridge import ClaudeNotFoundError, build_prompt, open_in_claude
 from govorilka.dictation import Dictation, SpeechGate
 from govorilka.config import FROZEN, DATA_DIR, SOURCE_SYSTEM, SPEAKER_FILE, SPEAKER_OTHERS, Settings, load_settings, save_settings
@@ -513,7 +513,15 @@ class Controller:
         return helper is not None and helper.answer_last()
 
     def _after_recording(self, session: Session) -> None:
+        self._learn_spellings(session.transcript)
         self._refine(session.transcript, session.diarizers(), {"system": SPEAKER_OTHERS}, session.saver.save)
+
+    def _learn_spellings(self, transcript) -> None:  # noqa: ANN001 — transcript: Transcript (импорт циклический)
+        """После созвона словарь досматривает разговор и запоминает новые написания слов."""
+        try:
+            glossary.learn(item.text for item in transcript.snapshot()[0])
+        except Exception:  # noqa: BLE001 — словарь не должен ломать сохранение разговора
+            log.exception("Не запомнил новые написания из разговора")
 
     def toggle_pause(self) -> None:
         if self.session is None:
@@ -602,6 +610,7 @@ class Controller:
         self._schedule_unload()
 
     def _after_file(self, job: FileJob) -> None:
+        self._learn_spellings(job.transcript)
         if job.diarizer is not None and job.diarizer.history:
             self._refine(job.transcript, {"file": job.diarizer}, {"file": SPEAKER_FILE}, job.saver.save)
 

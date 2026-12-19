@@ -111,6 +111,7 @@ class Settings:
     capture_system: bool = True
     echo_filter: bool = True  # убирать из микрофона звук колонок
     split_speakers: bool = True  # различать собеседников по голосу: «Собеседник 1», «Собеседник 2»
+    participants: str = ""  # имена участников созвона через запятую: реплики подписываются сразу
     hotkey_enabled: bool = True  # старт и стоп записи по комбинации клавиш, когда окно свёрнуто
     hotkey: str = DEFAULT_HOTKEY  # «ctrl+shift», «alt+cmd», «ctrl+alt+r»
     show_indicator: bool = False  # маленькая плашка «● Запись» поверх окон (видна только вам, не в демонстрации)
@@ -143,6 +144,11 @@ class Settings:
     @property
     def transcripts_path(self) -> Path:
         return Path(self.transcripts_dir)
+
+    @property
+    def participant_names(self) -> tuple[str, ...]:
+        """Имена участников созвона, которые человек ввёл в настройках."""
+        return tuple(name.strip() for name in self.participants.split(",") if name.strip())
 
     @property
     def claude_path(self) -> Path:

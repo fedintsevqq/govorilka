@@ -11,7 +11,7 @@ def test_utterances_sorted_by_start():
     t = make()
     t.add(Utterance("Собеседник", 5.0, "второе"))
     t.add(Utterance("Я", 1.0, "первое"))
-    assert [u.text for u in t.utterances] == ["первое", "второе"]
+    assert [u.text for u in t.utterances] == ["Первое", "Второе"]  # чистка начинает предложения с заглавной
 
 
 def test_markdown_contains_title_date_and_lines():

@@ -105,7 +105,7 @@ class FileJob:
         on_done: Callable[[Path | None, str | None], None],
     ) -> None:
         self.source_path = path
-        self.transcript = Transcript(datetime.now(), path.stem)
+        self.transcript = Transcript(datetime.now(), path.stem, settings.participant_names)
         self.saver = AutoSaver(self.transcript, settings.transcripts_path)
         self._engines = engines
         self._diarize = settings.split_speakers

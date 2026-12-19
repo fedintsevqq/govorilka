@@ -113,7 +113,7 @@ def copy_mime(source: QMimeData | None) -> QMimeData | None:
     return copy
 
 
-CLEARABLE = {"claude_workdir"}  # пустое значение — осмысленное «по умолчанию» (папка транскриптов)
+CLEARABLE = {"claude_workdir", "participants"}  # пустое значение — осмысленное «по умолчанию» (папка транскриптов, без имён)
 
 
 def map_to_settings(current: Settings, data: dict[str, object]) -> Settings:
