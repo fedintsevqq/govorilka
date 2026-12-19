@@ -216,11 +216,22 @@ class NoHotkeys:
     def stop(self): ...
 
 
+class StubGate:
+    """Гейт в тестах всегда считает, что человек заговорил."""
+
+    def __init__(self, audio=None, on_level=None):
+        self.preroll = []
+
+    def wait(self, released):
+        return True
+
+
 class StubDictation:
     created = []
 
-    def __init__(self, engines, on_level=None, on_limit=None):
+    def __init__(self, engines, on_level=None, on_limit=None, preroll=None):
         self.finished = self.cancelled = False
+        self.preroll = preroll
         StubDictation.created.append(self)
 
     def start(self):
@@ -241,6 +252,7 @@ def controller(tmp_path, monkeypatch):
 
     StubDictation.created = []
     monkeypatch.setattr(controller_module, "Dictation", StubDictation)
+    monkeypatch.setattr(controller_module, "SpeechGate", StubGate)
     listener = Listener()
     c = controller_module.Controller(listener, Settings(transcripts_dir=str(tmp_path)), hotkeys=NoHotkeys())
     monkeypatch.setattr(c, "_ensure_engines", lambda: object())
@@ -301,3 +313,72 @@ def test_dictation_with_the_same_chord_as_recording_is_refused(tmp_path):
     Controller(listener, Settings(transcripts_dir=str(tmp_path), hotkey="ctrl+shift", dictation_hotkey="ctrl+alt"), hotkeys=Hotkeys())
     assert Hotkeys.dictation == parse_chord("ctrl+alt")
 
+
+
+# ---------- речь грузит модели, тишина — нет ----------
+
+def test_the_gate_starts_on_speech_and_keeps_the_sound():
+    from govorilka.dictation import SpeechGate
+
+    audio = FakeAudio(speech_script(("silence", 0.3), ("speech", 0.5)))
+    gate = SpeechGate(audio)
+    assert gate.wait(lambda: False) is True
+    assert gate.preroll  # накопленный звук достаётся диктовке и не теряется, пока грузились модели
+
+
+def test_the_gate_cancels_when_the_chord_is_released_silently():
+    from govorilka.dictation import SpeechGate
+
+    gate = SpeechGate(FakeAudio(speech_script(("silence", 1.0))))
+    assert gate.wait(lambda: True) is False  # отпустили сразу и молча — случайное нажатие
+
+
+def test_the_gate_starts_dictation_without_words_after_a_long_hold(monkeypatch):
+    from govorilka import dictation as dictation_module
+
+    monkeypatch.setattr(dictation_module, "GATE_CANCEL_S", 0.0)  # держали долго — диктовку ждут
+    gate = dictation_module.SpeechGate(FakeAudio(speech_script(("silence", 0.5))))
+    assert gate.wait(lambda: True) is True
+
+
+def test_the_sound_captured_while_models_loaded_is_not_lost():
+    engines = FakeEngines()
+    sound = speech_script(("speech", 0.5))  # сказали первые слова, пока грузились модели
+    preroll = [AudioChunk(chunk, i / 10) for i, chunk in enumerate(sound)]
+    dictation = Dictation(engines, FakeAudio(speech_script(("silence", 1.0))), preroll=preroll)
+    dictation.start()
+    time.sleep(0.3)
+    assert dictation.finish() == "фраза 1."  # первые слова достались диктовке без потерь
+
+
+def test_an_accidental_press_does_not_load_models_and_pastes_nothing(monkeypatch, controller):
+    from govorilka import controller as controller_module
+
+    class SilentGate(StubGate):
+        def wait(self, released):
+            return False  # речи не было: диктовку не начинаем
+
+    monkeypatch.setattr(controller_module, "SpeechGate", SilentGate)
+    c, listener = controller
+    loaded = []
+    monkeypatch.setattr(c, "_ensure_engines", lambda: loaded.append(True))
+    c.start_dictation()
+    assert wait_for(lambda: listener.phases[-1] == "")
+    assert listener.texts == [] and loaded == [] and c._dictation_run is None  # модели не тронуты
+
+
+def test_the_sound_before_the_models_loaded_reaches_dictation(monkeypatch, controller):
+    from govorilka import controller as controller_module
+
+    sound = AudioChunk(np.zeros(1600, dtype=np.float32), 0.0)
+
+    class GateWithSound(StubGate):
+        def __init__(self, audio=None, on_level=None):
+            self.preroll = [sound]
+
+    monkeypatch.setattr(controller_module, "SpeechGate", GateWithSound)
+    c, listener = controller
+    c.start_dictation()
+    c.stop_dictation()
+    assert wait_for(lambda: listener.texts == ["Купить хлеб."])
+    assert StubDictation.created[0].preroll == [sound]  # звук до загрузки моделей ушёл в диктовку

@@ -25,7 +25,7 @@ from urllib.parse import quote
 
 from govorilka import ai, assistant, desktop_apps, features, models, secrets_store, summary, updates, version
 from govorilka.claude_bridge import ClaudeNotFoundError, build_prompt, open_in_claude
-from govorilka.dictation import Dictation
+from govorilka.dictation import Dictation, SpeechGate
 from govorilka.config import FROZEN, DATA_DIR, SOURCE_SYSTEM, SPEAKER_FILE, SPEAKER_OTHERS, Settings, load_settings, save_settings
 from govorilka.engines import Engines, load_engines
 from govorilka.filejob import CANCELLED, FileJob
@@ -948,7 +948,7 @@ class Controller:
                 return
             run = _DictationRun()
             self._dictation_run = run
-        self.listener.on_dictation("loading" if self.engines is None else "listening")
+        self.listener.on_dictation("listening")  # уровень микрофона виден сразу, модели догрузятся после
         threading.Thread(target=self._open_dictation, args=(run,), name="dictation", daemon=True).start()
 
     def stop_dictation(self, cancelled: bool = False) -> None:
@@ -965,11 +965,20 @@ class Controller:
 
     def _open_dictation(self, run: _DictationRun) -> None:
         try:
+            # Сначала слушаем речь без моделей: случайное удержание комбинации не должно
+            # грузить модели заново, а сказанное в первые секунды копится и не теряется.
+            gate = SpeechGate(on_level=lambda level: self.listener.on_level("dictation", level))
+            if not gate.wait(run.released.is_set):
+                self._end_dictation(run)  # отпустили молча: текста нет, модели не грузились
+                return
+            if self.engines is None:
+                self.listener.on_dictation("loading")
             engines = self._ensure_engines()
             dictation = Dictation(
                 engines,
                 on_level=lambda level: self.listener.on_level("dictation", level),
                 on_limit=self.stop_dictation,
+                preroll=gate.preroll,
             )
             dictation.start()
         except PermissionDeniedError as exc:
