@@ -344,6 +344,7 @@ def test_garbage_from_the_model_is_recognised():
 
 
 def test_server_with_broken_gpu_math_is_restarted_on_the_processor(monkeypatch, tmp_path):
+    monkeypatch.setattr(summary, "_METAL_VERIFIED", False)
     started = []
 
     class Server:
@@ -363,3 +364,127 @@ def test_server_with_broken_gpu_math_is_restarted_on_the_processor(monkeypatch, 
     monkeypatch.setattr(summary, "LlamaServer", Server)
     server = summary.start_server(tmp_path, tmp_path)
     assert [s.metal for s in started] == [True, False] and started[0].stopped and server is started[1]
+
+
+# ---------- модель итогов по умолчанию зависит от памяти ----------
+
+def test_default_llm_matches_the_memory_of_the_computer(monkeypatch):
+    assert summary.default_llm(16.0) == "qwen3-4b"  # хватает на рекомендованную
+    assert summary.default_llm(8.0) == "qwen2.5-1.5b"  # 8 ГБ: большая считалась бы медленно и мешала бы всему
+    assert summary.default_llm(7.0) == "qwen2.5-1.5b"  # впритык по минимуму — тоже берём полегче
+    monkeypatch.setattr(summary, "total_ram_gb", lambda: 0.0)
+    assert summary.default_llm() == summary.DEFAULT_LLM  # память не узнали: остаёмся на рекомендованной
+
+
+def test_empty_summary_model_resolves_by_memory_but_own_choice_wins(tmp_path, monkeypatch):
+    from govorilka.config import Settings
+    from govorilka.controller import Controller
+
+    class Listener:
+        def __getattr__(self, name):
+            return lambda *a, **k: None
+
+    class NoHotkeys:
+        def set_chord(self, chord): ...
+
+    monkeypatch.setattr(summary, "default_llm", lambda *a: "qwen2.5-1.5b")
+    auto = Controller(Listener(), Settings(transcripts_dir=str(tmp_path)), hotkeys=NoHotkeys())
+    assert auto.summary_model().key == "qwen2.5-1.5b"  # не выбрано — по памяти компьютера
+
+    own = Controller(
+        Listener(), Settings(transcripts_dir=str(tmp_path), summary_model="yandexgpt-5-lite-8b"), hotkeys=NoHotkeys()
+    )
+    assert own.summary_model().key == "yandexgpt-5-lite-8b"  # свой выбор не перебиваем
+
+
+def test_the_video_chip_probe_runs_only_once_per_session(monkeypatch, tmp_path):
+    monkeypatch.setattr(summary, "_METAL_VERIFIED", False)
+    chats = []
+
+    class Server:
+        def __init__(self, engine, model, threads=None, gpu=True):
+            self.metal = gpu
+
+        def wait_ready(self, cancelled=None):
+            pass
+
+        def chat(self, system, user, max_tokens=0):
+            chats.append(user)
+            return "План: доделать релиз."
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr(summary, "LlamaServer", Server)
+    first = summary.start_server(tmp_path, tmp_path)
+    second = summary.start_server(tmp_path, tmp_path)
+    assert first.metal and second.metal
+    assert len(chats) == 1  # проверка видеоядра — один раз за сеанс, а не перед каждыми итогами
+
+
+# ---------- итоги нейросетью по ключу API ----------
+
+class _CloudListener:
+    def __getattr__(self, name):
+        return lambda *a, **k: None
+
+
+class _CloudHotkeys:
+    def set_chord(self, chord): ...
+
+
+def test_cloud_summary_sends_the_conversation_and_saves_the_result(tmp_path, monkeypatch):
+    from datetime import datetime
+
+    from govorilka import assistant
+    from govorilka.config import Settings
+    from govorilka.controller import Controller
+    from govorilka.transcript import Transcript, Utterance
+
+    sent = []
+
+    def fake_stream(endpoint, messages, on_delta, cancelled=lambda: False, max_tokens=0):
+        sent.append(messages)
+        return "### Кратко\nОбсудили релиз."
+
+    monkeypatch.setattr(assistant, "stream_chat", fake_stream)
+    monkeypatch.setattr(summary, "ensure_engine", lambda *a, **k: pytest.fail("локальную модель трогать не надо"))
+    controller = Controller(
+        _CloudListener(), Settings(transcripts_dir=str(tmp_path), summary_cloud=True), hotkeys=_CloudHotkeys()
+    )
+    monkeypatch.setattr(
+        controller, "assistant_endpoint", lambda: assistant.ChatEndpoint("https://api.openai.com/v1", "gpt-test", "key")
+    )
+    controller.transcript = Transcript(datetime(2026, 12, 19, 12, 0), "Планёрка")
+    controller.transcript.add(Utterance("Я", 1, "Обсудим релиз", 2, "mic"))
+    controller.last_file = tmp_path / "2026-12-19_12-00.md"
+    statuses = []
+    text = controller.make_summary(statuses.append)
+    assert text == "### Кратко\nОбсудили релиз."
+    body = sent[0][1]["content"]
+    assert "Обсудим релиз" in body and "### Задачи" in body  # разговор и шаблон итогов ушли провайдеру
+    assert statuses[0] == "Спрашиваю нейросеть…"
+    assert controller.transcript.summary == text
+    assert "Обсудили релиз." in controller.last_file.read_text(encoding="utf-8")  # итоги в файле разговора
+
+
+def test_cloud_summary_without_a_key_says_where_to_enter_it(tmp_path, monkeypatch):
+    from datetime import datetime
+
+    from govorilka import assistant
+    from govorilka.config import Settings
+    from govorilka.controller import Controller
+    from govorilka.transcript import Transcript, Utterance
+
+    controller = Controller(
+        _CloudListener(), Settings(transcripts_dir=str(tmp_path), summary_cloud=True), hotkeys=_CloudHotkeys()
+    )
+
+    def refuse():
+        raise assistant.AssistantError("Введите ключ API в настройках, раздел «Подсказки в звонке»")
+
+    monkeypatch.setattr(controller, "assistant_endpoint", refuse)
+    controller.transcript = Transcript(datetime(2026, 12, 19, 12, 0))
+    controller.transcript.add(Utterance("Я", 1, "Привет", 2, "mic"))
+    with pytest.raises(summary.SummaryError, match="ключ API"):
+        controller.make_summary(lambda _s: None)

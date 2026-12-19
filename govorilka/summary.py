@@ -45,11 +45,12 @@ GITHUB = ("github.com", ".githubusercontent.com")
 HUGGING_FACE = ("huggingface.co", ".huggingface.co", ".hf.co")
 MODELSCOPE = ("modelscope.cn", ".modelscope.cn")  # запасной источник: те же файлы, часто доступнее из России
 MODEL_HOSTS = HUGGING_FACE + MODELSCOPE
-CONTEXT_TOKENS = 16384
+CONTEXT_TOKENS = 12_288
 CHARS_PER_TOKEN = 3.0  # русский текст в токенизаторах Qwen — примерно 3 символа на токен
-CHUNK_CHARS = 24_000  # кусок длинного разговора: ~8 тысяч токенов, с запасом под инструкцию и ответ
+CHUNK_CHARS = 18_000  # кусок длинного разговора: ~6 тысяч токенов, с запасом под инструкцию и ответ;
+# скромнее прежнего: меньше памяти под разговор — на компьютерах с 8 ГБ итоги считаются быстрее
 START_TIMEOUT_S = 180.0
-ANSWER_TOKENS = 1200
+ANSWER_TOKENS = 700  # разделы итогов спокойно укладываются: короче ответ — быстрее и меньше воды
 
 
 class SummaryError(RuntimeError):
@@ -146,6 +147,24 @@ CATALOG: list[LlmModel] = [
 ]
 CATALOG_BY_KEY = {model.key: model for model in CATALOG}
 DEFAULT_LLM = "qwen3-4b"
+
+
+def default_llm(ram_gb: float = 0.0) -> str:
+    """Модель итогов без ручного выбора: по памяти компьютера, а не всегда большая.
+
+    На компьютере с 8 ГБ Qwen3 4B запустится, но итоги будут считаться медленно, а другие программы
+    тормозить: такому компьютеру берём модель полегче. Выбранная в настройках модель остаётся своей.
+    """
+    if ram_gb <= 0:
+        ram_gb = total_ram_gb()
+    if ram_gb <= 0:  # память не узнали: рекомендованная подходит обычному ноутбуку
+        return DEFAULT_LLM
+    for comfortable in (True, False):  # сперва ищем модель по комфортному минимуму, потом — по жёсткому
+        for model in CATALOG:
+            need = model.comfortable_ram_gb if comfortable else model.min_ram_gb
+            if ram_gb + 0.5 >= need:
+                return model.key
+    return DEFAULT_LLM
 
 
 # ---------- память компьютера ----------
@@ -668,7 +687,7 @@ SYSTEM = (
     "ничего не придумывай, не добавляй сроков и имён, которых не называли. Пиши коротко и по делу."
 )
 FORMAT = (
-    "Составь итоги в Markdown строго по разделам, пропуская пустые:\n"
+    "Составь итоги в Markdown строго по разделам, пропуская пустые. Начинай ответ сразу со строки «### Кратко»:\n"
     "### Кратко\n2–4 предложения: о чём говорили и к чему пришли.\n"
     "### Решения\nТолько то, о чём прямо договорились («решили», «принято», «договорились»).\n"
     "### Задачи\nОтдельный пункт на каждое обещание или поручение: «Кто — что сделать — срок». Кто — тот, кто взял на себя "
@@ -697,16 +716,23 @@ def looks_like_text(text: str) -> bool:
     return usual / len(letters) >= 0.9
 
 
+_METAL_VERIFIED = False  # видеоядро уже ответило по-человечески в этом сеансе: проверку не повторяем
+
+
 def start_server(engine: Path, model: Path, cancelled: Callable[[], bool] = lambda: False) -> LlamaServer:
     """Запускает llama-server и проверяет короткий ответ. На видеоядре ответ — бессмыслица (бывает в виртуальных
-    машинах и на редких сборках macOS): перезапускаем на процессоре. Медленнее, но правильно."""
+    машинах и на редких сборках macOS): перезапускаем на процессоре. Медленнее, но правильно.
+
+    Проверка занимает десятки секунд, поэтому после первого человеческого ответа видеоядра её больше не повторяем."""
+    global _METAL_VERIFIED
     server = LlamaServer(engine, model)
     try:
         server.wait_ready(cancelled=cancelled)
-        if not getattr(server, "metal", False):
+        if not getattr(server, "metal", False) or _METAL_VERIFIED:
             return server
         probe = server.chat("Отвечай по-русски.", "Напиши одно предложение: какой сегодня план работы?", max_tokens=40)
         if looks_like_text(probe):
+            _METAL_VERIFIED = True
             return server
         log.warning("Модель на видеоядре отвечает бессмыслицей (%r): перезапускаю на процессоре", probe[:80])
     except BaseException:
@@ -762,7 +788,7 @@ def summarize(server: LlamaServer, transcript: str, on_status: Callable[[str], N
             f"Это часть {number} из {len(chunks)} длинного разговора:\n\n{chunk}\n\n"
             "Выпиши подробные заметки: о чём говорили, какие решения приняли, кто что обещал сделать и к какому сроку, "
             "какие вопросы остались. Только факты из этой части.",
-            max_tokens=800,
+            max_tokens=500,
         )))
     on_status("Составляю итоги…")
     joined = "\n\n".join(f"Заметки по части {i}:\n{note}" for i, note in enumerate(notes, 1))

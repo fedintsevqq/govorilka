@@ -26,6 +26,7 @@ from PySide6.QtGui import QCursor, QDesktopServices, QGuiApplication, QWindow
 from govorilka.audio_base import PermissionDeniedError
 from govorilka.config import MODELS_DIR, SAMPLE_RATE, SOURCE_MIC, SOURCE_SYSTEM, Settings
 from govorilka.controller import AppState, ClaudeResult, Controller, Listener
+from govorilka import summary
 from govorilka.engines import LOADING
 from govorilka.recognizer import Recognizer
 from govorilka.hotkeys import (
@@ -87,6 +88,8 @@ def access_state(granted: bool | None) -> str:
 
 def settings_to_map(settings: Settings) -> dict[str, object]:
     data = asdict(settings)
+    if not data.get("summary_model"):
+        data["summary_model"] = summary.default_llm()  # пусто — модель, подходящая памяти этого компьютера
     for field_name, label in (("hotkey", "hotkeyLabel"), ("dictation_hotkey", "dictationLabel")):
         try:
             data[label] = format_chord(parse_chord(getattr(settings, field_name)))
@@ -1106,6 +1109,31 @@ class Backend(QObject):
     def openTranscript(self) -> None:  # noqa: N802
         if not self.controller.open_transcript():
             self.toast.emit("Транскрипта пока нет", "info")
+
+    @Slot(str, result="QVariantList")
+    @safe_slot
+    def searchCalls(self, query: str) -> list:  # noqa: N802
+        """Умный поиск по прошлым созвонам: сохранённые расшифровки, слова в любом падеже."""
+        out: list[dict[str, str]] = []
+        for match in self.controller.search_calls(query.strip()):
+            out.append(
+                {
+                    "file": str(match.file),
+                    "title": match.title,
+                    "when": match.when,
+                    "stamp": match.stamp,
+                    "speaker": match.speaker,
+                    "text": match.text,
+                }
+            )
+        return out
+
+    @Slot(str)
+    @safe_slot
+    def openCallFile(self, file: str) -> None:  # noqa: N802
+        """Клик по строке поиска: открыть файл этого созвона."""
+        if not self.controller.open_call(file):
+            self.toast.emit("Файл созвона не нашёлся", "error")
 
     @Slot(int, int, int, int)
     @safe_slot

@@ -79,6 +79,14 @@ def test_profile_and_context_reach_the_model():
     assert "Я тимлид" in messages[1]["content"] and "Собеседник 1: Привет" in messages[1]["content"]
 
 
+def test_the_question_goes_first_so_the_model_answers_it_and_not_the_context():
+    # маленькая модель после сорока реплик отвечала про разговор, а не про вопрос
+    messages = assistant.build_messages("Когда релиз?", ["Собеседник 1: Привет", "Я: Завтра"], "")
+    content = messages[1]["content"]
+    assert content.startswith("Вопрос собеседника: Когда релиз?")
+    assert content.index("Когда релиз?") < content.index("Собеседник 1: Привет")
+
+
 # ---------- подключение к записи и настройкам ----------
 
 
@@ -192,3 +200,17 @@ def test_capture_guard_reports_failure_instead_of_crashing():
     from govorilka.qt import capture_guard
 
     assert capture_guard.protect(0) == ""  # нет такого окна: «не получилось», без исключения
+
+
+def test_api_chat_sends_system_and_question_with_the_token_limit(monkeypatch):
+    seen = {}
+
+    def fake_stream(endpoint, messages, on_delta, cancelled=lambda: False, max_tokens=0):
+        seen["messages"], seen["max_tokens"] = messages, max_tokens
+        return "Ответ"
+
+    monkeypatch.setattr(assistant, "stream_chat", fake_stream)
+    chat = assistant.ApiChat(assistant.ChatEndpoint("https://api.openai.com/v1", "gpt-test", "key"))
+    assert chat.chat("система", "вопрос", max_tokens=500) == "Ответ"  # тот же интерфейс, что у llama-server итогов
+    assert seen["messages"] == [{"role": "system", "content": "система"}, {"role": "user", "content": "вопрос"}]
+    assert seen["max_tokens"] == 500

@@ -90,7 +90,7 @@ ApplicationWindow {
         }
     }
 
-    property string panel: "feed"   // правая панель: «Разговор» или «Итоги»
+    property string panel: "feed"   // правая панель: «Разговор», «Итоги» или «Поиск»
 
     Backdrop { anchors.fill: parent }
 
@@ -599,10 +599,11 @@ ApplicationWindow {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 1
-                        Row {   // вкладки: сам разговор и его итоги
+                        Row {   // вкладки: сам разговор, его итоги и поиск по прошлым созвонам
                             spacing: 6
                             ChipToggle { exclusive: true; text: "Разговор"; iconName: "people"; checked: window.panel === "feed"; onClicked: window.panel = "feed"; tip: "Реплики созвона" }
                             ChipToggle { exclusive: true; text: "Итоги"; iconName: "sparkle"; checked: window.panel === "summary"; onClicked: window.panel = "summary"; tip: "Кратко, решения, задачи и открытые вопросы: считает модель на этом компьютере" }
+                            ChipToggle { exclusive: true; text: "Поиск"; iconName: "search"; checked: window.panel === "search"; onClicked: window.panel = "search"; tip: "Поиск по прошлым созвонам, запрос можно надиктовать" }
                         }
                         Text {
                             Layout.fillWidth: true
@@ -670,6 +671,11 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     onOpenSettings: settingsWindow.openAt("summary")
+                }
+                SearchPanel {
+                    visible: window.panel === "search"
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
                 }
                 TranscriptView {
                     objectName: "feed"

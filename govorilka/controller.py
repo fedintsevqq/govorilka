@@ -23,9 +23,9 @@ from govorilka.audio import AudioError
 from govorilka.audio_base import PermissionDeniedError
 from urllib.parse import quote
 
-from govorilka import ai, assistant, desktop_apps, features, models, secrets_store, summary, updates, version
+from govorilka import ai, assistant, desktop_apps, features, models, search, secrets_store, summary, updates, version
 from govorilka.claude_bridge import ClaudeNotFoundError, build_prompt, open_in_claude
-from govorilka.dictation import Dictation
+from govorilka.dictation import Dictation, SpeechGate
 from govorilka.config import FROZEN, DATA_DIR, SOURCE_SYSTEM, SPEAKER_FILE, SPEAKER_OTHERS, Settings, load_settings, save_settings
 from govorilka.engines import Engines, load_engines
 from govorilka.filejob import CANCELLED, FileJob
@@ -715,7 +715,8 @@ class Controller:
     # ---------- итоги на локальной модели ----------
 
     def summary_model(self) -> summary.LlmModel:
-        return summary.CATALOG_BY_KEY.get(self.settings.summary_model) or summary.CATALOG_BY_KEY[summary.DEFAULT_LLM]
+        """Модель итогов: выбранная в настройках или по умолчанию — подходящая памяти этого компьютера."""
+        return summary.CATALOG_BY_KEY.get(self.settings.summary_model) or summary.CATALOG_BY_KEY[summary.default_llm()]
 
     def make_summary(self, on_status: Callable[[str], None], cancelled: Callable[[], bool] = lambda: False) -> str:
         """Итоги текущего разговора (вызывается из фонового потока). SummaryError — с понятным текстом."""
@@ -724,11 +725,44 @@ class Controller:
             raise summary.SummaryError("Пока не о чем подводить итоги: запишите созвон или расшифруйте файл")
         if self.state != AppState.IDLE or self.busy:
             raise summary.SummaryError("Дождитесь конца записи или расшифровки: итогам нужен весь разговор")
+        path = self.last_file  # файл этого разговора: пока считаются итоги, может начаться новая запись
+        text = transcript.to_plain_text()
+        if self.settings.summary_cloud:  # нейросеть по ключу API: на слабом компьютере быстрее и точнее
+            result = self._cloud_summary(text, on_status, cancelled)
+        else:
+            result = self._local_summary(text, on_status, cancelled)
+        if cancelled():
+            raise summary.SummaryError("Отменено")
+        if not result:
+            raise summary.SummaryError("Модель вернула пустой ответ. Попробуйте ещё раз или выберите другую модель")
+        transcript.summary = result
+        if path is not None:
+            try:
+                write_atomic(path, transcript.to_markdown())
+            except OSError as exc:
+                raise summary.SummaryError(f"Итоги готовы, но файл {path.name} не сохранился: {exc.strerror or exc}") from exc
+        return result
+
+    def _cloud_summary(self, text: str, on_status: Callable[[str], None], cancelled: Callable[[], bool]) -> str:
+        """Итоги нейросетью по ключу API: разговор уходит провайдеру, ответ приходит за секунды."""
+        try:
+            endpoint = self.assistant_endpoint()
+        except assistant.AssistantError as exc:
+            raise summary.SummaryError(f"{exc} — или выключите этот способ в настройках, раздел «Итоги»") from exc
+        on_status("Спрашиваю нейросеть…")
+        try:
+            return summary.summarize(assistant.ApiChat(endpoint, cancelled), text, on_status, cancelled)
+        except assistant.AssistantError as exc:
+            if cancelled():
+                raise summary.SummaryError("Отменено") from None
+            raise summary.SummaryError(str(exc)) from exc
+
+    def _local_summary(self, text: str, on_status: Callable[[str], None], cancelled: Callable[[], bool]) -> str:
+        """Итоги моделью на компьютере: разговор никуда не уходит."""
         model = self.summary_model()
         verdict, note = summary.fit(model, summary.total_ram_gb())
         if verdict == "no":
             raise summary.SummaryError(note + ". Выберите модель полегче в настройках, раздел «Итоги»")
-        path = self.last_file  # файл этого разговора: пока считаются итоги, может начаться новая запись
         engine = summary.ensure_engine(on_status, cancelled)
         weights = summary.ensure_model(model, on_status, cancelled)
         self.unload_models()  # модели распознавания сейчас не нужны: отдаём их гигабайт модели итогов
@@ -744,7 +778,7 @@ class Controller:
 
         threading.Thread(target=stop_on_cancel, name="summary-cancel", daemon=True).start()
         try:
-            text = summary.summarize(server, transcript.to_plain_text(), on_status, cancelled)
+            return summary.summarize(server, text, on_status, cancelled)
         except summary.SummaryError:
             if cancelled():
                 raise summary.SummaryError("Отменено") from None
@@ -752,17 +786,6 @@ class Controller:
         finally:
             done.set()
             server.stop()
-        if cancelled():
-            raise summary.SummaryError("Отменено")
-        if not text:
-            raise summary.SummaryError("Модель вернула пустой ответ. Попробуйте ещё раз или выберите другую модель")
-        transcript.summary = text
-        if path is not None:
-            try:
-                write_atomic(path, transcript.to_markdown())
-            except OSError as exc:
-                raise summary.SummaryError(f"Итоги готовы, но файл {path.name} не сохранился: {exc.strerror or exc}") from exc
-        return text
 
     def open_folder(self) -> None:
         folder = self.settings.transcripts_path
@@ -772,6 +795,22 @@ class Controller:
     def open_transcript(self) -> bool:
         if self.last_file and self.last_file.exists():
             open_path(self.last_file)
+            return True
+        return False
+
+    def search_calls(self, query: str) -> list[search.Match]:
+        """Умный поиск по прошлым созвонам в папке сохранённых расшифровок."""
+        return search.search(self.settings.transcripts_path, query)
+
+    def open_call(self, file: str | Path) -> bool:
+        """Открывает файл прошлого созвона в программе по умолчанию. Только из папки расшифровок."""
+        try:
+            path = Path(file).resolve()
+            path.relative_to(self.settings.transcripts_path.resolve())
+        except (OSError, ValueError):
+            return False  # чужой файл открывать не станем
+        if path.is_file() and path.suffix.lower() == ".md":
+            open_path(path)
             return True
         return False
 
@@ -948,7 +987,7 @@ class Controller:
                 return
             run = _DictationRun()
             self._dictation_run = run
-        self.listener.on_dictation("loading" if self.engines is None else "listening")
+        self.listener.on_dictation("listening")  # уровень микрофона виден сразу, модели догрузятся после
         threading.Thread(target=self._open_dictation, args=(run,), name="dictation", daemon=True).start()
 
     def stop_dictation(self, cancelled: bool = False) -> None:
@@ -965,11 +1004,20 @@ class Controller:
 
     def _open_dictation(self, run: _DictationRun) -> None:
         try:
+            # Сначала слушаем речь без моделей: случайное удержание комбинации не должно
+            # грузить модели заново, а сказанное в первые секунды копится и не теряется.
+            gate = SpeechGate(on_level=lambda level: self.listener.on_level("dictation", level))
+            if not gate.wait(run.released.is_set):
+                self._end_dictation(run)  # отпустили молча: текста нет, модели не грузились
+                return
+            if self.engines is None:
+                self.listener.on_dictation("loading")
             engines = self._ensure_engines()
             dictation = Dictation(
                 engines,
                 on_level=lambda level: self.listener.on_level("dictation", level),
                 on_limit=self.stop_dictation,
+                preroll=gate.preroll,
             )
             dictation.start()
         except PermissionDeniedError as exc:

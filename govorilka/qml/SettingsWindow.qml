@@ -684,11 +684,18 @@ Window {
                 Text {
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
-                    text: "Модель, которая пишет итоги созвона на вкладке «Итоги». Она работает на этом компьютере без интернета, скачивается один раз. "
+                    text: "Кто пишет итоги созвона на вкладке «Итоги»: модель на этом компьютере (без интернета, скачивается один раз) "
+                          + "или нейросеть по вашему ключу API. "
                           + (backend.ramGb > 0 ? "Памяти у компьютера: " + backend.ramGb + " ГБ." : "")
                     font.pixelSize: 12
                     lineHeight: 1.2
                     color: Theme.textTertiary
+                }
+                ToggleRow {
+                    title: "Считать нейросетью по ключу API"
+                    hint: "Быстрее и точнее, особенно на компьютерах с 8 ГБ памяти. Разговор уходит провайдеру — как при отправке в нейросеть. Ключ API и провайдер — в разделе «Подсказки в звонке»."
+                    checked: win.draft.summary_cloud === true
+                    onToggled: (v) => win.setValue("summary_cloud", v)
                 }
                 Repeater {
                     model: backend.llmCatalog

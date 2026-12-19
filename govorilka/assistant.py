@@ -30,7 +30,7 @@ from govorilka import net
 
 log = logging.getLogger(__name__)
 
-CONTEXT_LINES = 40  # сколько последних реплик видит модель: хватает на тему разговора и не тормозит
+CONTEXT_LINES = 15  # сколько последних реплик видит модель: хватает на тему, а лишние реплики только отвлекают
 ANSWER_TOKENS = 260
 TIMEOUT_S = 120
 SECRET_NAME = "assistant-api-key"
@@ -102,6 +102,22 @@ class ChatEndpoint:
         return net.is_loopback(self.base_url)
 
 
+class ApiChat:
+    """Разговор с провайдером по ключу API одним запросом: тот же интерфейс chat(), что у llama-server итогов.
+
+    Так итоги можно считать через summary.summarize, подменив только источник ответов: на слабом компьютере
+    нейросеть по ключу отвечает за секунды и точнее маленькой локальной модели.
+    """
+
+    def __init__(self, endpoint: ChatEndpoint, cancelled: Callable[[], bool] = lambda: False) -> None:
+        self._endpoint = endpoint
+        self._cancelled = cancelled
+
+    def chat(self, system: str, user: str, max_tokens: int = ANSWER_TOKENS) -> str:
+        messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+        return stream_chat(self._endpoint, messages, lambda _partial: None, self._cancelled, max_tokens=max_tokens)
+
+
 def stream_chat(
     endpoint: ChatEndpoint,
     messages: list[dict[str, str]],
@@ -170,18 +186,21 @@ def strip_thinking(text: str) -> str:
 
 SYSTEM = (
     "Ты подсказываешь человеку прямо во время созвона. Собеседник задал вопрос, человеку надо ответить сейчас. "
+    "Отвечай строго на вопрос собеседника, а не просто продолжай разговор. "
     "Напиши ответ, который он может сказать вслух: от первого лица, по-русски, коротко — 2–4 предложения или до "
-    "4 коротких пунктов. Сначала главное. Опирайся на разговор и на сведения о человеке, если они есть. Если не знаешь "
+    "4 коротких пунктов. Сначала главное. Опирайся на разговор и на сведения о человеке, если они есть: если ответ "
+    "уже прозвучал в разговоре, повтори его теми же фактами. Если не знаешь "
     "фактов, не выдумывай цифры и имена: подскажи, как ответить честно или уточнить вопрос. Без вступлений."
 )
 
 
 def build_messages(question: str, context: list[str], profile: str) -> list[dict[str, str]]:
+    """Вопрос — первым, разговор — справкой после: маленькая модель иначе отвечает про контекст, а не про вопрос."""
     about = f"Сведения о человеке и теме:\n{profile.strip()}\n\n" if profile.strip() else ""
     history = "\n".join(context[-CONTEXT_LINES:])
     return [
         {"role": "system", "content": SYSTEM},
-        {"role": "user", "content": f"{about}Разговор (последние реплики):\n{history}\n\nВопрос собеседника: {question}"},
+        {"role": "user", "content": f"Вопрос собеседника: {question}\n\n{about}Разговор (последние реплики, для справки):\n{history}"},
     ]
 
 

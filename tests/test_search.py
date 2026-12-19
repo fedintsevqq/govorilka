@@ -1,0 +1,110 @@
+"""Умный поиск по прошлым созвонам: формы слов, разбор строк транскрипта и поиск по папке."""
+
+from pathlib import Path
+
+from govorilka.search import Match, line_matches, search, words
+
+
+def test_words_are_normalized_without_case_and_yo():
+    assert words("Встретимся, Ёлки-палки!") == ["встретимся", "елки", "палки"]
+
+
+def test_words_match_in_any_case_form():
+    assert line_matches("встреча", "**[0:12] Аня:** обсудим встречу завтра")  # «встречу» — та же основа
+    assert line_matches("встречами", "созвонились про встречи")
+    assert line_matches("встреч", "на встрече обсуждали")  # надиктовали без окончания — тоже ищем
+    assert not line_matches("встреча", "**[0:12] Аня:** обсуждали отпуск")
+    assert not line_matches("кот", "обсудили котировку акций")  # короткие слова — только точно
+
+
+def test_every_word_of_the_query_must_be_in_the_line():
+    assert line_matches("хлеб молоко", "купить хлеб и молоко")
+    assert not line_matches("хлеб масло", "купить хлеб и молоко")
+
+
+def test_search_finds_utterances_with_time_and_speaker(tmp_path: Path):
+    (tmp_path / "2026-12-18_10-00.md").write_text(
+        "# Планёрка\n"
+        "\n"
+        "Дата: 18.12.2026 10:00\n"
+        "\n"
+        "**[0:05] Аня:** обсудим бюджет на квартал\n"
+        "\n"
+        "**[1:20] Борис:** бюджет согласован\n",
+        encoding="utf-8",
+    )
+    found = search(tmp_path, "бюджет")
+    assert [(m.speaker, m.stamp, m.text) for m in found] == [
+        ("Аня", "0:05", "обсудим бюджет на квартал"),
+        ("Борис", "1:20", "бюджет согласован"),
+    ]
+    assert found[0].title == "Планёрка" and found[0].when == "18.12.2026 10:00" and found[0].line == 5
+
+
+def test_search_reads_marks_notes_and_summary_lines(tmp_path: Path):
+    (tmp_path / "2026-12-18_10-00.md").write_text(
+        "# Созвон\nДата: 18.12.2026 10:00\n"
+        "## Итоги\n- Договорились про релиз\n"
+        "## Разговор\n"
+        "**[0:05] ★ тут обсуждали релиз**\n"
+        "_[0:09] пауза, потом релиз_\n",
+        encoding="utf-8",
+    )
+    found = search(tmp_path, "релиз")
+    assert [(m.stamp, m.speaker, m.text) for m in found] == [
+        ("", "", "Договорились про релиз"),
+        ("0:05", "", "тут обсуждали релиз"),
+        ("0:09", "", "пауза, потом релиз"),
+    ]
+
+
+def test_newer_calls_come_first_and_the_limit_is_kept(tmp_path: Path):
+    for day in ("17", "18"):
+        (tmp_path / f"2026-12-{day}_10-00.md").write_text(
+            f"# Созвон {day}\nДата: {day}.12.2026 10:00\n**[0:01] Аня:** важный разговор\n",
+            encoding="utf-8",
+        )
+    found = search(tmp_path, "разговор", limit=1)
+    assert len(found) == 1 and found[0].title == "Созвон 18"
+    assert all(isinstance(m, Match) for m in search(tmp_path, "разговор"))
+
+
+def test_empty_query_and_missing_folder_give_nothing(tmp_path: Path):
+    assert search(tmp_path, "   ") == []
+    assert search(tmp_path / "нет-такой-папки", "слово") == []
+
+
+# ---------- открытие найденного созвона ----------
+
+class _Listener:
+    def __getattr__(self, name):
+        return lambda *a, **k: None
+
+
+class _Hotkeys:
+    def set_chord(self, chord): ...
+    def set_dictation_chord(self, chord): ...
+    def start(self): ...
+    def stop(self): ...
+
+
+def test_open_call_opens_only_files_from_the_transcripts_folder(tmp_path: Path, monkeypatch):
+    from govorilka import controller as controller_module
+    from govorilka.config import Settings
+
+    opened = []
+    monkeypatch.setattr(controller_module, "open_path", opened.append)
+    controller = controller_module.Controller(
+        _Listener(), Settings(transcripts_dir=str(tmp_path)), hotkeys=_Hotkeys()
+    )
+    inside = tmp_path / "2026-12-18_10-00.md"
+    inside.write_text("# Созвон\n", encoding="utf-8")
+    assert controller.open_call(str(inside)) and opened == [inside.resolve()]
+
+    outside = tmp_path.parent / "чужой_файл.md"
+    outside.write_text("чужое", encoding="utf-8")
+    try:
+        assert not controller.open_call(str(outside))  # чужие файлы поиск не открывает
+    finally:
+        outside.unlink()
+    assert len(opened) == 1
