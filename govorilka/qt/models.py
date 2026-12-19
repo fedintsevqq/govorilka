@@ -32,6 +32,7 @@ class Row:
     first: bool  # первая реплика в группе одного говорящего
     key: object  # чем строка отличается от соседей: сама реплика или черновик источника
     voice_id: str = ""  # стабильный ярлык голоса: по нему переименовываем и красим, даже если показано имя
+    marks: tuple = ()  # сомнительные слова: {"start", "end", "score", "reason"} для подсветки в ленте
 
 
 ROLES = {
@@ -42,9 +43,11 @@ ROLES = {
     Qt.ItemDataRole.UserRole + 5: b"colorIndex",
     Qt.ItemDataRole.UserRole + 6: b"first",
     Qt.ItemDataRole.UserRole + 7: b"voiceId",
+    Qt.ItemDataRole.UserRole + 8: b"marks",
 }
 _FIELDS = {role: name.decode() for role, name in ROLES.items()}
-_ATTR = {"kind": "kind", "time": "time", "speaker": "speaker", "text": "text", "colorIndex": "color", "first": "first", "voiceId": "voice_id"}
+_ATTR = {"kind": "kind", "time": "time", "speaker": "speaker", "text": "text", "colorIndex": "color", "first": "first",
+        "voiceId": "voice_id", "marks": "marks"}
 
 
 class SpeakerColors:
@@ -62,6 +65,11 @@ class SpeakerColors:
 
     def reset(self) -> None:
         self._order.clear()
+
+
+def _mark_dicts(marks: tuple) -> tuple:
+    """confidence.Mark → словари для QML: роли отдают только простые типы."""
+    return tuple({"start": m.start, "end": m.end, "score": round(m.score, 3), "reason": m.reason} for m in marks)
 
 
 def build_rows(
@@ -83,7 +91,8 @@ def build_rows(
         else:
             voice = u.voice_id or u.speaker
             first = voice != previous_speaker
-            rows.append(Row("speech", format_offset(u.start), u.speaker, u.text, colors.index(voice, u.source), first, u, voice))
+            rows.append(Row("speech", format_offset(u.start), u.speaker, u.text, colors.index(voice, u.source), first, u, voice,
+                            _mark_dicts(u.marks)))
             previous_speaker = voice
     for event in sorted(partials, key=lambda e: e.start):
         if not event.text:

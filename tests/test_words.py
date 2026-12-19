@@ -93,3 +93,10 @@ def test_hostile_archive_is_rejected(tmp_path, monkeypatch):
     monkeypatch.setattr(words, "ARCHIVE", pkg / "data" / "morph.tar.gz")
     with pytest.raises(RuntimeError):
         words._data_dir()
+
+
+def test_candidates_offers_near_words_with_names_and_sound_pairs_first():
+    assert "Ольга" in words.candidates("Олга")  # звуковая пара ь/ъ — из правок слова
+    assert "Марина" in words.candidates("Марына")
+    assert words.candidates("микросервисы") == [] or all(words.known(c) for c in words.candidates("микросервисы"))
+    assert words.candidates("человек") == []  # настоящие слова не предлагаем к замене

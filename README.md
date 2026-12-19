@@ -6,7 +6,7 @@
   <a href="https://github.com/fedintsevqq/govorilka/releases/latest"><img alt="Версия" src="https://img.shields.io/github/v/release/fedintsevqq/govorilka?style=flat-square&color=7c5cff&label=%D0%B2%D0%B5%D1%80%D1%81%D0%B8%D1%8F"></a>
   <a href="https://github.com/fedintsevqq/govorilka/releases"><img alt="Скачиваний" src="https://img.shields.io/github/downloads/fedintsevqq/govorilka/total?style=flat-square&color=3fb6ff&label=%D1%81%D0%BA%D0%B0%D1%87%D0%B8%D0%B2%D0%B0%D0%BD%D0%B8%D0%B9"></a>
   <a href="LICENSE"><img alt="Лицензия MIT" src="https://img.shields.io/github/license/fedintsevqq/govorilka?style=flat-square&label=%D0%BB%D0%B8%D1%86%D0%B5%D0%BD%D0%B7%D0%B8%D1%8F"></a>
-  <img alt="Windows и macOS" src="https://img.shields.io/badge/Windows%20%C2%B7%20macOS-1b3a6b?style=flat-square">
+  <img alt="Windows, macOS и Linux" src="https://img.shields.io/badge/Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-1b3a6b?style=flat-square">
   <a href="https://github.com/fedintsevqq/govorilka/actions/workflows/release.yml"><img alt="Сборка" src="https://img.shields.io/github/actions/workflow/status/fedintsevqq/govorilka/release.yml?branch=main&style=flat-square&label=%D1%81%D0%B1%D0%BE%D1%80%D0%BA%D0%B0"></a>
   <a href="https://github.com/fedintsevqq/govorilka/actions/workflows/models.yml"><img alt="Модели" src="https://img.shields.io/github/actions/workflow/status/fedintsevqq/govorilka/models.yml?style=flat-square&label=%D0%BC%D0%BE%D0%B4%D0%B5%D0%BB%D0%B8"></a>
 </p>
@@ -41,14 +41,15 @@
 
 | Возможность | Что делает |
 |---|---|
-| **Текст по ходу звонка** | Микрофон и звук компьютера отдельно, у каждого собеседника свой цвет и номер. Имена подставляются из разговора («меня зовут Аня») или вписываются вручную. |
-| **Итоги и задачи** | Кратко, решения, кто что делает и к какому сроку, открытые вопросы. Пишет языковая модель на вашем же компьютере (Qwen или YandexGPT). |
+| **Текст по ходу звонка** | Микрофон и звук компьютера отдельно, у каждого собеседника свой цвет и номер. Имена подставляются из разговора («меня зовут Аня») или вписываются вручную. Осечки распознавания подсвечиваются: нажмите на слово — словарь предложит замену. |
+| **Итоги и задачи** | Кратко, решения, кто что делает и к какому сроку, открытые вопросы. Задачи — чек-лист с отметками «сделано», сохраняется в файле. Пишет языковая модель на вашем же компьютере (Qwen или YandexGPT). |
 | **Диктовка в любое окно** | Зажали Ctrl + Alt, сказали, отпустили: текст появился там, где стоит курсор. В браузере, Telegram, Word, где угодно. |
 | **Файлы** | Аудио и видео любой длины: mp3, m4a, wav, mp4, mkv, mov. Двухчасовая запись Zoom не съест память. |
 | **Десять моделей распознавания** | GigaAM v3 от Сбера для русского по умолчанию. Есть лёгкие для старых ноутбуков, телефонные, английские и многоязычные. |
 | **Подсказки в звонке** | По желанию: когда собеседник задаёт вопрос, отвечает модель на компьютере или нейросеть по вашему ключу. Ответ можно и услышать — его читает вслух локальная нейросеть Piper. Выключены по умолчанию. |
 | **Нейросеть одним нажатием** | Разговор уходит в ChatGPT, Claude, Claude Code, Gemini, DeepSeek, GigaChat или Алису вместе с вашим запросом. |
 | **Горячая клавиша и трей** | Запись стартует и останавливается комбинацией клавиш, окно можно держать свёрнутым. |
+| **Windows, macOS и Linux** | Запись микрофона и звука компьютера на всех трёх системах: на Linux — через PulseAudio или PipeWire. |
 
 <table>
   <tr>

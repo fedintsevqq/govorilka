@@ -1,0 +1,123 @@
+"""Пункты-действия из итогов: кто что обещал и к какому сроку.
+
+Итоги пишутся в Markdown, и разделы с задачами («Задачи», «Договорённости», «Следующие шаги», «Планы»)
+содержат строки вида «Кто — что сделать — срок». Этот модуль превращает их в чек-лист: что, кто, к когда
+и сделано ли. Отметки «сделано» хранятся прямо в Markdown («- [x] …»), поэтому переживают перезапуск
+и выгружаются вместе с итогами.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, replace
+
+# разделы итогов, в которых живут задачи (все шаблоны summary.py)
+TASK_HEADINGS = ("задачи", "договорённости", "следующие шаги", "планы")
+
+_HEADING = re.compile(r"^#{2,4}\s+(.+?)\s*$")
+_BULLET = re.compile(r"^\s*[-*+]\s+(?:\[[ xX]\]\s*)?(.*\S)\s*$")
+_DONE_BOX = re.compile(r"^\s*[-*+]\s*\[[xX]\]\s*")
+
+# часть строки похожа на срок: «до пятницы», «к 3 марта», «на следующей неделе», «к 20.05»
+_NUM = r"\d+(?:[.,:]\d+)*(?:\s*[а-яё]+)?"  # «3 марта», «20.05», «17:30»
+_WORD = r"[а-яё]+(?:\s+[а-яё]+){0,2}(?:\s+\d{4})?"  # «следующей неделе», «конце мая 2026»
+_DUE = re.compile(
+    rf"(?:^|\s)(?:до|к|на|к\s+концу)\s+(?:{_NUM}|{_WORD})(?=\s*$|\s*[,.—–]|\s+[—–-]\s+)",
+    re.IGNORECASE,
+)
+# часть строки похожа на имя исполнителя: «Я», «Иван», «Мария Петрова», «команда поддержки»
+_OWNER = re.compile(r"^[А-ЯЁA-Z][а-яёa-z]*(?:\s+[А-ЯЁA-Z][а-яёa-z]*){0,2}$|^(?:я|мы|он|она|они|кто-то)$")
+
+# разделители «кто — что — срок»
+_SEP = re.compile(r"\s+[—–-]\s+")
+
+
+@dataclass(frozen=True)
+class ActionItem:
+    """Одно обещание или поручение из итогов."""
+
+    text: str  # что сделать
+    owner: str  # кто взялся («Я», имя; пусто — не назвали)
+    due: str  # срок (пусто — не назвали)
+    done: bool  # отмечено как сделанное
+    line: int  # строка в Markdown с этим пунктом
+
+
+def _is_task_heading(title: str) -> bool:
+    name = title.strip().lower().rstrip(":")
+    return any(name.startswith(heading) for heading in TASK_HEADINGS)
+
+
+def _parse_line(text: str) -> tuple[str, str, str]:
+    """«Кто — что — срок» → (кто, что, срок). Не разобралось — всё уходит в «что»."""
+    parts = [p.strip(" .,:") for p in _SEP.split(text) if p.strip(" .,:")]
+    if len(parts) >= 3 and _OWNER.match(parts[0]):
+        due = parts[-1] if _DUE.search(f" {parts[-1]}") else ""
+        body = " — ".join(parts[1:-1] if due else parts[1:])
+        return parts[0], body, due
+    if len(parts) == 2 and _OWNER.match(parts[0]):
+        return parts[0], parts[1], ""
+    due = ""
+    body = text.strip()
+    match = _DUE.search(body)
+    if match and match.start() > 0:
+        head, tail = body[: match.start()].rstrip(" ,—–-"), body[match.start():].strip(" ,.")
+        if head:
+            return "", head, tail
+    return "", body, ""
+
+
+def extract(summary: str) -> list[ActionItem]:
+    """Пункты-действия из Markdown итогов: строки разделов с задачами."""
+    items: list[ActionItem] = []
+    in_tasks = False
+    for number, line in enumerate(summary.splitlines()):
+        heading = _HEADING.match(line)
+        if heading:
+            in_tasks = _is_task_heading(heading.group(1))
+            continue
+        if not in_tasks:
+            continue
+        bullet = _BULLET.match(line)
+        if not bullet:
+            continue
+        done = bool(_DONE_BOX.match(line))
+        owner, body, due = _parse_line(bullet.group(1))
+        if body:
+            items.append(ActionItem(body, owner, due, done, number))
+    return items
+
+
+def toggle(summary: str, index: int) -> str:
+    """Переключает отметку «сделано» пункта index и возвращает новый Markdown."""
+    items = extract(summary)
+    if not 0 <= index < len(items):
+        return summary
+    target = items[index]
+    lines = summary.splitlines()
+    line = lines[target.line]
+    if _DONE_BOX.match(line):
+        lines[target.line] = re.sub(r"^(\s*[-*+]\s*)\[[xX]\]\s*", r"\1", line)
+    else:
+        lines[target.line] = re.sub(r"^(\s*[-*+]\s*)", r"\1[x] ", line)
+    return "\n".join(lines)
+
+
+def toggle_inplace(summary: str, items: list[ActionItem], index: int) -> list[ActionItem]:
+    """Новый список пунктов после переключения отметки (список — т.к. done в самих пунктах устаревает)."""
+    updated = toggle(summary, index)
+    fresh = extract(updated)
+    # сохраняем порядок и число: если парсер что-то не разобрал после правки, возвращаем прежний список
+    return fresh if len(fresh) == len(items) else [replace(item, done=not item.done) if i == index else item
+                                                   for i, item in enumerate(items)]
+
+
+def to_markdown(items: list[ActionItem], title: str = "Задачи") -> str:
+    """Чек-лист для выгрузки: одна строка на пункт."""
+    lines = [f"### {title}"]
+    for item in items:
+        box = "x" if item.done else " "
+        who = f"{item.owner} — " if item.owner else ""
+        when = f" — {item.due}" if item.due else ""
+        lines.append(f"- [{box}] {who}{item.text}{when}")
+    return "\n".join(lines) + "\n"

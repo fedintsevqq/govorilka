@@ -272,7 +272,8 @@ class Session:
         if event.kind != "final":
             self._on_text(event)
             return
-        utterance = Utterance(event.speaker, event.start, event.text, event.end, event.source, event.speaker)
+        utterance = Utterance(event.speaker, event.start, event.text, event.end, event.source, event.speaker,
+                              marks=event.marks)
         with self._lock:
             if self._settings.echo_filter and self._drop_echo(utterance):
                 self._on_text(replace(event, kind="discard", text=""))

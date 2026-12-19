@@ -149,6 +149,35 @@ def correction(word: str) -> str | None:
     return None
 
 
+def candidates(word: str, limit: int = 3) -> list[str]:
+    """Ближайшие настоящие слова для замены осечки — от самых правдоподобных.
+
+    В отличие от correction() не боится нескольких кандидатов: выбирать человеку,
+    поэтому в подсказку идут и «почти подходит» (имена и звуковые пары — первыми).
+    """
+    morph = _analyzer()
+    if morph is None or len(word) < MIN_LEN or not all(c in _ALPHABET for c in word):
+        return []
+    low = word.lower()
+    if morph.word_is_known(low):
+        return []
+    found: dict[str, frozenset[str]] = {}
+    for cand, edit in _edits(low):
+        if cand[0] != low[0] or not morph.word_is_known(cand):
+            continue
+        found.setdefault(cand, edit)
+    if not found:
+        return []
+    from govorilka.names import known_name  # отложенный импорт: names → transcript → words
+
+    named = [c for c in found if known_name(c.capitalize())]
+    confusable = [c for c, edit in found.items()
+                  if (len(edit) == 2 and frozenset(edit) in _CONFUSABLE) or edit <= {"ь", "ъ"}]
+    rest = sorted(c for c in found if c not in named and c not in confusable)
+    ordered = named + [c for c in confusable] + rest
+    return [_fits_case(c, word) for c in ordered[:limit]]
+
+
 def correct(text: str) -> str:
     """Правит осечки распознавания в тексте. Настоящие слова и незнакомые термины не трогает."""
     import re
