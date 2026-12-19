@@ -15,6 +15,8 @@ from pathlib import Path
 
 import numpy as np
 
+from govorilka import lexicon
+
 log = logging.getLogger(__name__)
 
 SOURCE_MARK = "mark"  # отметка момента («тут обсуждали баг»)
@@ -61,11 +63,15 @@ class Transcript:
         self._lock = threading.Lock()
 
     def add(self, utterance: Utterance) -> None:
-        """Добавляет реплику. Если говорящего уже назвали, новая реплика сразу приходит с его именем."""
+        """Добавляет реплику. Если говорящего уже назвали, новая реплика сразу приходит с его именем,
+        а повреждённые распознаванием имена в тексте поправляются по известным именам."""
         with self._lock:
             name = self.aliases.get(utterance.voice_id) if utterance.voice_id else None
             if name and utterance.speaker != name:
                 utterance = replace(utterance, speaker=name)
+            text = lexicon.correct(utterance.text, self.aliases.values())
+            if text != utterance.text:
+                utterance = replace(utterance, text=text)
             self._items = sorted([*self._items, utterance], key=lambda u: u.start)
 
     def edit_note(self, old: Utterance, text: str | None) -> bool:

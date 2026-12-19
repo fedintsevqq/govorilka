@@ -26,11 +26,13 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from govorilka import net
+from govorilka import net, search
 
 log = logging.getLogger(__name__)
 
 CONTEXT_LINES = 15  # сколько последних реплик видит модель: хватает на тему, а лишние реплики только отвлекают
+RELEVANT_LINES = 8  # сколько реплик из всего разговора подбирать по теме вопроса
+MAX_CONTEXT_LINES = 400  # весь разговор помним для подбора реплик по теме (последние 400 реплик — минут 40)
 ANSWER_TOKENS = 260
 TIMEOUT_S = 120
 SECRET_NAME = "assistant-api-key"
@@ -195,12 +197,19 @@ SYSTEM = (
 
 
 def build_messages(question: str, context: list[str], profile: str) -> list[dict[str, str]]:
-    """Вопрос — первым, разговор — справкой после: маленькая модель иначе отвечает про контекст, а не про вопрос."""
+    """Вопрос — первым, разговор — справкой после: маленькая модель иначе отвечает про контекст, а не про вопрос.
+
+    В контекст попадают и реплики по теме вопроса из всего разговора (а не только последние): собеседник
+    спрашивает про то, что обсуждали в начале, — модель должна это видеть.
+    """
     about = f"Сведения о человеке и теме:\n{profile.strip()}\n\n" if profile.strip() else ""
     history = "\n".join(context[-CONTEXT_LINES:])
+    earlier = context[: -CONTEXT_LINES] if len(context) > CONTEXT_LINES else []
+    picked = "\n".join(search.relevant_lines(question, earlier, limit=RELEVANT_LINES))
+    topic = f"Из разговора по теме вопроса:\n{picked}\n\n" if picked else ""
     return [
         {"role": "system", "content": SYSTEM},
-        {"role": "user", "content": f"Вопрос собеседника: {question}\n\n{about}Разговор (последние реплики, для справки):\n{history}"},
+        {"role": "user", "content": f"Вопрос собеседника: {question}\n\n{about}{topic}Разговор (последние реплики, для справки):\n{history}"},
     ]
 
 
@@ -221,7 +230,7 @@ class CallAssistant:
         self._auto = auto
         self._stop_server = stop_server
         self._endpoint: ChatEndpoint | None = None
-        self._context: deque[str] = deque(maxlen=CONTEXT_LINES)
+        self._context: deque[str] = deque(maxlen=MAX_CONTEXT_LINES)  # помним весь разговор: реплики подбираются по теме
         self._last_other = ""
         self._questions: queue.Queue[str | None] = queue.Queue()
         self._generation = 0  # номер текущего вопроса: новый вопрос обрывает ответ на старый
