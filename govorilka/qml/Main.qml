@@ -19,6 +19,7 @@ ApplicationWindow {
 
     readonly property string phase: backend.state
     readonly property bool live: phase === "recording" || phase === "paused"
+    onLiveChanged: if (live) panel = "feed"   // живая транскрипция: при начале записи открываем ленту реплик
     readonly property bool idle: phase === "idle"
     readonly property var opts: backend.settings
     readonly property string markKeys: Qt.platform.os === "osx" ? "Ctrl+Shift+M" : "Ctrl+M"

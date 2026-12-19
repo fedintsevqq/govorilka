@@ -47,7 +47,7 @@ git tag v0.3.0 && git push origin v0.3.0
 - `audio.py` — выбирает захват звука под ОС;
 - `audio_windows.py` — микрофон и loopback через WASAPI;
 - `audio_mac.py` — микрофон и системный звук через помощника `mac/audiotap.swift` (AVAudioEngine и ScreenCaptureKit);
-- `audio_linux.py` — заглушка: на Linux запись недоступна, всё остальное работает (нужно для CI);
+- `audio_linux.py` — запись на Linux: микрофон и монитор динамиков через PulseAudio (работает и под PipeWire);
 - `vad.py` — детектор речи Silero (нейросеть 2 МБ) и запасной по громкости;
 - `segmenter.py` — нарезка звука на фразы по паузам, длинную фразу режет в самом тихом месте;
 - `speakers.py` — отпечатки голосов (wespeaker), пересчёт голосов по ходу записи и после неё;

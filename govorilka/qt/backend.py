@@ -23,6 +23,7 @@ import numpy as np
 from PySide6.QtCore import Property, QMimeData, QObject, QPoint, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QCursor, QDesktopServices, QGuiApplication, QWindow
 
+from govorilka import actions, confidence, words
 from govorilka.audio_base import PermissionDeniedError
 from govorilka.config import MODELS_DIR, SAMPLE_RATE, SOURCE_MIC, SOURCE_SYSTEM, Settings
 from govorilka.controller import AppState, ClaudeResult, Controller, Listener
@@ -214,6 +215,7 @@ class Backend(QObject):
         self._model = TranscriptModel(self)
         self._transcript: Transcript | None = None
         self._partials: dict[str, TextEvent] = {}
+        self._live_text = ""
         self._status = "Готово. Нажмите запись или откройте аудио/видео."
         self._elapsed = "00:00"
         self._levels = {SOURCE_MIC: 0.0, SOURCE_SYSTEM: 0.0}
@@ -616,6 +618,37 @@ class Backend(QObject):
         if self._transcript and self._transcript.summary:
             QGuiApplication.clipboard().setText(self._transcript.summary)
             self.toast.emit("Итоги скопированы", "success")
+
+    # ---------- пункты-действия из итогов ----------
+
+    def _actions_list(self) -> list[actions.ActionItem]:
+        return actions.extract(self._transcript.summary) if self._transcript and self._transcript.summary else []
+
+    summaryActions = Property("QVariantList", lambda self: [asdict(a) for a in self._actions_list()], notify=summaryChanged)  # noqa: N815
+
+    @Slot(int)
+    @safe_slot
+    def toggleAction(self, index: int) -> None:  # noqa: N802
+        """Отметка «сделано» у пункта-действия: меняет итоги и переписывает файл."""
+        if not self._transcript or not self._transcript.summary:
+            return
+        updated = actions.toggle(self._transcript.summary, index)
+        if updated == self._transcript.summary:
+            return
+        if self.controller.set_summary(updated):
+            self.summaryChanged.emit()
+        else:
+            self.toast.emit("Не сохранилось в файл — отметка живёт до перезапуска", "error")
+
+    @Slot()
+    @safe_slot
+    def copyActions(self) -> None:  # noqa: N802
+        items = self._actions_list()
+        if not items:
+            self.toast.emit("В итогах нет задач", "info")
+            return
+        QGuiApplication.clipboard().setText(actions.to_markdown(items))
+        self.toast.emit("Задачи скопированы чек-листом", "success")
 
     @Slot(str)
     @safe_slot
@@ -1239,6 +1272,45 @@ class Backend(QObject):
             self._refresh()
             self.toast.emit("Реплика обновлена, в файле тоже", "success")
 
+    # ---------- подсветка неуверенных мест ----------
+
+    @Slot(int, int, result="QVariantMap")
+    @safe_slot
+    def wordInfo(self, row: int, pos: int) -> dict:  # noqa: N802
+        """Слово в позиции клика и замены из словаря: что показать в подсказке по сомнительному месту."""
+        rows = self._model.rows
+        if not 0 <= row < len(rows) or rows[row].kind != "speech":
+            return {}
+        text = rows[row].text
+        hit = next(((s, e, w) for s, e, w in confidence.word_spans(text) if s <= pos < e), None)
+        if hit is None:
+            return {}
+        start, end, word = hit
+        mark = next((m for m in rows[row].marks if m["start"] <= pos < m["end"]), None)
+        suggestions = []
+        fix = words.correction(word)
+        if fix and fix != word:
+            suggestions.append(fix)
+        for cand in words.candidates(word):
+            if cand != word and cand not in suggestions:
+                suggestions.append(cand)
+        return {"word": word, "start": start, "end": end, "suggestions": suggestions,
+                "reason": mark["reason"] if mark else ""}
+
+    @Slot(int, int, int, str)
+    @safe_slot
+    def fixWord(self, row: int, start: int, end: int, word: str) -> None:  # noqa: N802
+        """Заменить слово в реплике: правка уходит и в файл транскрипта."""
+        rows = self._model.rows
+        if not 0 <= row < len(rows) or rows[row].kind != "speech":
+            return
+        text = rows[row].text
+        if not (0 <= start < end <= len(text)):
+            return
+        if self.controller.edit_utterance(rows[row].key, text[:start] + word + text[end:]):
+            self._refresh()
+            self.toast.emit(f"«{text[start:end]}» → «{word}»", "success")
+
     def _mark_at(self, row: int) -> object | None:
         rows = self._model.rows
         if not 0 <= row < len(rows) or rows[row].kind != "mark":
@@ -1601,6 +1673,7 @@ class Backend(QObject):
             self._elapsed_timer.stop()
         if self.controller.state == AppState.IDLE:
             self._partials.clear()
+            self._update_live_text()
             self._schedule_refresh()
         self._tick_elapsed()
         self.stateChanged.emit()
@@ -1627,12 +1700,23 @@ class Backend(QObject):
         self._status = text
         self.statusChanged.emit()
 
+    liveTextChanged = Signal()  # noqa: N815
+    liveText = Property(str, lambda self: self._live_text, notify=liveTextChanged)  # noqa: N815 — последняя недосказанная фраза
+
     def _on_text(self, event: TextEvent) -> None:
         if event.kind == "partial":
             self._partials[event.source] = event
         else:
             self._partials.pop(event.source, None)
+        self._update_live_text()
         self._schedule_refresh()
+
+    def _update_live_text(self) -> None:
+        latest = sorted(self._partials.values(), key=lambda e: e.start)
+        text = latest[-1].text if latest else ""
+        if text != self._live_text:
+            self._live_text = text
+            self.liveTextChanged.emit()
 
     def _on_level(self, source: str, level: float) -> None:
         if source == "dictation":
@@ -1646,6 +1730,7 @@ class Backend(QObject):
         self._transcript = transcript
         self.summaryChanged.emit()
         self._partials.clear()
+        self._update_live_text()
         self._model.clear()
         self.transcriptInfoChanged.emit()
 

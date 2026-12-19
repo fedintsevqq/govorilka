@@ -31,6 +31,7 @@ class Utterance:
     end: float = -1.0  # -1 — конец неизвестен, считаем равным началу
     source: str = ""  # откуда звук: mic, system или file (см. config.SOURCE_*)
     voice_id: str = ""  # стабильный ярлык голоса («Собеседник 2»); speaker — то, что показываем (может быть именем)
+    marks: tuple = ()  # сомнительные слова (confidence.Mark) — где распознавание могло напутать
 
     def __post_init__(self) -> None:
         if self.end < self.start:
@@ -81,7 +82,7 @@ class Transcript:
         with self._lock:
             for index, item in enumerate(self._items):
                 if item is old or item == old:
-                    self._items[index] = replace(item, text=text)
+                    self._items[index] = replace(item, text=text, marks=())  # позиции меток к новому тексту не годятся
                     return True
         return False
 

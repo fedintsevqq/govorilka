@@ -772,6 +772,21 @@ class Controller:
                 raise summary.SummaryError(f"Итоги готовы, но файл {path.name} не сохранился: {exc.strerror or exc}") from exc
         return result
 
+    def set_summary(self, text: str) -> bool:
+        """Правка итогов вручную (например, отметка «сделано» у задачи): переписывает и файл тоже."""
+        transcript = self.transcript
+        if transcript is None:
+            return False
+        transcript.summary = text
+        path = self.last_file
+        if path is None:
+            return True
+        try:
+            write_atomic(path, transcript.to_markdown())
+        except OSError:
+            return False
+        return True
+
     def _cloud_summary(self, text: str, on_status: Callable[[str], None], cancelled: Callable[[], bool]) -> str:
         """Итоги нейросетью по ключу API: разговор уходит провайдеру, ответ приходит за секунды."""
         try:
