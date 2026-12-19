@@ -6,6 +6,8 @@
 
 ## [Не выпущено]
 
+## [0.4.0] - 2026-12-19
+
 ### Добавлено
 - Итоги нейросетью по ключу API: переключатель в настройках, раздел «Итоги». Быстрее и точнее локальной модели,
   особенно на компьютерах с 8 ГБ памяти. Разговор уходит провайдеру — как при отправке в нейросеть.
@@ -115,7 +117,8 @@
   детектор речи Silero, разделение собеседников, расшифровка файлов, переключение устройств посреди звонка, сборки
   для Windows, Mac на Apple Silicon и Mac на Intel.
 
-[Не выпущено]: https://github.com/fedintsevqq/govorilka/compare/v0.3.3...HEAD
+[Не выпущено]: https://github.com/fedintsevqq/govorilka/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/fedintsevqq/govorilka/releases/tag/v0.4.0
 [0.3.3]: https://github.com/fedintsevqq/govorilka/releases/tag/v0.3.3
 [0.3.2]: https://github.com/fedintsevqq/govorilka/releases/tag/v0.3.2
 [0.3.1]: https://github.com/fedintsevqq/govorilka/releases/tag/v0.3.1
