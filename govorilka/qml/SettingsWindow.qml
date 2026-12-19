@@ -64,6 +64,7 @@ Window {
         apiKeyField.text = ""
         apiBox.currentIndex = Math.max(0, backend.apiPresets.findIndex(p => p.id === draft.assistant_api_preset))
         folderField.text = draft.transcripts_dir
+        participantsField.text = draft.participants || ""
         claudeField.text = draft.claude_workdir
         customKey = backend.isCustomModel(draft.model) ? draft.model : ""
         customOpen = false
@@ -529,6 +530,8 @@ Window {
                     Text { text: "В памяти голосов: " + backend.knownVoices; font.pixelSize: 13; color: Theme.textSecondary; Layout.fillWidth: true }
                     PillButton { text: "Забыть всех"; tip: "Стереть все запомненные голоса с этого компьютера"; variant: "danger"; implicitHeight: 36; onClicked: backend.forgetVoices() }
                 }
+                Label { text: "Участники созвона" }
+                FieldBox { id: participantsField; placeholder: "Например: Аня Орлова, Петя Ким. Реплики подписываются их именами с самого начала" }
             }
 
             Section {
@@ -871,6 +874,7 @@ Window {
                 iconName: "check"
                 onClicked: {
                     win.draft.transcripts_dir = folderField.text
+                    win.draft.participants = participantsField.text
                     win.draft.claude_workdir = claudeField.text
                     win.draft.claude_prompt = promptField.text
                     win.draft.assistant_profile = profileField.text

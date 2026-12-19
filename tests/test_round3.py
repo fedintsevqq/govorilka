@@ -49,10 +49,11 @@ def test_trial_build_is_newer_than_any_release_and_never_offered_an_update(monke
 def test_features_after_an_update_are_only_what_came_since_then():
     new = features.new_since("0.3.2")
     assert {f.key for f in new} >= {"dictation", "summary", "catalog", "update", "select", "autostart"}
-    assert all(f.since == "0.3.3" for f in new if f.key not in {"search", "summary-api"})
-    assert [f.key for f in features.new_since("0.3.3")] == ["summary-api", "search"]  # новое в 0.4.0
+    assert all(f.since == "0.3.3" for f in new if f.key not in {"search", "summary-api", "glossary", "clean-text", "hints-topic", "participants"})
+    assert [f.key for f in features.new_since("0.4.0")] == ["glossary", "clean-text", "hints-topic", "participants"]  # новое в 0.5.0
+    assert [f.key for f in features.new_since("0.3.3")] == ["glossary", "clean-text", "hints-topic", "participants", "summary-api", "search"]  # новое в 0.4.0 и 0.5.0
     assert len(features.new_since("0.0.0")) == len(features.FEATURES)
-    assert features.guide_version() == "0.4.0"  # у пробной сборки номера нет: берётся самая свежая версия из списка
+    assert features.guide_version() == "0.5.0"  # у пробной сборки номера нет: берётся самая свежая версия из списка
 
 
 def test_every_feature_text_fills_in_for_both_systems():
@@ -67,11 +68,11 @@ def test_every_feature_text_fills_in_for_both_systems():
 def test_whats_new_is_shown_once_after_an_update_and_never_to_a_new_user(make):
     old = make(tour_done=True, last_seen_version="0.3.2")
     assert old.whats_new_since() == "0.3.2"
-    assert old.settings.last_seen_version == "0.4.0" and old.whats_new_since() is None  # второй раз не показываем
+    assert old.settings.last_seen_version == "0.5.0" and old.whats_new_since() is None  # второй раз не показываем
     veteran = make(tour_done=True)  # пользовался до появления окна: отсчёт от 0.3.2
     assert veteran.whats_new_since() == features.BASELINE
     newcomer = make(tour_done=False)  # новому человеку хватит знакомства
-    assert newcomer.whats_new_since() is None and newcomer.settings.last_seen_version == "0.4.0"
+    assert newcomer.whats_new_since() is None and newcomer.settings.last_seen_version == "0.5.0"
 
 
 # ---------- автозапуск при установке ----------

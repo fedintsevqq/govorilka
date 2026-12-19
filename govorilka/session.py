@@ -57,7 +57,7 @@ class Session:
     ) -> None:
         if not (settings.capture_mic or settings.capture_system):
             raise AudioError("Включите хотя бы один источник: микрофон или звук компьютера")
-        self.transcript = Transcript(datetime.now(), title)
+        self.transcript = Transcript(datetime.now(), title, settings.participant_names)
         self._settings = settings
         self._engines = engines
         self._on_text = on_text

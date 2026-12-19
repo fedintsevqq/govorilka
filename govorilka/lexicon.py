@@ -27,7 +27,7 @@ def _stem(word: str) -> str:
     return word
 
 
-def _distance_one(left: str, right: str) -> bool:
+def distance_one(left: str, right: str) -> bool:
     """Различаются одной правкой: заменой, вставкой или удалением буквы."""
     if left == right or abs(len(left) - len(right)) > 1:
         return False
@@ -66,7 +66,7 @@ def _fix_word(match: re.Match[str], forms: dict[str, str]) -> str:
     for name_key, spelling in forms.items():
         if abs(len(word) - len(spelling)) > 1:  # дальше одного символа по длине — это похожее слово или прозвище
             continue
-        if not (low[0] == name_key[0] and _distance_one(key, name_key)):
+        if not (low[0] == name_key[0] and distance_one(key, name_key)):
             continue
         if key[-1:] != name_key[-1:]:  # конец основы цел: правим только середину
             continue

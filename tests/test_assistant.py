@@ -233,3 +233,8 @@ def test_build_messages_skips_topic_section_when_nothing_relevant():
     content = assistant.build_messages("Что с бюджетом", context, "")[1]["content"]
     assert "Из разговора по теме вопроса:" not in content
     assert "Строка 29" in content  # последние реплики на месте
+
+
+def test_build_messages_tells_the_model_how_to_spell_terms():
+    content = assistant.build_messages("Когда починим кубер", ["Собеседник 1: кубер упал в джире"], "")[1]["content"]
+    assert "Так правильно писать термины: Kubernetes, Jira" in content

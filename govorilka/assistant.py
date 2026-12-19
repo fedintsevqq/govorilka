@@ -26,7 +26,7 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from govorilka import net, search
+from govorilka import glossary, net, search
 
 log = logging.getLogger(__name__)
 
@@ -207,9 +207,11 @@ def build_messages(question: str, context: list[str], profile: str) -> list[dict
     earlier = context[: -CONTEXT_LINES] if len(context) > CONTEXT_LINES else []
     picked = "\n".join(search.relevant_lines(question, earlier, limit=RELEVANT_LINES))
     topic = f"Из разговора по теме вопроса:\n{picked}\n\n" if picked else ""
+    terms = glossary.terms(f"{question}\n{history}\n{picked}")
+    spelling = f"Так правильно писать термины: {', '.join(terms[:8])}.\n\n" if terms else ""
     return [
         {"role": "system", "content": SYSTEM},
-        {"role": "user", "content": f"Вопрос собеседника: {question}\n\n{about}{topic}Разговор (последние реплики, для справки):\n{history}"},
+        {"role": "user", "content": f"Вопрос собеседника: {question}\n\n{about}{spelling}{topic}Разговор (последние реплики, для справки):\n{history}"},
     ]
 
 

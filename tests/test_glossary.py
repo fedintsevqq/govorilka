@@ -1,0 +1,76 @@
+"""Словарь правильных написаний: встроенный, личный, авто-обучение."""
+
+from datetime import datetime
+
+from govorilka import glossary
+from govorilka.transcript import Transcript, Utterance
+
+
+# ─── встроенный словарь ───
+
+
+def test_variants_become_canonical_including_word_forms():
+    assert glossary.correct("встретились в кубернетесе и джирой") == "встретились в Kubernetes и Jira"
+    assert glossary.correct("пуш в гитхабом") == "пуш в GitHub"
+    assert glossary.correct("открой гитхаб") == "открой GitHub"
+
+
+def test_phrases_and_definitive_russian_spelling():
+    assert glossary.correct("во первых, сделай пул реквест") == "во-первых, сделай Pull request"
+    assert glossary.correct("бекенд и фронт енд") == "бэкенд и фронтенд"
+
+
+def test_ordinary_words_are_not_touched():
+    assert glossary.correct("он сел на стул и открыл дверь") == "он сел на стул и открыл дверь"
+
+
+def test_terms_lists_canonical_spelling():
+    assert glossary.terms("кубер упал, джира молчит") == ["Kubernetes", "Jira"]
+
+
+# ─── личный словарь ───
+
+
+def test_personal_pairs_win_over_builtin(tmp_path, monkeypatch):
+    personal = tmp_path / "glossary.txt"
+    personal.write_text("Кубер\tкубернетес\n", encoding="utf-8")
+    monkeypatch.setattr(glossary, "PERSONAL_FILE", personal)
+    assert glossary.correct("в кубернетесе упал под") == "в Кубер упал под"
+
+
+# ─── авто-обучение ───
+
+
+def test_suggest_finds_misspellings_with_a_clear_winner():
+    # «Олга» даже чаще «Ольги» — но настоящее имя главнее частоты
+    lines = ["Олга пришла", "ольга ушла", "Олга сидит", "Ольга сказала"]
+    assert glossary.suggest(lines) == [("олга", "Ольга")]
+
+
+def test_suggest_prefers_a_real_name_when_counts_are_equal():
+    lines = ["Марына сказала", "Марина пришла", "Марина ушла", "марына опоздала"]
+    assert glossary.suggest(lines) == [("марына", "Марина")]
+
+
+def test_suggest_ignores_word_forms_and_rare_pairs():
+    # «теста»/«тесте» — формы одного слова, стеммер их не трогает
+    assert glossary.suggest(["теста было два", "тесте сказали", "тесты упали", "теста хватит"]) == []
+    assert glossary.suggest(["Аня пришла", "Ане хватит"]) == []  # слишком мало повторов
+
+
+def test_learn_appends_to_personal_file(tmp_path, monkeypatch):
+    personal = tmp_path / "glossary.txt"
+    monkeypatch.setattr(glossary, "PERSONAL_FILE", personal)
+    learned = glossary.learn(["Олга пришла", "ольга ушла", "Олга сидит", "Ольга сказала"])
+    assert learned == [("олга", "Ольга")]
+    assert personal.read_text(encoding="utf-8") == "Ольга\tолга\n"
+    assert glossary.learn(["Олга опять"]) == []  # уже запомнили
+
+
+# ─── интеграция с транскриптом ───
+
+
+def test_transcript_add_cleans_text_and_fixes_spellings():
+    t = Transcript(datetime(2026, 12, 19), "Созвон")
+    t.add(Utterance("Я", 1, "э-э, ну мы как бы запустим кубер в джире", 2, "system"))
+    assert t.snapshot()[0][0].text == "Мы запустим Kubernetes в Jira"

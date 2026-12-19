@@ -488,3 +488,7 @@ def test_cloud_summary_without_a_key_says_where_to_enter_it(tmp_path, monkeypatc
     controller.transcript.add(Utterance("Я", 1, "Привет", 2, "mic"))
     with pytest.raises(summary.SummaryError, match="ключ API"):
         controller.make_summary(lambda _s: None)
+
+
+def test_format_has_topics_section():
+    assert "### Темы" in summary.FORMAT

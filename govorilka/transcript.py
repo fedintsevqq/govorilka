@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from govorilka import lexicon
+from govorilka import glossary, lexicon, textclean
 
 log = logging.getLogger(__name__)
 
@@ -52,9 +52,10 @@ def safe_filename(title: str) -> str:
 class Transcript:
     """Потокобезопасный список реплик, отсортированный по времени."""
 
-    def __init__(self, started_at: datetime, title: str = "") -> None:
+    def __init__(self, started_at: datetime, title: str = "", names: Iterable[str] = ()) -> None:
         self.started_at = started_at
         self.title = title
+        self.names = tuple(names)  # имена участников из настроек: известны до первого «меня зовут»
         self._items: list[Utterance] = []
         self.aliases: dict[str, str] = {}  # ярлык голоса -> имя, которое дал пользователь или узнала память голосов
         self.centroids: dict[str, np.ndarray] = {}  # ярлык голоса -> усреднённый отпечаток (для памяти голосов)
@@ -63,13 +64,16 @@ class Transcript:
         self._lock = threading.Lock()
 
     def add(self, utterance: Utterance) -> None:
-        """Добавляет реплику. Если говорящего уже назвали, новая реплика сразу приходит с его именем,
-        а повреждённые распознаванием имена в тексте поправляются по известным именам."""
+        """Добавляет реплику. Если говорящего уже назвали, новая реплика сразу приходит с его именем.
+        Текст приводится к читаемому виду: запинки и паразиты убираются, числа и даты пишутся цифрами,
+        имена и термины — в правильном написании."""
         with self._lock:
             name = self.aliases.get(utterance.voice_id) if utterance.voice_id else None
             if name and utterance.speaker != name:
                 utterance = replace(utterance, speaker=name)
-            text = lexicon.correct(utterance.text, self.aliases.values())
+            text = textclean.clean(utterance.text)
+            text = lexicon.correct(text, [*self.aliases.values(), *self.names])
+            text = glossary.correct(text)
             if text != utterance.text:
                 utterance = replace(utterance, text=text)
             self._items = sorted([*self._items, utterance], key=lambda u: u.start)

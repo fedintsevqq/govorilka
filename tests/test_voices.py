@@ -154,9 +154,9 @@ def test_refine_leaves_microphone_marks_and_notes_alone_and_short_replies_follow
     transcript, diarizer = make_call(layout, [a, b], online_labels=[1, 2])
     refine_transcript(transcript, {"system": diarizer}, {"system": "Собеседник"})
     by_text = {u.text: u for u in transcript.utterances}
-    assert by_text["это я"].speaker == "Я" and by_text["Баги"].source == SOURCE_MARK
-    assert by_text["да"].speaker == "Собеседник 1"  # продолжает A
-    assert by_text["ага"].speaker == "Собеседник 2"  # продолжает B
+    assert by_text["Это я"].speaker == "Я" and by_text["Баги"].source == SOURCE_MARK  # чистка пишет предложения с заглавной
+    assert by_text["Да"].speaker == "Собеседник 1"  # продолжает A
+    assert by_text["Ага"].speaker == "Собеседник 2"  # продолжает B
 
 
 def test_names_given_during_the_call_survive_renumbering():
