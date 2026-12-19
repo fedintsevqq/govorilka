@@ -363,3 +363,34 @@ def test_server_with_broken_gpu_math_is_restarted_on_the_processor(monkeypatch, 
     monkeypatch.setattr(summary, "LlamaServer", Server)
     server = summary.start_server(tmp_path, tmp_path)
     assert [s.metal for s in started] == [True, False] and started[0].stopped and server is started[1]
+
+
+# ---------- модель итогов по умолчанию зависит от памяти ----------
+
+def test_default_llm_matches_the_memory_of_the_computer(monkeypatch):
+    assert summary.default_llm(16.0) == "qwen3-4b"  # хватает на рекомендованную
+    assert summary.default_llm(8.0) == "qwen2.5-1.5b"  # 8 ГБ: большая считалась бы медленно и мешала бы всему
+    assert summary.default_llm(7.0) == "qwen2.5-1.5b"  # впритык по минимуму — тоже берём полегче
+    monkeypatch.setattr(summary, "total_ram_gb", lambda: 0.0)
+    assert summary.default_llm() == summary.DEFAULT_LLM  # память не узнали: остаёмся на рекомендованной
+
+
+def test_empty_summary_model_resolves_by_memory_but_own_choice_wins(tmp_path, monkeypatch):
+    from govorilka.config import Settings
+    from govorilka.controller import Controller
+
+    class Listener:
+        def __getattr__(self, name):
+            return lambda *a, **k: None
+
+    class NoHotkeys:
+        def set_chord(self, chord): ...
+
+    monkeypatch.setattr(summary, "default_llm", lambda *a: "qwen2.5-1.5b")
+    auto = Controller(Listener(), Settings(transcripts_dir=str(tmp_path)), hotkeys=NoHotkeys())
+    assert auto.summary_model().key == "qwen2.5-1.5b"  # не выбрано — по памяти компьютера
+
+    own = Controller(
+        Listener(), Settings(transcripts_dir=str(tmp_path), summary_model="yandexgpt-5-lite-8b"), hotkeys=NoHotkeys()
+    )
+    assert own.summary_model().key == "yandexgpt-5-lite-8b"  # свой выбор не перебиваем

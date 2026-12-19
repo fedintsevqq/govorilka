@@ -23,7 +23,7 @@ from govorilka.audio import AudioError
 from govorilka.audio_base import PermissionDeniedError
 from urllib.parse import quote
 
-from govorilka import ai, assistant, desktop_apps, features, models, secrets_store, summary, updates, version
+from govorilka import ai, assistant, desktop_apps, features, models, search, secrets_store, summary, updates, version
 from govorilka.claude_bridge import ClaudeNotFoundError, build_prompt, open_in_claude
 from govorilka.dictation import Dictation, SpeechGate
 from govorilka.config import FROZEN, DATA_DIR, SOURCE_SYSTEM, SPEAKER_FILE, SPEAKER_OTHERS, Settings, load_settings, save_settings
@@ -715,7 +715,8 @@ class Controller:
     # ---------- итоги на локальной модели ----------
 
     def summary_model(self) -> summary.LlmModel:
-        return summary.CATALOG_BY_KEY.get(self.settings.summary_model) or summary.CATALOG_BY_KEY[summary.DEFAULT_LLM]
+        """Модель итогов: выбранная в настройках или по умолчанию — подходящая памяти этого компьютера."""
+        return summary.CATALOG_BY_KEY.get(self.settings.summary_model) or summary.CATALOG_BY_KEY[summary.default_llm()]
 
     def make_summary(self, on_status: Callable[[str], None], cancelled: Callable[[], bool] = lambda: False) -> str:
         """Итоги текущего разговора (вызывается из фонового потока). SummaryError — с понятным текстом."""
@@ -772,6 +773,22 @@ class Controller:
     def open_transcript(self) -> bool:
         if self.last_file and self.last_file.exists():
             open_path(self.last_file)
+            return True
+        return False
+
+    def search_calls(self, query: str) -> list[search.Match]:
+        """Умный поиск по прошлым созвонам в папке сохранённых расшифровок."""
+        return search.search(self.settings.transcripts_path, query)
+
+    def open_call(self, file: str | Path) -> bool:
+        """Открывает файл прошлого созвона в программе по умолчанию. Только из папки расшифровок."""
+        try:
+            path = Path(file).resolve()
+            path.relative_to(self.settings.transcripts_path.resolve())
+        except (OSError, ValueError):
+            return False  # чужой файл открывать не станем
+        if path.is_file() and path.suffix.lower() == ".md":
+            open_path(path)
             return True
         return False
 

@@ -1,0 +1,137 @@
+"""Умный поиск по прошлым созвонам: слова в любом падеже и склонении, время реплики и контекст.
+
+Сохранённые расшифровки — Markdown-файлы из transcript.py. Ищем по всему тексту файла, а совпадение
+считаем по основам слов: «встреча» найдёт «встречу» и «встречами», надиктованное слово без окончания — тоже.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+# Строки транскрипта в Markdown (см. transcript.format_line)
+_UTTERANCE = re.compile(r"^\*\*\[(\d{1,2}:\d{2}(?::\d{2})?)\]\s+([^:*\n]+):\*\*\s*(.*)$")
+_MARK = re.compile(r"^\*\*\[(\d{1,2}:\d{2}(?::\d{2})?)\]\s+★\s*(.*?)\*\*$")
+_NOTE = re.compile(r"^_\[(\d{1,2}:\d{2}(?::\d{2})?)\]\s+(.*?)_$")
+_DATE = re.compile(r"^Дата:\s*(.+)$", re.MULTILINE)
+_HEADING = re.compile(r"^#\s+(.+)$", re.MULTILINE)
+_WORD = re.compile(r"[0-9a-zа-яё]+", re.IGNORECASE)
+_MARKUP = re.compile(r"[*_`#>\-•]+")
+
+# Русские окончания от длинных к коротким: обрезаем до основы, чтобы «встреча», «встречу»
+# и «встречами» сходились. Основа короче четырёх букв не остаётся: короткие слова ищем точно.
+_ENDINGS = (
+    "ами", "ями", "ого", "его", "ому", "ему", "ыми", "ими",
+    "ться", "тся", "ешь", "ете", "ите", "уть", "ать", "ять", "ить", "еть",
+    "ой", "ей", "ий", "ый", "ая", "яя", "ую", "юю", "ое", "ее", "ые", "ие",
+    "ах", "ях", "ов", "ев", "ам", "ям", "ом", "ем", "ть", "ла", "ло", "ли",
+    "ут", "ют", "ат", "ят", "ет", "ит", "ем",
+    "а", "я", "ы", "и", "е", "о", "у", "ю", "ь", "й",
+)
+
+MAX_RESULTS = 50  # больше на экране не показываем: ищем точное, а не весь архив
+
+
+@dataclass(frozen=True)
+class Match:
+    """Найденная строка одного из прошлых созвонов."""
+
+    file: Path
+    title: str
+    when: str  # «12.01.2026 14:30» из шапки файла
+    stamp: str  # «12:34» — время в записи; пусто для итогов и служебных строк
+    speaker: str
+    text: str  # строка без Markdown-разметки
+    line: int  # номер строки в файле (с единицы)
+
+
+def _norm(word: str) -> str:
+    return word.lower().replace("ё", "е")
+
+
+def words(text: str) -> list[str]:
+    """Слова текста в нормализованном виде: нижний регистр, «ё» как «е», без знаков препинания."""
+    return [_norm(word) for word in _WORD.findall(text)]
+
+
+def _stem(word: str) -> str:
+    """Основа слова: обрезает типовое окончание, оставляя не меньше четырёх букв."""
+    for ending in _ENDINGS:
+        if word.endswith(ending) and len(word) - len(ending) >= 4:
+            return word[: -len(ending)]
+    return word
+
+
+def _forms_match(query_word: str, text_word: str) -> bool:
+    """Слово запроса попадает в слово текста в любом падеже или склонении.
+
+    Сравниваем основы: «встреча», «встречу» и «встречами» сходятся, обрезанное голосом окончание — тоже,
+    а короткие слова ищем точно, чтобы «кот» не находил «котировку».
+    """
+    left, right = _stem(query_word), _stem(text_word)
+    if left == right:
+        return True
+    if len(left) >= 4 and right.startswith(left):
+        return True
+    return len(right) >= 4 and left.startswith(right)
+
+
+def line_matches(query: str, line: str) -> bool:
+    """Строка попадает под запрос, если в ней есть каждое слово запроса (в любой форме)."""
+    wanted = words(query)
+    if not wanted:
+        return False
+    found = words(line)
+    return all(any(_forms_match(wanted_word, word) for word in found) for wanted_word in wanted)
+
+
+def _plain(line: str) -> str:
+    return _MARKUP.sub("", line).strip()
+
+
+def _search_file(path: Path, text: str, query: str, budget: int) -> list[Match]:
+    if budget <= 0:
+        return []
+    heading = _HEADING.search(text)
+    date = _DATE.search(text)
+    title = (heading.group(1).strip() if heading else "") or "Созвон"
+    when = date.group(1).strip() if date else ""
+    found: list[Match] = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        if not line_matches(query, line):
+            continue
+        stamp = speaker = ""
+        body = line
+        if match := _UTTERANCE.match(line):
+            stamp, speaker, body = match.group(1), match.group(2).strip(), match.group(3)
+        elif match := _MARK.match(line):
+            stamp, body = match.group(1), match.group(2)
+        elif match := _NOTE.match(line):
+            stamp, body = match.group(1), match.group(2)
+        found.append(
+            Match(file=path, title=title, when=when, stamp=stamp, speaker=speaker, text=_plain(body), line=number)
+        )
+        if len(found) >= budget:
+            break
+    return found
+
+
+def search(folder: Path | str, query: str, limit: int = MAX_RESULTS) -> list[Match]:
+    """Ищет по сохранённым расшифровкам в папке. Новые созвоны идут первыми."""
+    wanted = words(query)
+    if not wanted:
+        return []
+    root = Path(folder) if folder else None
+    if root is None or not root.is_dir():
+        return []
+    out: list[Match] = []
+    for path in sorted(root.glob("*.md"), reverse=True):  # имя начинается с даты: новые созвоны выше
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        out.extend(_search_file(path, text, query, limit - len(out)))
+        if len(out) >= limit:
+            break
+    return out

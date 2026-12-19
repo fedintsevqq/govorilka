@@ -117,7 +117,7 @@ class Settings:
     hotkey_action: str = "menu"  # menu — круговое меню у курсора, record — сразу старт/стоп записи
     dictation_enabled: bool = True  # диктовка в любое поле: зажал комбинацию, сказал, отпустил — текст у курсора
     dictation_hotkey: str = DEFAULT_DICTATION_HOTKEY
-    summary_model: str = "qwen3-4b"  # локальная модель итогов: см. govorilka/summary.py
+    summary_model: str = ""  # локальная модель итогов: пусто — по памяти компьютера (см. govorilka/summary.py)
     # подсказки в звонке (govorilka/assistant.py): отдельная функция, выключена по умолчанию
     assistant_enabled: bool = False
     assistant_source: str = "local"  # local — модель на компьютере, api — провайдер по ключу (ключ — в хранилище паролей)
