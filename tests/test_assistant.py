@@ -200,3 +200,17 @@ def test_capture_guard_reports_failure_instead_of_crashing():
     from govorilka.qt import capture_guard
 
     assert capture_guard.protect(0) == ""  # нет такого окна: «не получилось», без исключения
+
+
+def test_api_chat_sends_system_and_question_with_the_token_limit(monkeypatch):
+    seen = {}
+
+    def fake_stream(endpoint, messages, on_delta, cancelled=lambda: False, max_tokens=0):
+        seen["messages"], seen["max_tokens"] = messages, max_tokens
+        return "Ответ"
+
+    monkeypatch.setattr(assistant, "stream_chat", fake_stream)
+    chat = assistant.ApiChat(assistant.ChatEndpoint("https://api.openai.com/v1", "gpt-test", "key"))
+    assert chat.chat("система", "вопрос", max_tokens=500) == "Ответ"  # тот же интерфейс, что у llama-server итогов
+    assert seen["messages"] == [{"role": "system", "content": "система"}, {"role": "user", "content": "вопрос"}]
+    assert seen["max_tokens"] == 500

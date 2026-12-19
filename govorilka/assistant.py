@@ -102,6 +102,22 @@ class ChatEndpoint:
         return net.is_loopback(self.base_url)
 
 
+class ApiChat:
+    """Разговор с провайдером по ключу API одним запросом: тот же интерфейс chat(), что у llama-server итогов.
+
+    Так итоги можно считать через summary.summarize, подменив только источник ответов: на слабом компьютере
+    нейросеть по ключу отвечает за секунды и точнее маленькой локальной модели.
+    """
+
+    def __init__(self, endpoint: ChatEndpoint, cancelled: Callable[[], bool] = lambda: False) -> None:
+        self._endpoint = endpoint
+        self._cancelled = cancelled
+
+    def chat(self, system: str, user: str, max_tokens: int = ANSWER_TOKENS) -> str:
+        messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+        return stream_chat(self._endpoint, messages, lambda _partial: None, self._cancelled, max_tokens=max_tokens)
+
+
 def stream_chat(
     endpoint: ChatEndpoint,
     messages: list[dict[str, str]],

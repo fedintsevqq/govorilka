@@ -118,6 +118,7 @@ class Settings:
     dictation_enabled: bool = True  # диктовка в любое поле: зажал комбинацию, сказал, отпустил — текст у курсора
     dictation_hotkey: str = DEFAULT_DICTATION_HOTKEY
     summary_model: str = ""  # локальная модель итогов: пусто — по памяти компьютера (см. govorilka/summary.py)
+    summary_cloud: bool = False  # считать итоги нейросетью по ключу API: быстрее и точнее, но разговор уходит провайдеру
     # подсказки в звонке (govorilka/assistant.py): отдельная функция, выключена по умолчанию
     assistant_enabled: bool = False
     assistant_source: str = "local"  # local — модель на компьютере, api — провайдер по ключу (ключ — в хранилище паролей)

@@ -725,11 +725,44 @@ class Controller:
             raise summary.SummaryError("Пока не о чем подводить итоги: запишите созвон или расшифруйте файл")
         if self.state != AppState.IDLE or self.busy:
             raise summary.SummaryError("Дождитесь конца записи или расшифровки: итогам нужен весь разговор")
+        path = self.last_file  # файл этого разговора: пока считаются итоги, может начаться новая запись
+        text = transcript.to_plain_text()
+        if self.settings.summary_cloud:  # нейросеть по ключу API: на слабом компьютере быстрее и точнее
+            result = self._cloud_summary(text, on_status, cancelled)
+        else:
+            result = self._local_summary(text, on_status, cancelled)
+        if cancelled():
+            raise summary.SummaryError("Отменено")
+        if not result:
+            raise summary.SummaryError("Модель вернула пустой ответ. Попробуйте ещё раз или выберите другую модель")
+        transcript.summary = result
+        if path is not None:
+            try:
+                write_atomic(path, transcript.to_markdown())
+            except OSError as exc:
+                raise summary.SummaryError(f"Итоги готовы, но файл {path.name} не сохранился: {exc.strerror or exc}") from exc
+        return result
+
+    def _cloud_summary(self, text: str, on_status: Callable[[str], None], cancelled: Callable[[], bool]) -> str:
+        """Итоги нейросетью по ключу API: разговор уходит провайдеру, ответ приходит за секунды."""
+        try:
+            endpoint = self.assistant_endpoint()
+        except assistant.AssistantError as exc:
+            raise summary.SummaryError(f"{exc} — или выключите этот способ в настройках, раздел «Итоги»") from exc
+        on_status("Спрашиваю нейросеть…")
+        try:
+            return summary.summarize(assistant.ApiChat(endpoint, cancelled), text, on_status, cancelled)
+        except assistant.AssistantError as exc:
+            if cancelled():
+                raise summary.SummaryError("Отменено") from None
+            raise summary.SummaryError(str(exc)) from exc
+
+    def _local_summary(self, text: str, on_status: Callable[[str], None], cancelled: Callable[[], bool]) -> str:
+        """Итоги моделью на компьютере: разговор никуда не уходит."""
         model = self.summary_model()
         verdict, note = summary.fit(model, summary.total_ram_gb())
         if verdict == "no":
             raise summary.SummaryError(note + ". Выберите модель полегче в настройках, раздел «Итоги»")
-        path = self.last_file  # файл этого разговора: пока считаются итоги, может начаться новая запись
         engine = summary.ensure_engine(on_status, cancelled)
         weights = summary.ensure_model(model, on_status, cancelled)
         self.unload_models()  # модели распознавания сейчас не нужны: отдаём их гигабайт модели итогов
@@ -745,7 +778,7 @@ class Controller:
 
         threading.Thread(target=stop_on_cancel, name="summary-cancel", daemon=True).start()
         try:
-            text = summary.summarize(server, transcript.to_plain_text(), on_status, cancelled)
+            return summary.summarize(server, text, on_status, cancelled)
         except summary.SummaryError:
             if cancelled():
                 raise summary.SummaryError("Отменено") from None
@@ -753,17 +786,6 @@ class Controller:
         finally:
             done.set()
             server.stop()
-        if cancelled():
-            raise summary.SummaryError("Отменено")
-        if not text:
-            raise summary.SummaryError("Модель вернула пустой ответ. Попробуйте ещё раз или выберите другую модель")
-        transcript.summary = text
-        if path is not None:
-            try:
-                write_atomic(path, transcript.to_markdown())
-            except OSError as exc:
-                raise summary.SummaryError(f"Итоги готовы, но файл {path.name} не сохранился: {exc.strerror or exc}") from exc
-        return text
 
     def open_folder(self) -> None:
         folder = self.settings.transcripts_path
