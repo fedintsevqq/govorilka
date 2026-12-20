@@ -2,8 +2,6 @@
 
 import plistlib
 import sys
-from pathlib import Path
-
 import pytest
 
 from govorilka import autostart
@@ -13,7 +11,6 @@ from govorilka import autostart
 def linux(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
-    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "home"))
     return tmp_path
 
 

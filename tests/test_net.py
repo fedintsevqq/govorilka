@@ -41,7 +41,7 @@ def test_local_opener_ignores_system_proxy(monkeypatch):
     # заставляет urllib не ставить обработчик прокси вообще
     monkeypatch.setenv("http_proxy", "http://proxy.example:3128")
     monkeypatch.setenv("https_proxy", "http://proxy.example:3128")
-    assert any(type(h).__name__ == "ProxyHandler" for h in urllib.request.build_opener().handlers)
+    assert urllib.request.getproxies()  # системный прокси задан
     assert not any(type(h).__name__ == "ProxyHandler" for h in net.local_opener().handlers)
 
 
