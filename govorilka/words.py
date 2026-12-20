@@ -174,7 +174,11 @@ def candidates(word: str, limit: int = 3) -> list[str]:
     confusable = [c for c, edit in found.items()
                   if (len(edit) == 2 and frozenset(edit) in _CONFUSABLE) or edit <= {"ь", "ъ"}]
     rest = sorted(c for c in found if c not in named and c not in confusable)
-    ordered = named + [c for c in confusable] + rest
+    ordered: list[str] = []
+    for group in (named, confusable, rest):
+        for cand in group:
+            if cand not in ordered:
+                ordered.append(cand)
     return [_fits_case(c, word) for c in ordered[:limit]]
 
 
@@ -186,6 +190,10 @@ def correct(text: str) -> str:
     for match in reversed(list(re.finditer(r"[а-яёa-z]+", text, re.IGNORECASE))):
         token = match.group(0)
         if len(token) < MIN_LEN:
+            continue
+        # «дом 5 корп. 2»: короткое незнакомое слово рядом с числом — адресное сокращение («корп», «стр»),
+        # а не осечка; правка дала бы «карп.» и «стя.»
+        if re.match(r"[\s.]*\d", text[match.end():]):
             continue
         fixed = correction(token)
         if fixed and fixed != token:

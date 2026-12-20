@@ -22,6 +22,9 @@ FROZEN = bool(getattr(sys, "frozen", False))  # запущены из собра
 def _user_data_dir() -> Path:
     if sys.platform == "darwin":
         return Path.home() / "Library" / "Application Support" / "Govorilka"
+    if sys.platform.startswith("linux"):
+        # принятое на Linux место: ~/.local/share (или XDG_DATA_HOME), а не короткая папка в $HOME
+        return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "Govorilka"
     return Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Govorilka"
 
 
@@ -188,15 +191,24 @@ def load_settings(path: Path = SETTINGS_FILE) -> Settings:
     if not isinstance(data, dict):
         return _recover(path, "в файле не объект настроек")
     defaults = Settings()
-    if data.get("settings_version", 1) < 3:
+    stored_version = data.get("settings_version", 1)
+    if not isinstance(stored_version, int) or isinstance(stored_version, bool):
+        stored_version = 1  # в файле мусор вместо номера версии: считаем самой старой, но не падаем
+    if stored_version < 3:
         data.pop("show_indicator", None)  # плашка записи стала выключенной по умолчанию: прежнее «включено» не выбирали
-    if _same_path(data.get("transcripts_dir"), OLD_DEFAULT_TRANSCRIPTS_DIRS) and data.get("settings_version", 1) < 2:
+    if _same_path(data.get("transcripts_dir"), OLD_DEFAULT_TRANSCRIPTS_DIRS) and stored_version < 2:
         data.pop("transcripts_dir")  # папку никто не выбирал, это был прежний вариант по умолчанию: берём «Загрузки»
     # берём только известные поля нужного типа: строка вместо флага не должна доезжать до окна
+    def _type_ok(key: str, value: object) -> bool:
+        expected = type(getattr(defaults, key))
+        if expected is int and isinstance(value, bool):
+            return False  # в JSON true — это bool, но не число: в счётчике минут он бы чудил
+        return isinstance(value, expected)
+
     known = {
         key: value
         for key, value in data.items()
-        if key in Settings.__dataclass_fields__ and isinstance(value, type(getattr(defaults, key)))
+        if key in Settings.__dataclass_fields__ and _type_ok(key, value)
     }
     settings = replace(defaults, **known)
     if settings.claude_prompt == OLD_DEFAULT_PROMPT:  # запрос никто не менял — берём новый, подходящий и для чатов

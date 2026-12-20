@@ -137,16 +137,28 @@ def personal_pairs() -> list[tuple[str, str]]:
     return [(variant, canonical) for canonical, variants in _read_pairs(PERSONAL_FILE) for variant in variants]
 
 
+def _write_personal(pairs: list[tuple[str, str]]) -> None:
+    """Переписывает личный словарь целиком и атомарно: сбой записи не должен терять файл."""
+    PERSONAL_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = PERSONAL_FILE.with_suffix(".tmp")
+    with tmp.open("w", encoding="utf-8") as out:
+        for canonical, variant in pairs:
+            out.write(f"{canonical}\t{variant}\n")
+    tmp.replace(PERSONAL_FILE)
+
+
 def add_pair(variant: str, canonical: str) -> bool:
     """Добавляет пару в личный словарь: «как слышится» → «как правильно». Существующую переписывает."""
     variant, canonical = norm(variant.strip()), canonical.strip()
+    # таб, перевод строки и запятая ломали бы формат файла: варианты перечисляются через запятую,
+    # «Сбер, банк» превратился бы в два варианта
+    variant = re.sub(r"[\t\r\n,]+", " ", variant)
+    variant = re.sub(r"\s+", " ", variant).strip()
+    canonical = re.sub(r"[\t\r\n]+", " ", canonical).strip()
     if not variant or not canonical:
         return False
     kept = [(c, v) for c, vs in _read_pairs(PERSONAL_FILE) for v in vs if v != variant]
-    with PERSONAL_FILE.open("w", encoding="utf-8") as out:
-        for c, v in kept:
-            out.write(f"{c}\t{v}\n")
-        out.write(f"{canonical}\t{variant}\n")
+    _write_personal([*kept, (canonical, variant)])
     _invalidate()
     return True
 
@@ -155,9 +167,7 @@ def remove_pair(variant: str) -> bool:
     """Убирает вариант из личного словаря."""
     variant = norm(variant.strip())
     kept = [(c, v) for c, vs in _read_pairs(PERSONAL_FILE) for v in vs if v != variant]
-    with PERSONAL_FILE.open("w", encoding="utf-8") as out:
-        for c, v in kept:
-            out.write(f"{c}\t{v}\n")
+    _write_personal(kept)
     _invalidate()
     return True
 
@@ -225,6 +235,7 @@ def learn(lines: Iterable[str]) -> list[tuple[str, str]]:
     pairs = suggest(lines)
     if not pairs:
         return []
+    PERSONAL_FILE.parent.mkdir(parents=True, exist_ok=True)
     with PERSONAL_FILE.open("a", encoding="utf-8") as out:
         for rare, dominant in pairs:
             out.write(f"{dominant}\t{rare}\n")

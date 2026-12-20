@@ -89,6 +89,9 @@ class PhraseProcessor:
             self._emit("discard", self.speaker, "", event.start, end)
             return
         text = textclean.tidy(result.text)  # и черновики показываются читаемыми: без запинок и с терминами
+        if event.kind == "final" and not text:  # из «ну, э-э» ничего не осталось — пустая реплика не нужна
+            self._emit("discard", self.speaker, "", event.start, end)
+            return
         marks = confidence.assess(result.text, text, result.tokens, result.logprobs)
         speaker = self._speaker_for(event) if text else self.speaker
         self._emit(event.kind, speaker, text, event.start, end, marks)

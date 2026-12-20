@@ -45,9 +45,15 @@ def format_offset(seconds: float) -> str:
     return f"{hours:d}:{minutes:02d}:{secs:02d}" if hours else f"{minutes:02d}:{secs:02d}"
 
 
+WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+
+
 def safe_filename(title: str) -> str:
     cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", title).strip().strip(".")
-    return re.sub(r"\s+", "_", cleaned)[:60]
+    cleaned = re.sub(r"\s+", "_", cleaned)[:60]
+    if cleaned.upper() in WINDOWS_RESERVED:
+        cleaned += "_"  # Windows не создаст файл с именем устройства — запись бы не сохранилась
+    return cleaned
 
 
 class Transcript:
@@ -74,7 +80,8 @@ class Transcript:
                 utterance = replace(utterance, speaker=name)
             text = textclean.tidy(utterance.text, [*self.aliases.values(), *self.names])
             if text != utterance.text:
-                utterance = replace(utterance, text=text)
+                # позиции меток считаются по прежнему тексту — с новым они уже не совпадают
+                utterance = replace(utterance, text=text, marks=())
             self._items = sorted([*self._items, utterance], key=lambda u: u.start)
 
     def edit_utterance(self, old: Utterance, text: str) -> bool:

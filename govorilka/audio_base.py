@@ -50,6 +50,8 @@ class Capture(Protocol):
 
 def resample_mono(data: np.ndarray, rate: int) -> np.ndarray:
     """float32 моно любой частоты -> 16 кГц."""
+    if rate <= 0:  # устройство отдало битую частоту — понятная ошибка вместо ValueError изнутри soxr
+        raise AudioError(f"Устройство звука сообщило непонятную частоту дискретизации: {rate}")
     if rate == SAMPLE_RATE:
         return data.astype(np.float32, copy=False)
     g = gcd(rate, SAMPLE_RATE)
@@ -67,6 +69,8 @@ class StreamResampler:
     def __init__(self, rate: int) -> None:
         import soxr
 
+        if rate <= 0:
+            raise AudioError(f"Устройство звука сообщило непонятную частоту дискретизации: {rate}")
         self.rate = rate
         self._stream = None if rate == SAMPLE_RATE else soxr.ResampleStream(rate, SAMPLE_RATE, 1, dtype="float32")
 
@@ -78,8 +82,9 @@ class StreamResampler:
 
 
 def int16_to_mono(raw: bytes, channels: int) -> np.ndarray:
-    """int16 interleaved -> float32 моно той же частоты."""
-    data = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+    """int16 interleaved -> float32 моно той же частоты. Обрубок кадра от звуковой карты не должен ронять поток."""
+    frames = len(raw) // 2 // max(1, channels)
+    data = np.frombuffer(raw, dtype=np.int16, count=frames * max(1, channels)).astype(np.float32) / 32768.0
     if channels > 1:
         data = data.reshape(-1, channels).mean(axis=1)
     return data
@@ -87,7 +92,4 @@ def int16_to_mono(raw: bytes, channels: int) -> np.ndarray:
 
 def to_mono_16k(raw: bytes, channels: int, rate: int) -> np.ndarray:
     """int16 interleaved -> float32 моно 16 кГц."""
-    data = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
-    if channels > 1:
-        data = data.reshape(-1, channels).mean(axis=1)
-    return resample_mono(data, rate)
+    return resample_mono(int16_to_mono(raw, channels), rate)

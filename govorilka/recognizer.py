@@ -65,11 +65,12 @@ class Recognizer:
             model = self._model
             try:
                 detailed = model.with_timestamps()  # тот же прогон, но с токенами и logprob
-            except (AttributeError, TypeError):
+            except Exception:  # noqa: BLE001 — у кастомных моделей может не быть такого режима: работаем как раньше
                 detailed = None
             if detailed is not None:
                 result = detailed.recognize(audio.astype(np.float32, copy=False), sample_rate=SAMPLE_RATE)
-                text = str(result.text).strip()
+                text = getattr(result, "text", result)  # некоторые модели отдают просто строку
+                text = "" if text is None else str(text).strip()  # text=None — тишина, а не слово «None»
                 tokens = tuple(result.tokens) if getattr(result, "tokens", None) else None
                 logprobs = tuple(float(p) for p in result.logprobs) if getattr(result, "logprobs", None) else None
                 if tokens is not None and logprobs is not None and len(tokens) != len(logprobs):
@@ -79,4 +80,4 @@ class Recognizer:
         finally:
             with self._busy_lock:
                 self._busy -= 1
-        return Recognition(str(text).strip())
+        return Recognition("" if text is None else str(text).strip())

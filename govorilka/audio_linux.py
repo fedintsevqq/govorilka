@@ -172,13 +172,17 @@ class Capture:
                 self._alive = False
                 break
             samples = int16_to_mono(buffer.raw[:size_bytes], 1)
-            self._out.put_nowait(AudioChunk(samples, time.monotonic() - CHUNK_SECONDS))
+            try:
+                self._out.put_nowait(AudioChunk(samples, time.monotonic() - CHUNK_SECONDS))
+            except queue.Full:
+                log.warning("Очередь звука переполнена, кусок пропущен (%s)", self.device.name)
 
     def is_alive(self) -> bool:
         return self._alive
 
     def stop(self) -> None:
         self._stop.set()
-        self._thread.join(timeout=2)
-        self._pulse.pa_simple_free(self._handle)
-        self._handle = None
+        self._thread.join()  # чтение блокируется не дольше куска: дожидаемся, чтобы не освободить живой handle
+        if self._handle is not None:  # повторная остановка (сессия зовёт и то и другое) не должна падать
+            self._pulse.pa_simple_free(self._handle)
+            self._handle = None

@@ -1,11 +1,15 @@
 """Запуск Говорилки при входе в систему.
 
 Windows: значение в HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run.
-macOS: LaunchAgent в ~/Library/LaunchAgents. Оба раза приложение стартует с --background,
-то есть свёрнутым: окно не выскакивает, работает горячая клавиша.
+macOS: LaunchAgent в ~/Library/LaunchAgents. Linux: XDG-запись в ~/.config/autostart.
+Везде приложение стартует с --background, то есть свёрнутым: окно не выскакивает,
+работает горячая клавиша.
 """
 
 from __future__ import annotations
+
+import os
+import shlex
 
 import logging
 import plistlib
@@ -45,6 +49,16 @@ def launch_agent_path() -> Path:
     return Path.home() / "Library" / "LaunchAgents" / f"{LAUNCH_AGENT_ID}.plist"
 
 
+def xdg_autostart_path() -> Path:
+    """Linux: запись автозапуска в формате XDG (GNOME, KDE и остальные рабочие столы её читают)."""
+    config = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+    return config / "autostart" / "govorilka.desktop"
+
+
+def _linux_exec_line(command: list[str]) -> str:
+    return " ".join(shlex.quote(part) for part in command)
+
+
 def launch_agent_plist(command: list[str]) -> bytes:
     return plistlib.dumps(
         {
@@ -71,6 +85,8 @@ def is_enabled(run_key: str = WINDOWS_RUN_KEY, agent_path: Path | None = None) -
             return False
     if sys.platform == "darwin":
         return (agent_path or launch_agent_path()).exists()
+    if sys.platform.startswith("linux"):
+        return xdg_autostart_path().exists()
     return False
 
 
@@ -92,6 +108,14 @@ def registered_command(run_key: str = WINDOWS_RUN_KEY, agent_path: Path | None =
         except (OSError, plistlib.InvalidFileException):
             return None
         return subprocess.list2cmdline([str(a) for a in arguments])
+    if sys.platform.startswith("linux"):
+        try:
+            for line in xdg_autostart_path().read_text(encoding="utf-8").splitlines():
+                if line.startswith("Exec="):
+                    return line.removeprefix("Exec=").strip()
+        except OSError:
+            return None
+        return None
     return None
 
 
@@ -105,7 +129,8 @@ def refresh(
     """
     command = command or launch_command()
     current = registered_command(run_key, agent_path)
-    if current is None or current == subprocess.list2cmdline(command):
+    wanted = _linux_exec_line(command) if sys.platform.startswith("linux") else subprocess.list2cmdline(command)
+    if current is None or current == wanted:
         return False
     set_enabled(True, command, run_key, agent_path)
     log.info("Автозапуск указывал на %s, теперь на %s", current, command)
@@ -126,8 +151,10 @@ def set_enabled(
         if enabled and unstable_location(command[0]):
             raise OSError("Перетащите Говорилку в «Программы» и запустите оттуда: из образа диска или временной копии автозапуск после перезагрузки не найдёт программу")
         _set_mac(enabled, command, agent_path or launch_agent_path())
+    elif sys.platform.startswith("linux"):
+        _set_linux(enabled, command, xdg_autostart_path())
     else:
-        raise OSError("Автозапуск поддерживается только на Windows и macOS")
+        raise OSError("Автозапуск поддерживается только на Windows, macOS и Linux")
 
 
 def _set_windows(enabled: bool, command: list[str], run_key: str) -> None:
@@ -149,3 +176,20 @@ def _set_mac(enabled: bool, command: list[str], path: Path) -> None:
         path.write_bytes(launch_agent_plist(command))
     else:
         path.unlink(missing_ok=True)
+
+
+def _set_linux(enabled: bool, command: list[str], path: Path) -> None:
+    if not enabled:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = (
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        f"Name={APP_NAME}\n"
+        "Comment=Запись и расшифровка созвонов\n"
+        f"Exec={_linux_exec_line(command)}\n"
+        "Terminal=false\n"
+        "X-GNOME-Autostart-enabled=true\n"
+    )
+    path.write_text(text, encoding="utf-8")

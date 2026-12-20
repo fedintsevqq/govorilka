@@ -21,7 +21,7 @@ from govorilka.audio_base import PermissionDeniedError
 from govorilka.config import SOURCE_MARK, SOURCE_MIC, SOURCE_NOTE, SOURCE_SYSTEM, SPEAKER_ME, SPEAKER_OTHERS, Settings
 from govorilka.echo import is_echo
 from govorilka.engines import Engines
-from govorilka.names import suggest_names
+from govorilka.names import assign_participants, suggest_names
 from govorilka.pipeline import LevelCallback, PhraseProcessor, SourcePipeline, TextEvent
 from govorilka.speakers import Diarizer
 from govorilka.transcript import AutoSaver, Transcript, Utterance
@@ -279,6 +279,8 @@ class Session:
                 self._on_text(replace(event, kind="discard", text=""))
                 return
             self.transcript.add(utterance)
+            if utterance.source == SOURCE_SYSTEM:
+                self._assign_participants()
             # кто-то представился или к кому-то обратились по имени (только если голоса различаются: иначе
             # «Собеседник» — это все сразу, и имя одного досталось бы всем)
             if utterance.source == SOURCE_SYSTEM and SOURCE_SYSTEM in self._diarizers:
@@ -287,6 +289,17 @@ class Session:
                     self._notify(f"Узнал по разговору: {', '.join(heard)}. Если ошибся — нажмите на имя в ленте")
             self.saver.save()
         self._on_text(event)
+
+    def _assign_participants(self) -> None:
+        """Имена участников из настроек — новым голосам по порядку появления (с самого начала, без представлений)."""
+        if not self.transcript.names:
+            return
+        items, aliases, _user = self.transcript.snapshot()
+        named = self.transcript.name_voices(
+            assign_participants(items, {SOURCE_SYSTEM}, aliases, self.transcript.names)
+        )
+        if named:
+            self._notify(f"Участники из настроек: {', '.join(named)}. Если перепутал — нажмите на имя в ленте")
 
     def _name_from_speech(self) -> list[str]:
         items, aliases, _user = self.transcript.snapshot()

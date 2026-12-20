@@ -1,4 +1,4 @@
-"""Вставить разговор в чат нейросети, как только он откроется в браузере (Windows и macOS).
+"""Вставить разговор в чат нейросети, как только он откроется в браузере (Windows, macOS и Linux).
 
 Веб-чаты не умеют принимать длинный текст снаружи. Поэтому Говорилка кладёт разговор в буфер обмена, открывает чат
 и ждёт, пока впереди окажется окно браузера с этим чатом (по заголовку вкладки: «ChatGPT», «Gemini», «DeepSeek»…).
@@ -52,7 +52,7 @@ class NoPermissionError(RuntimeError):
 
 
 def supported() -> bool:
-    return sys.platform in ("win32", "darwin")
+    return sys.platform in ("win32", "darwin") or sys.platform.startswith("linux")
 
 
 def matches(title: str, target: str) -> bool:
@@ -144,6 +144,44 @@ def _windows_paste(still_there: Callable[[], bool] = lambda: True) -> None:
     user32.keybd_event(VK_CONTROL, 0, KEYUP, 0)
 
 
+def _linux_title() -> str:
+    """Заголовок окна впереди на Linux. X11 отдаёт его через xdotool; Wayland заголовков чужих окон не показывает
+    (вставка всё равно сработает по Ctrl+V, но ждать именно окно чата не выйдет) — возвращаем пустую строку."""
+    import shutil
+    import subprocess
+
+    if not shutil.which("xdotool"):
+        return ""
+    try:
+        result = subprocess.run(
+            ["xdotool", "getactivewindow", "getwindowname"],  # noqa: S603 — известная утилита
+            capture_output=True, text=True, timeout=2,
+        )
+        return result.stdout.strip() if result.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def _linux_paste(still_there: Callable[[], bool] = lambda: True) -> None:
+    """Linux: Ctrl+V утилитой, которая умеет слать клавиши (X11 или Wayland). Ничего нет — просьба нажать самому."""
+    import shutil
+    import subprocess
+
+    for tool, args in (
+        ("xdotool", ["xdotool", "key", "--clearmodifiers", "ctrl+v"]),
+        ("wtype", ["wtype", "-M", "ctrl", "-k", "v", "-m", "ctrl"]),
+        ("ydotool", ["ydotool", "key", "29:1", "47:1", "47:0", "29:0"]),
+    ):
+        if shutil.which(tool):
+            if not still_there():  # пока выбирали утилиту, впереди могло оказаться другое окно: туда не вставляем
+                raise NoInputError("окно чата ушло назад")
+            result = subprocess.run(args, capture_output=True, text=True, timeout=10, check=False)
+            if result.returncode == 0:
+                return
+            log.warning("%s не вставил текст: %s", tool, result.stderr.strip()[:200])
+    raise NoInputError("не нашлось xdotool/wtype/ydotool для вставки")
+
+
 def paste_at_cursor() -> None:
     """Диктовка: Ctrl+V (⌘V) туда, где сейчас курсор, в любом приложении — браузер, Claude, Discord, Telegram, Word.
     Mac без «Универсального доступа» — NoPermissionError (текст остаётся в буфере)."""
@@ -154,6 +192,9 @@ def paste_at_cursor() -> None:
             mac_ax.press_paste()
         except mac_ax.NotTrustedError as exc:
             raise NoPermissionError(str(exc)) from exc
+        return
+    if sys.platform.startswith("linux"):
+        _linux_paste()
         return
     user32 = ctypes.windll.user32
     user32.keybd_event(VK_CONTROL, 0, 0, 0)
@@ -205,9 +246,10 @@ def paste_when_ready(
     """Ждёт окно чата впереди и вставляет. Возвращает, сколько раз вставил (0 — не дождались).
     Блокирует: зовите из фонового потока. NoPermissionError — на Mac нет «Универсального доступа»."""
     mac = sys.platform == "darwin"
-    title = title or (_mac_title if mac else _windows_title)
+    linux = sys.platform.startswith("linux")
+    title = title or (_mac_title if mac else _linux_title if linux else _windows_title)
     if paste is None:
-        native = _mac_paste if mac else _windows_paste
+        native = _mac_paste if mac else _linux_paste if linux else _windows_paste
         paste = lambda: native(lambda: matches(title(), target) and not is_login(title()))  # noqa: E731
     deadline = clock() + WAIT_S
     seen_at: float | None = None

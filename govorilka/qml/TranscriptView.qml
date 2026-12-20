@@ -426,8 +426,8 @@ Item {
                         readonly property var startRect: body.positionToRectangle(modelData.start)
                         readonly property var endRect: body.positionToRectangle(modelData.end)
                         visible: endRect.y === startRect.y   // слово не должно переноситься между строками
-                        x: body.x + startRect.x
-                        y: body.y + startRect.y + startRect.height - 3
+                        x: startRect.x   // дочерний элемент body: смещения на body.x/y уже не нужны
+                        y: startRect.y + startRect.height - 3
                         width: Math.max(8, endRect.x - startRect.x)
                         height: 2
                         radius: 1
