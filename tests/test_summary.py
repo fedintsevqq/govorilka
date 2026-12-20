@@ -492,3 +492,12 @@ def test_cloud_summary_without_a_key_says_where_to_enter_it(tmp_path, monkeypatc
 
 def test_format_has_topics_section():
     assert "### Темы" in summary.FORMAT
+
+def test_every_summary_template_has_headings_and_falls_back_to_general_format():
+    assert set(summary.TEMPLATES) == {"standup", "one_on_one", "client", "team", "deal"}
+    for key, text in summary.TEMPLATES.items():
+        assert text.startswith("Составь итоги"), key
+        assert any(h in text for h in ("### Задачи", "### Следующие шаги", "### Планы", "### Договорённости")), key
+    assert summary.template_format("team") == summary.TEMPLATES["team"]
+    assert summary.template_format("deal") == summary.TEMPLATES["deal"]
+    assert summary.template_format("нет такого") == summary.FORMAT  # неизвестный шаблон — общий формат

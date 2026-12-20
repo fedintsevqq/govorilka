@@ -84,3 +84,9 @@ def test_transcript_add_fixes_misspelled_known_names():
     t.rename_voice("v1", "Марина")
     t.add(Utterance("Собеседник 1", 3, "Марына, смотри сюда", 4, "system", "v1"))
     assert t.snapshot()[0][-1].text == "Марина, смотри сюда"
+
+def test_greeting_names_the_one_who_answers():
+    once = [line("Я", 0, "Привет, Дима!", "mic"), line("Собеседник 4", 3, "Привет, слушаю.")]
+    assert suggest_names(once, {"system"}, {}) == {}  # одно приветствие — ещё догадка
+    twice = once + [line("Я", 10, "Здравствуйте, Дима, по срокам вопрос.", "mic"), line("Собеседник 4", 13, "Да, слушаю.")]
+    assert suggest_names(twice, {"system"}, {}) == {"Собеседник 4": "Дима"}

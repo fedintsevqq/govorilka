@@ -201,8 +201,21 @@ def numbers(text: str) -> str:
     return re.sub(r"(\d+)\s+(?:процент[ао]в?|%)", r"\1%", result)
 
 
+_ABBREV = re.compile(r"(?:[а-яёa-zА-ЯЁA-Z]\.){2,3}")  # «т.е.», «т.д.», «т.п.»: буквы подряд — сокращение
+
+
+def _hide_abbrev(text: str) -> str:
+    """Точки буквенных сокращений прячем: они не конец предложения и не требуют пробела после себя."""
+    return _ABBREV.sub(lambda m: m.group(0).replace(".", "\x00"), text)
+
+
+def _show_abbrev(text: str) -> str:
+    return text.replace("\x00", ".")
+
+
 def remove_fillers(text: str) -> str:
     """Убирает звуки-запинки и слова-паразиты. Лишние пробелы и запятые за ними тоже."""
+    text = _hide_abbrev(text)  # «т.е.» не разрезается на «т. е.»
     text = _NOISE_RE.sub(" ", text)
     text = _FILLERS_RE.sub(" ", text)
     text = re.sub(r"\s+([,.!?;:])", r"\1", text)  # «слово ,» → «слово,»
@@ -212,12 +225,15 @@ def remove_fillers(text: str) -> str:
     text = re.sub(r"^[,.!?;\s]+", "", text)  # «хм. интересно» → «интересно»
     text = re.sub(r"[,\s]+$", "", text)
     text = re.sub(r"\s{2,}", " ", text)
-    return text.strip()
+    return _show_abbrev(text.strip())
 
 
 def caps(text: str) -> str:
-    """Предложения начинаются с заглавной — и первое, и каждое после точки, восклицательного или вопросительного знака."""
-    return re.sub(r"(^|[.!?…]\s+)([а-яёa-z])", lambda m: m.group(1) + m.group(2).upper(), text)
+    """Предложения начинаются с заглавной — и первое, и каждое после точки, восклицательного или вопросительного знака.
+    Точки буквенных сокращений («т.е.») концом предложения не считаются."""
+    text = _hide_abbrev(text)
+    text = re.sub(r"(^|[.!?…]\s+)([а-яёa-z])", lambda m: m.group(1) + m.group(2).upper(), text)
+    return _show_abbrev(text)
 
 
 def clean(text: str) -> str:
