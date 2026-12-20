@@ -1,4 +1,4 @@
-"""Пакеты Linux: скрипт сборки .deb."""
+"""Пакеты Linux: скрипты сборки .deb и AppImage."""
 
 import shutil
 import subprocess
@@ -7,15 +7,23 @@ from pathlib import Path
 import pytest
 
 dpkg = shutil.which("dpkg-deb")
-pytestmark = pytest.mark.skipif(dpkg is None, reason="dpkg-deb есть только на Debian/Ubuntu")
+deb_only = pytest.mark.skipif(dpkg is None, reason="dpkg-deb есть только на Debian/Ubuntu")
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_make_deb_builds_a_valid_package(tmp_path: Path):
+def make_binary(tmp_path: Path) -> Path:
     binary = tmp_path / "Govorilka"
     binary.write_text("#!/bin/sh\necho govorilka\n", encoding="utf-8")
     binary.chmod(0o755)
+    return binary
+
+
+@deb_only
+def test_make_deb_builds_a_valid_package(tmp_path: Path):
+    binary = make_binary(tmp_path)
     out = tmp_path / "out"
-    script = Path(__file__).resolve().parents[1] / "tools" / "make_deb.sh"
+    script = ROOT / "tools" / "make_deb.sh"
     result = subprocess.run(
         ["bash", str(script), str(binary), "0.7.0", str(out)],
         capture_output=True, text=True,
@@ -37,13 +45,12 @@ def test_make_deb_builds_a_valid_package(tmp_path: Path):
     assert "hicolor/256x256/apps/govorilka.png" in listing  # значок
 
 
+@deb_only
 def test_make_deb_accepts_a_dev_version(tmp_path: Path):
     # сборка без тега передаёт версию «dev», а dpkg требует цифру в начале
-    binary = tmp_path / "Govorilka"
-    binary.write_text("#!/bin/sh\n", encoding="utf-8")
-    binary.chmod(0o755)
+    binary = make_binary(tmp_path)
     out = tmp_path / "out"
-    script = Path(__file__).resolve().parents[1] / "tools" / "make_deb.sh"
+    script = ROOT / "tools" / "make_deb.sh"
     result = subprocess.run(["bash", str(script), str(binary), "dev", str(out)], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     deb = out / "govorilka_0.0.0~dev_amd64.deb"
@@ -52,7 +59,67 @@ def test_make_deb_accepts_a_dev_version(tmp_path: Path):
     assert "Version: 0.0.0~dev" in info
 
 
+@deb_only
 def test_make_deb_requires_arguments(tmp_path: Path):
-    script = Path(__file__).resolve().parents[1] / "tools" / "make_deb.sh"
+    script = ROOT / "tools" / "make_deb.sh"
     result = subprocess.run(["bash", str(script)], capture_output=True, text=True)
     assert result.returncode != 0  # без бинарника и версии — понятная ошибка, а не пустой пакет
+
+
+def fake_appimagetool(tmp_path: Path, seen: Path) -> Path:
+    """Подмена appimagetool: записывает, что увидела в AppDir, и «собирает» файл из его содержимого."""
+    tool = tmp_path / "fake-appimagetool"
+    tool.write_text(
+        "#!/bin/sh\n"
+        'appdir=""\nout=""\nfor arg in "$@"; do\n'
+        '  case "$arg" in -*) ;; *) if [ -z "$appdir" ]; then appdir="$arg"; else out="$arg"; fi ;; esac\ndone\n'
+        f'echo "appdir=$appdir" > "{seen}"\n'
+        f'test -L "$appdir/AppRun" && echo "apprun=yes" >> "{seen}"\n'
+        f'test -x "$appdir/usr/bin/govorilka" && echo "binary=yes" >> "{seen}"\n'
+        f'test -f "$appdir/govorilka.desktop" && echo "desktop=yes" >> "{seen}"\n'
+        f'test -f "$appdir/govorilka.png" && echo "icon=yes" >> "{seen}"\n'
+        f'cp "$appdir/govorilka.desktop" "$out"\n',
+        encoding="utf-8",
+    )
+    tool.chmod(0o755)
+    return tool
+
+
+def test_make_appimage_assembles_a_valid_appdir(tmp_path: Path):
+    # AppImage собирается из AppDir: AppRun, бинарник, ярлык и значок на своих местах
+    binary = make_binary(tmp_path)
+    out = tmp_path / "out"
+    seen = tmp_path / "seen.txt"
+    tool = fake_appimagetool(tmp_path, seen)
+    script = ROOT / "tools" / "make_appimage.sh"
+    result = subprocess.run(
+        ["bash", str(script), str(binary), "0.7.0", str(out)],
+        capture_output=True, text=True, env={"PATH": "/usr/bin:/bin", "APPIMAGETOOL": str(tool)},
+    )
+    assert result.returncode == 0, result.stderr
+    content = seen.read_text(encoding="utf-8")
+    assert "apprun=yes" in content   # AppRun ведёт на бинарник
+    assert "binary=yes" in content   # программа запускается
+    assert "desktop=yes" in content  # ярлык в меню
+    assert "icon=yes" in content     # значок
+    package = out / "Govorilka-0.7.0-linux-x64.AppImage"
+    assert package.exists()
+    desktop_text = package.read_text(encoding="utf-8")
+    assert "Name[ru]=Говорилка" in desktop_text  # ярлык доехал до сборки
+    # Exec в ярлыке обязан совпадать с именем бинарника: Linux различает регистр, «govorilka» ≠ «Govorilka»
+    exec_line = next(line for line in desktop_text.splitlines() if line.startswith("Exec="))
+    binary_name = exec_line.split("=", 1)[1].split()[0]
+    assert binary_name == "govorilka"
+
+
+def test_make_appimage_requires_arguments(tmp_path: Path):
+    script = ROOT / "tools" / "make_appimage.sh"
+    result = subprocess.run(["bash", str(script)], capture_output=True, text=True)
+    assert result.returncode != 0
+
+
+def test_spec_version_fields_are_always_numeric():
+    # Info.plist требует цифры: и короткая версия, и номер сборки берутся из PLIST_VERSION («0.0.0» для пробной)
+    spec = (ROOT / "govorilka.spec").read_text(encoding="utf-8")
+    assert '"CFBundleShortVersionString": PLIST_VERSION' in spec
+    assert '"CFBundleVersion": PLIST_VERSION' in spec

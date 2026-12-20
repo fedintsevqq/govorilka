@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import tarfile
 from functools import lru_cache
 from pathlib import Path
@@ -113,6 +114,14 @@ def _fits_case(candidate: str, word: str) -> str:
     return candidate.capitalize() if word[:1].isupper() else candidate
 
 
+_URL_OR_EMAIL = re.compile(r"(?:[a-z][a-z0-9+.-]*://|www\.)\S+|\S+@\S+")
+
+
+def _in_url(text: str, start: int, end: int) -> bool:
+    """Внутри ссылки или адреса почты слов не правим: «https://марына.рф» и «марына@mail.ru» — это не осечка."""
+    return any(span.start() <= start and end <= span.end() for span in _URL_OR_EMAIL.finditer(text))
+
+
 def correction(word: str) -> str | None:
     """Правка осечки распознавания на ближайшее настоящее слово. Не уверены — возвращаем None.
 
@@ -199,6 +208,8 @@ def correct(text: str) -> str:
         # («корп», «стр»), а не осечка; правка дала бы «карп.» и «стя.»
         if re.match(r"[\s.]*\d", text[match.end():]) or re.search(r"\d[\s.]*$", text[: match.start()]):
             continue
+        if _in_url(text, match.start(), match.end()):
+            continue  # «марына@mail.ru», «https://марына.рф» — настоящие адреса, а не осечки
         fixed = correction(token)
         if fixed and fixed != token:
             out = out[: match.start()] + fixed + out[match.end():]

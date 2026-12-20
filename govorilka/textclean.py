@@ -145,6 +145,19 @@ def _mixed_fraction(tokens: list[re.Match], text: str, start: int) -> tuple[int,
     return end + 1, total / denom
 
 
+def _fits_after(current: float, value: float) -> bool:
+    """Можно ли приписать value к уже набранному current по правилам русских числительных.
+
+    Складываются только «сотни + десятки/единицы» и «десятки + единицы»: «сто двадцать три», «двадцать пять».
+    «Пятнадцать тридцать», «сорок тридцать» — это два разных числа (например, названное время).
+    """
+    if value >= 100:  # «сто двести» числом не бывает
+        return False
+    if current % 100 == 0:  # сотни принимают и десятки, и единицы: «сто двадцать», «сто пять»
+        return True
+    return value < 10 and current % 10 == 0  # «двадцать три», но не «пятнадцать тридцать»
+
+
 def numbers(text: str) -> str:
     """«пять процентов» → «5%», «сто двадцать три» → «123». Годы («двадцать шестой») остаются словами."""
     tokens = list(re.finditer(r"[а-яёa-z]+", text, re.IGNORECASE))
@@ -178,11 +191,14 @@ def numbers(text: str) -> str:
             if value >= 1000:
                 total += max(current, 1) * value
                 current = 0
+            elif current and not _fits_after(current, value):
+                break  # «пятнадцать тридцать» — названное время, а не число 45
             else:
                 current += value
             end += 1
         next_word = tokens[end].group(0).lower().replace("ё", "е") if end < len(tokens) else ""
-        if next_word and _ORD_RE.match(next_word):  # «двадцать шестой год» — это год, не число
+        # порядковые — только если слово не количественное: «пять тридцать» — два числа, а «шестой» — год
+        if next_word and next_word not in _NUMBER_WORDS and _ORD_RE.match(next_word):  # «двадцать шестой год» — это год, не число
             index = end
             continue
         value = total + current

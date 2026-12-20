@@ -39,6 +39,12 @@ def _target(name: str) -> str:
     return f"{SERVICE}:{name}"
 
 
+def _last_error() -> int:
+    """Код последней ошибки Win32: ctypes.get_last_error есть только на Windows, на остальных 0."""
+    get_last_error = getattr(ctypes, "get_last_error", None)
+    return int(get_last_error()) if get_last_error else 0
+
+
 def _win_set(name: str, value: str) -> None:
     blob = value.encode("utf-16-le")
     buffer = (ctypes.c_ubyte * len(blob)).from_buffer_copy(blob)
@@ -48,7 +54,7 @@ def _win_set(name: str, value: str) -> None:
         UserName=SERVICE,
     )
     if not ctypes.windll.advapi32.CredWriteW(ctypes.byref(cred), 0):  # type: ignore[attr-defined]
-        raise SecretError(f"Windows не сохранил ключ (код {ctypes.GetLastError()})")  # type: ignore[attr-defined]
+        raise SecretError(f"Windows не сохранил ключ (код {_last_error()})")
 
 
 def _win_get(name: str) -> str:
@@ -119,7 +125,8 @@ def _linux_set(name: str, value: str) -> None:
 
 def _linux_get(name: str) -> str:
     result = _linux_tool(["lookup", "service", SERVICE, "name", name])
-    return result.stdout if result.returncode == 0 else ""
+    # secret-tool печатает секрет с переводом строки: с ним ключ не годится в заголовок HTTP
+    return result.stdout.rstrip("\n") if result.returncode == 0 else ""
 
 
 def _linux_delete(name: str) -> None:
@@ -150,6 +157,9 @@ def get_secret(name: str) -> str:
         if sys.platform == "darwin":
             return _mac_get(name)
         return _linux_get(name)
+    except SecretError as exc:
+        # хранилища нет вовсе (например, на Linux без libsecret) — это обычное дело, а не сбой: просим ключ ввести
+        log.info("Хранилище паролей недоступно: %s", exc)
     except Exception:  # noqa: BLE001 — нет ключа: просто попросим ввести
         log.exception("Не прочитал ключ из хранилища паролей")
     return ""
@@ -163,5 +173,7 @@ def delete_secret(name: str) -> None:
             _mac_delete(name)
         else:
             _linux_delete(name)
+    except SecretError as exc:
+        log.info("Хранилище паролей недоступно: %s", exc)
     except Exception:  # noqa: BLE001
         log.exception("Не удалил ключ из хранилища паролей")

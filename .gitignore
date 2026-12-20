@@ -24,3 +24,8 @@ dist-try/
 glossary.txt
 /morph/
 .coverage
+tts/
+llm/
+voices.json
+crash.log
+ci-data/

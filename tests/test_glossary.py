@@ -93,3 +93,28 @@ def test_personal_pairs_can_be_added_and_removed(tmp_path, monkeypatch):
     assert glossary.remove_pair("штукас")
     assert glossary.correct("Возьми штукас") == "Возьми штукас"   # личную пару убрали — больше не правим
     assert not glossary.add_pair("", "Kubernetes")     # пустую пару не пишем
+
+
+def test_lexicon_does_not_rewrite_another_real_name():
+    # «Маша» в одну правку от «Миши»: чужое настоящее имя не должно превращаться в имя из списка
+    from govorilka import lexicon
+
+    assert lexicon.correct("маша и миша пришли", ["Миша"]) == "маша и миша пришли"
+    assert lexicon.correct("Таня позвонила", ["Тоня"]) == "Таня позвонила"
+    # а настоящую осечку рядом с именем правим по-прежнему, сохраняя регистр
+    assert lexicon.correct("олга сказала", ["Ольга"]) == "ольга сказала"
+    assert lexicon.correct("Олга сказала", ["Ольга"]) == "Ольга сказала"
+
+
+def test_links_and_emails_are_not_corrected():
+    # в ссылке правильное написание задано автором: «https://slack.com/слак» ломать нельзя
+    assert glossary.correct("https://slack.com/слак") == "https://slack.com/слак"
+    assert glossary.correct("пишите на слак@mail.ru") == "пишите на слак@mail.ru"
+    assert glossary.correct("смотри https://x.ru/слак и слак") == "смотри https://x.ru/слак и Slack"
+    assert glossary.terms("ссылка https://slack.com/слак и слак") == ["Slack"]
+
+
+def test_lexicon_does_not_touch_links():
+    from govorilka import lexicon
+
+    assert lexicon.correct("https://марына.рф и Марына", ["Марина"]) == "https://марына.рф и Марина"

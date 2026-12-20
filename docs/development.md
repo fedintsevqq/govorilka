@@ -29,7 +29,7 @@ CI на Linux, Mac и Windows ([tests.yml](../.github/workflows/tests.yml)) — 
 
 Снимки интерфейса для проверки глазами: `python tools/shots.py <папка> [dark|light]`. Иконки пересобираются командой `python tools/make_icons.py` (нужен Pillow).
 
-Сборка `.exe`, `.dmg` и linux-бинарника (`.tar.gz` и `.deb`) идёт в GitHub Actions ([release.yml](../.github/workflows/release.yml)). Каждый push в `main` и каждый pull request собирает все версии и проверяет их на реальной модели (то же самое можно запустить вручную). Тег `v*` дополнительно публикует релиз:
+Сборка `.exe`, `.dmg` и linux-бинарника (`.AppImage`, `.tar.gz` и `.deb`) идёт в GitHub Actions ([release.yml](../.github/workflows/release.yml)). Каждый push в `main` и каждый pull request собирает все версии и проверяет их на реальной модели (то же самое можно запустить вручную). Тег `v*` дополнительно публикует релиз:
 
 ```bash
 git tag v0.7.0 && git push origin v0.7.0

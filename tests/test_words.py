@@ -113,3 +113,10 @@ def test_capitalized_unknown_words_are_not_falsified_by_sound_pairs():
     assert words.correct("работа в Сбере") == "работа в Сбере"
     # а настоящие осечки имён по-прежнему чинятся
     assert words.correct("Марына сказала") == "Марина сказала"
+
+
+def test_words_are_not_fixed_inside_links_and_addresses():
+    # «марына@mail.ru» и «https://марына.рф» — настоящие адреса: правка сломала бы контакт и ссылку
+    assert words.correct("пишите на марына@mail.ru") == "пишите на марына@mail.ru"
+    assert words.correct("смотри https://марына.рф") == "смотри https://марына.рф"
+    assert words.correct("марына пришла") == "марина пришла"  # обычное слово по-прежнему правится

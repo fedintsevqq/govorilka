@@ -57,6 +57,8 @@ if [[ -z "${GOVORILKA_NO_OPEN:-}" ]]; then
   osascript -e 'quit app "Govorilka"' 2>/dev/null || true
   sleep 1
 fi
+mkdir -p "$(dirname "$APP")"
+rm -rf "$APP.new"  # остаток от прерванной установки не должен смешаться с новой версией
 ditto "$MOUNT/Govorilka.app" "$APP.new"  # сначала копия рядом: если она не удалась, прежняя версия цела
 rm -rf "$APP"
 mv "$APP.new" "$APP"

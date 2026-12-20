@@ -121,7 +121,7 @@ if IS_MAC:
         info_plist={
             "CFBundleDisplayName": "Говорилка",
             "CFBundleShortVersionString": PLIST_VERSION,
-            "CFBundleVersion": VERSION,
+            "CFBundleVersion": PLIST_VERSION,
             "LSApplicationCategoryType": "public.app-category.productivity",
             "LSMinimumSystemVersion": MAC_MIN_OS,
             "NSHighResolutionCapable": True,

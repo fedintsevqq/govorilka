@@ -110,3 +110,17 @@ def test_abbreviations_after_numbers_and_address_abbreviations():
     assert textclean.clean("кв. м площадью") == "Кв. м площадью"
     # инициалы по-прежнему требуют заглавной после точек
     assert textclean.clean("а. г. пушкин") == "А. Г. Пушкин"
+
+
+def test_spoken_time_is_not_added_up():
+    # «пятнадцать тридцать» — это названное время 15:30, а не 45
+    assert textclean.numbers("в пятнадцать тридцать") == "в 15 30"
+    assert textclean.numbers("пять тридцать") == "5 30"
+    assert textclean.numbers("десять двадцать") == "10 20"
+
+
+def test_cardinal_before_ordinal_like_word_still_counts():
+    # «тридцать», «пять» — количественные, хотя начинаются как порядковые «тридцатый», «пятый»
+    assert textclean.numbers("двадцать пять") == "25"
+    assert textclean.numbers("сто двадцать три") == "123"
+    assert textclean.numbers("двадцать шестой год") == "двадцать шестой год"  # год остаётся словами
