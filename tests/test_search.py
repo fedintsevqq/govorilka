@@ -151,3 +151,29 @@ def test_filters_by_speaker_and_period(tmp_path: Path):
     assert [m.text for m in search(tmp_path, "бюджет", days=1, speaker="аня", now=now)] == ["бюджет готов"]
     assert len(search(tmp_path, "бюджет", now=now)) == 3   # без фильтров — всё время, все люди
     assert [m.text for m in search(tmp_path, "бюджет", days=2, now=now)] == ["бюджет готов", "бюджет согласован"]
+
+def test_quoted_phrase_is_searched_as_adjacent_words():
+    assert line_matches('"по бюджету"', "обсудим вопрос по бюджету")
+    assert line_matches('"встреча по бюджету"', "назначили встречу по бюджету")
+    assert not line_matches('"бюджет по"', "обсудим вопрос по бюджету")  # слова фразы — только подряд
+    assert not line_matches('"по бюджету"', "бюджет обсудили по дороге")  # не рядом — не фраза
+    assert line_matches('встреча "по бюджету"', "встреча по бюджету перенесена")  # слово и фраза вместе
+
+
+def test_minus_words_exclude_lines():
+    assert not line_matches("бюджет -отмена", "бюджет на отмену мероприятия")
+    assert line_matches("бюджет -отмена", "бюджет согласован")
+    assert not line_matches("-отмена", "бюджет согласован")  # только исключения — пустой запрос
+    assert line_matches('бюджет "по бюджету" -смета', "встреча по бюджету: бюджет согласован")
+
+
+def test_search_query_with_phrases_and_exclusions(tmp_path: Path):
+    (tmp_path / "2026-12-18_10-00.md").write_text(
+        "# Созвон\nДата: 18.12.2026 10:00\n"
+        "**[0:05] Аня:** вопрос по бюджету закрыт\n"
+        "**[0:07] Борис:** бюджет по дороге обсуждали\n"
+        "**[0:09] Витя:** бюджет на отмену мероприятия\n",
+        encoding="utf-8",
+    )
+    found = search(tmp_path, '"по бюджету" -отмена')
+    assert [m.text for m in found] == ["вопрос по бюджету закрыт"]

@@ -1,5 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
-# Сборка Говорилки: на Windows — один .exe, на macOS — Govorilka.app (потом упаковывается в .dmg).
+# Сборка Говорилки: на Windows — один .exe, на macOS — Govorilka.app (потом упаковывается в .dmg),
+# на Linux — один исполняемый файл (упаковывается в .tar.gz и .deb).
 # Модели (GigaAM, Silero, wespeaker) в сборку не входят: приложение скачает их при первом запуске.
 import os
 import sys
@@ -7,6 +8,7 @@ import sys
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, copy_metadata
 
 IS_MAC = sys.platform == "darwin"
+IS_WIN = sys.platform == "win32"
 VERSION = os.environ.get("GOVORILKA_VERSION", "")  # из тега релиза; без него — пробная сборка
 PLIST_VERSION = VERSION or "0.0.0"  # в Info.plist нужны цифры
 MAC_ARCH = os.environ.get("GOVORILKA_ARCH", "arm64")  # arm64 — Apple Silicon, x86_64 — Intel
@@ -69,8 +71,8 @@ a = Analysis(
     datas=datas,
     # модули, которые грузятся лениво внутри функций, — PyInstaller сам их не видит
     hiddenimports=[
-        "govorilka.audio_mac" if IS_MAC else "govorilka.audio_windows",
-        *([] if IS_MAC else ["govorilka.win_devices"]),
+        {"darwin": "govorilka.audio_mac", "win32": "govorilka.audio_windows"}.get(sys.platform, "govorilka.audio_linux"),
+        *(["govorilka.win_devices"] if IS_WIN else []),
         "govorilka.selftest",
         "av",
         "onnxruntime",

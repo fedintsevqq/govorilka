@@ -720,14 +720,14 @@ Window {
                 Label { text: "Шаблон итогов" }
                 ComboField {
                     id: summaryTemplate
-                    model: ["Общий итог созвона", "Стендап", "Разговор один на один", "Клиентский звонок"]
-                    currentIndex: Math.max(0, ["", "standup", "one_on_one", "client"].indexOf(win.draft.summary_template))
-                    onActivated: win.setValue("summary_template", ["", "standup", "one_on_one", "client"][currentIndex])
+                    model: ["Общий итог созвона", "Стендап", "Разговор один на один", "Клиентский звонок", "Встреча команды", "Закрытие сделки"]
+                    currentIndex: Math.max(0, ["", "standup", "one_on_one", "client", "team", "deal"].indexOf(win.draft.summary_template))
+                    onActivated: win.setValue("summary_template", ["", "standup", "one_on_one", "client", "team", "deal"][currentIndex])
                 }
                 Text {
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
-                    text: "Шаблон подсказывает модели, какой разбор вести: стендап (сделано / в работе / планы / помехи), разговор один на один (настрой, трудности, обратная связь) или клиентский звонок (задача клиента, возражения, следующие шаги)."
+                    text: "Шаблон подсказывает модели, какой разбор вести: стендап (сделано / в работе / планы / помехи), разговор один на один (настрой, трудности, обратная связь), клиентский звонок (задача клиента, возражения, следующие шаги), встречу команды (что обсудили, решения, задачи) или закрытие сделки (условия и цена, возражения, следующие шаги)."
                     font.pixelSize: 12
                     lineHeight: 1.2
                     color: Theme.textTertiary

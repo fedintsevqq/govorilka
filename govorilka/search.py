@@ -82,13 +82,45 @@ def _forms_match(query_word: str, text_word: str) -> bool:
     return len(right) >= 4 and left.startswith(right)
 
 
+def _parse_query(query: str) -> tuple[list[str], list[tuple[str, ...]], list[str]]:
+    """Запрос разбирается на слова, фразы в кавычках и слова-исключения с минусом.
+
+    «встреча "по бюджету" -отмена» → слова ['встреча'], фразы [('по', 'бюджету')], исключения ['отмена'].
+    """
+    phrases = [tuple(words(part)) for part in re.findall(r'"([^"]*)"', query)]
+    phrases = [phrase for phrase in phrases if phrase]
+    rest = re.sub(r'"[^"]*"', " ", query)
+    wanted: list[str] = []
+    excluded: list[str] = []
+    for token in rest.split():
+        if token.startswith("-") and token[1:].strip():
+            excluded.extend(words(token[1:]))
+        else:
+            wanted.extend(words(token))
+    return wanted, phrases, excluded
+
+
+def _phrase_matches(phrase: tuple[str, ...], found: list[str]) -> bool:
+    """Фраза попадает в строку, если её слова идут подряд (каждое — в любой форме)."""
+    size = len(phrase)
+    return any(
+        all(_forms_match(phrase[i], found[start + i]) for i in range(size))
+        for start in range(len(found) - size + 1)
+    )
+
+
 def line_matches(query: str, line: str) -> bool:
-    """Строка попадает под запрос, если в ней есть каждое слово запроса (в любой форме)."""
-    wanted = words(query)
-    if not wanted:
+    """Строка попадает под запрос: каждое слово и каждая фраза (в любой форме) есть в ней,
+    ни одного слова-исключения. Пустой запрос (только исключения) ничего не находит."""
+    wanted, phrases, excluded = _parse_query(query)
+    if not wanted and not phrases:
         return False
     found = words(line)
-    return all(any(_forms_match(wanted_word, word) for word in found) for wanted_word in wanted)
+    if any(any(_forms_match(bad, word) for word in found) for bad in excluded):
+        return False
+    if not all(any(_forms_match(wanted_word, word) for word in found) for wanted_word in wanted):
+        return False
+    return all(_phrase_matches(phrase, found) for phrase in phrases)
 
 
 def _plain(line: str) -> str:
@@ -129,8 +161,8 @@ def search(folder: Path | str, query: str, limit: int = MAX_RESULTS, speaker: st
     Фильтры: speaker — реплики только этого участника (без учёта регистра);
     days — только созвоны за последние дни (1 — сегодня, 7 — неделя, 31 — месяц).
     """
-    wanted = words(query)
-    if not wanted:
+    wanted, phrases, _excluded = _parse_query(query)
+    if not wanted and not phrases:
         return []
     root = Path(folder) if folder else None
     if root is None or not root.is_dir():
