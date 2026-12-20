@@ -1,9 +1,15 @@
 """install.sh — установщик для Mac одной командой. Проверяем на стабах команд системы."""
 
 import subprocess
+import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
+
+# install.sh — установщик для Mac: запускаем его только там, где есть настоящий sh
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="install.sh — установщик macOS")
 DIGEST = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
 
 
