@@ -44,7 +44,8 @@ brew install --cask fedintsevqq/tap/govorilka
 
 - Windows — `Govorilka-…-windows-x64.exe`, запускается без установки;
 - Mac на Apple Silicon (M1–M4) — `Govorilka-…-macos-apple-silicon.dmg`;
-- Mac на Intel — `Govorilka-…-macos-intel.dmg`.
+- Mac на Intel — `Govorilka-…-macos-intel.dmg`;
+- Linux — `Govorilka-…-linux-x64.tar.gz` (распакуйте и запустите `Govorilka`) или `govorilka_…_amd64.deb` для Ubuntu/Debian (`sudo dpkg -i …`).
 
 На Mac откройте `.dmg` и перетащите Говорилку в «Программы». Какой у вас чип, видно в меню  → «Об этом Mac».
 
@@ -52,7 +53,7 @@ brew install --cask fedintsevqq/tap/govorilka
 
 ### Первый запуск на Mac
 
-Приложение не подписано сертификатом Apple, и в первый раз macOS его не откроет. Закройте предупреждение и откройте «Системные настройки → Конфиденциальность и безопасность → Всё равно открыть». Или в Терминале:
+Сборка подписана и проверена Apple, поэтому открывается сразу. Если macOS всё же написала, что разработчик неизвестен, откройте Говорилку через «Системные настройки → Конфиденциальность и безопасность → Всё равно открыть». Или в Терминале:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/Govorilka.app

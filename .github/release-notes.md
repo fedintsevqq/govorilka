@@ -3,6 +3,7 @@
 - **Windows 10/11** — `Govorilka-…-windows-x64.exe`. Установка не нужна, просто запустите.
 - **Mac на Apple Silicon (M1–M4), macOS 14+** — `Govorilka-…-macos-apple-silicon.dmg`.
 - **Mac на Intel, macOS 13+** — `Govorilka-…-macos-intel.dmg`.
+- **Linux x64** — `Govorilka-…-linux-x64.tar.gz` (распакуйте и запустите `Govorilka`) или `govorilka_…_amd64.deb` для Ubuntu/Debian (`sudo dpkg -i …`).
 
 Какой у вас чип, видно в меню  → «Об этом Mac». Откройте `.dmg` и перетащите Говорилку в «Программы».
 
