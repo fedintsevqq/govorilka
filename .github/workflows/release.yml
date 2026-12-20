@@ -270,6 +270,7 @@ jobs:
             ldd dist/Govorilka | grep -i 'not found' || echo 'все библиотеки найдены'
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+          echo "::error title=Linux selftest::$( { cat selftest-run.txt selftest-ui-run.txt ci-data/selftest.txt ci-data/selftest-ui.txt 2>/dev/null || echo '(пусто)'; } | tail -n 8 | tr '\n' '|' | cut -c1-300)"
       - name: Package tar.gz
         run: |
           name="Govorilka-${GOVORILKA_VERSION:-dev}-linux-x64"
