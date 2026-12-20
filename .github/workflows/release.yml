@@ -242,16 +242,34 @@ jobs:
         run: pyinstaller --noconfirm --clean govorilka.spec
       - name: Self-test binary (real model on test speech)
         run: |
-          ./dist/Govorilka --selftest tests/fixtures/speech_ru.wav
+          set -o pipefail
+          ./dist/Govorilka --selftest tests/fixtures/speech_ru.wav 2>&1 | tee selftest-run.txt
           cat ci-data/selftest.txt
         env:
           QT_QPA_PLATFORM: offscreen
       - name: Self-test UI (windows load without errors and draw something)
         run: |
-          ./dist/Govorilka --selftest-ui
+          set -o pipefail
+          ./dist/Govorilka --selftest-ui 2>&1 | tee selftest-ui-run.txt
           cat ci-data/selftest-ui.txt
         env:
           QT_QPA_PLATFORM: offscreen
+      - name: Report self-test failures
+        if: failure()
+        run: |
+          {
+            echo '### Linux: сборка и самопроверки'
+            echo '```'
+            echo '--- запуск самопроверки ---'
+            cat selftest-run.txt selftest-ui-run.txt 2>/dev/null
+            echo '--- selftest.txt ---'
+            cat ci-data/selftest.txt 2>/dev/null || echo '(нет файла)'
+            echo '--- selftest-ui.txt ---'
+            cat ci-data/selftest-ui.txt 2>/dev/null || echo '(нет файла)'
+            echo '--- ldd (нет библиотек) ---'
+            ldd dist/Govorilka | grep -i 'not found' || echo 'все библиотеки найдены'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Package tar.gz
         run: |
           name="Govorilka-${GOVORILKA_VERSION:-dev}-linux-x64"
