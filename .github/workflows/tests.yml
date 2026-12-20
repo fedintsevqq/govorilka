@@ -39,13 +39,14 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          {
-            echo '### Tests (UI)'
-            echo '```'
-            tail -n 60 pytest-ui.txt 2>/dev/null || echo "вывод тестов не сохранился"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-          echo "::error title=Tests (UI)::$(tail -n 8 pytest-ui.txt 2>/dev/null | tr '\n' '|' | cut -c1-300)"
+          echo '### Tests (UI)' >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY" || true
+          tail -n 60 pytest-ui.txt >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || echo 'вывод тестов не сохранился' >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY" || true
+          tail -n 12 pytest-ui.txt 2>/dev/null | while IFS= read -r line
+          do
+            echo "::error title=Tests (UI)::${line}"
+          done || true
       - name: Tests (core)
         run: python -m pytest -q tests --ignore=tests/test_qt.py --no-header
         env:

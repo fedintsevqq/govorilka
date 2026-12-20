@@ -257,20 +257,20 @@ jobs:
       - name: Report self-test failures
         if: failure()
         run: |
-          {
-            echo '### Linux: сборка и самопроверки'
-            echo '```'
-            echo '--- запуск самопроверки ---'
-            cat selftest-run.txt selftest-ui-run.txt 2>/dev/null
-            echo '--- selftest.txt ---'
-            cat ci-data/selftest.txt 2>/dev/null || echo '(нет файла)'
-            echo '--- selftest-ui.txt ---'
-            cat ci-data/selftest-ui.txt 2>/dev/null || echo '(нет файла)'
-            echo '--- ldd (нет библиотек) ---'
-            ldd dist/Govorilka | grep -i 'not found' || echo 'все библиотеки найдены'
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-          echo "::error title=Linux selftest::$( { cat selftest-run.txt selftest-ui-run.txt ci-data/selftest.txt ci-data/selftest-ui.txt 2>/dev/null || echo '(пусто)'; } | tail -n 8 | tr '\n' '|' | cut -c1-300)"
+          echo '### Linux: сборка и самопроверки' >> "$GITHUB_STEP_SUMMARY" || true
+          for f in selftest-run.txt selftest-ui-run.txt ci-data/selftest.txt ci-data/selftest-ui.txt
+          do
+            echo "--- $f ---" >> "$GITHUB_STEP_SUMMARY" || true
+            tail -n 20 "$f" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || echo '(нет файла)' >> "$GITHUB_STEP_SUMMARY" || true
+          done
+          ldd dist/Govorilka 2>/dev/null | grep -i 'not found' >> "$GITHUB_STEP_SUMMARY" || true
+          for f in selftest-run.txt selftest-ui-run.txt ci-data/selftest.txt ci-data/selftest-ui.txt
+          do
+            tail -n 6 "$f" 2>/dev/null | while IFS= read -r line
+            do
+              echo "::error title=selftest ($f)::${line}"
+            done || true
+          done
       - name: Package tar.gz
         run: |
           name="Govorilka-${GOVORILKA_VERSION:-dev}-linux-x64"
