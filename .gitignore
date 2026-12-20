@@ -29,3 +29,5 @@ llm/
 voices.json
 crash.log
 ci-data/
+.coverage.*
+htmlcov/
