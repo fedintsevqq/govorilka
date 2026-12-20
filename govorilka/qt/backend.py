@@ -25,7 +25,7 @@ from PySide6.QtGui import QCursor, QDesktopServices, QGuiApplication, QWindow
 
 from govorilka import actions, confidence, words
 from govorilka.audio_base import PermissionDeniedError
-from govorilka.config import MODELS_DIR, SAMPLE_RATE, SOURCE_MIC, SOURCE_SYSTEM, Settings
+from govorilka.config import CHOICES, MODELS_DIR, SAMPLE_RATE, SOURCE_MIC, SOURCE_SYSTEM, Settings
 from govorilka.controller import AppState, ClaudeResult, Controller, Listener
 from govorilka.engines import LOADING
 from govorilka.recognizer import Recognizer
@@ -140,6 +140,8 @@ def map_to_settings(current: Settings, data: dict[str, object]) -> Settings:
                 pass  # не число — поле пропускаем, остальные настройки всё равно применяются
         elif isinstance(default, str):
             text = str(value).strip()
+            if field.name in CHOICES and text not in CHOICES[field.name]:
+                continue  # мусор вместо «dark»/«record»: прежнее значение целее пустого списка в окне
             if text or field.name in CLEARABLE:
                 changes[field.name] = text
     return replace(current, **changes)
@@ -1152,7 +1154,7 @@ class Backend(QObject):
         if not self.controller.open_transcript():
             self.toast.emit("Транскрипта пока нет", "info")
 
-    @Slot(str, result="QVariantList")
+    @Slot(result="QVariantList")
     @safe_slot
     def glossaryPairs(self) -> list:  # noqa: N802
         """Пары личного словаря: как слышится → как правильно."""

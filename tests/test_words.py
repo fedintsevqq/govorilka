@@ -100,3 +100,23 @@ def test_candidates_offers_near_words_with_names_and_sound_pairs_first():
     assert "Марина" in words.candidates("Марына")
     assert words.candidates("микросервисы") == [] or all(words.known(c) for c in words.candidates("микросервисы"))
     assert words.candidates("человек") == []  # настоящие слова не предлагаем к замене
+
+
+def test_address_abbreviations_next_to_numbers_stay_untouched():
+    # «дом 5 корп» и «дом 5 корп. 2» — адрес, а не «карп»: цифра может быть и до, и после сокращения
+    assert words.correct("дом 5 корп") == "дом 5 корп"
+    assert words.correct("дом 5 корп. 2") == "дом 5 корп. 2"
+
+
+def test_capitalized_unknown_words_are_not_falsified_by_sound_pairs():
+    # «Сбере» — название, а не осечка: «звуковая пара» Сбире испортила бы имя компании
+    assert words.correct("работа в Сбере") == "работа в Сбере"
+    # а настоящие осечки имён по-прежнему чинятся
+    assert words.correct("Марына сказала") == "Марина сказала"
+
+
+def test_words_are_not_fixed_inside_links_and_addresses():
+    # «марына@mail.ru» и «https://марына.рф» — настоящие адреса: правка сломала бы контакт и ссылку
+    assert words.correct("пишите на марына@mail.ru") == "пишите на марына@mail.ru"
+    assert words.correct("смотри https://марына.рф") == "смотри https://марына.рф"
+    assert words.correct("марына пришла") == "марина пришла"  # обычное слово по-прежнему правится

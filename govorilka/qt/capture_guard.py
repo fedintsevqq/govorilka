@@ -48,8 +48,14 @@ def _protect_windows(hwnd: int, hidden: bool) -> str:
         return "hidden"
     if user32.SetWindowDisplayAffinity(ctypes.c_void_p(hwnd), WDA_MONITOR):  # Windows до 2004
         return "black"
-    log.warning("SetWindowDisplayAffinity не сработал (код %s)", ctypes.GetLastError())  # type: ignore[attr-defined]
+    log.warning("SetWindowDisplayAffinity не сработал (код %s)", _last_error())
     return ""
+
+
+def _last_error() -> int:
+    """Код последней ошибки Win32. ctypes.get_last_error есть только на Windows — на остальных 0."""
+    get_last_error = getattr(ctypes, "get_last_error", None)
+    return int(get_last_error()) if get_last_error else 0
 
 
 def affinity(hwnd: int) -> int:

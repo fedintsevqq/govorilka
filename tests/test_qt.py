@@ -1313,3 +1313,15 @@ def test_live_text_follows_partials_and_clears_with_state(backend):
     assert backend.liveText == "Недосказанная фраза"
     backend._on_text(TextEvent("system", "Собеседник 1", "final", "Недосказанная фраза.", 1, 2))
     assert backend.liveText == ""
+
+
+def test_glossary_pairs_slot_matches_the_qml_call(backend, tmp_path, monkeypatch):
+    # QML зовёт backend.glossaryPairs() без аргументов: слот обязан принимать ноль параметров,
+    # иначе окно настроек получает «Insufficient arguments» и список личного словаря всегда пуст
+    from govorilka import glossary
+
+    monkeypatch.setattr(glossary, "PERSONAL_FILE", tmp_path / "glossary.txt")
+    assert backend.metaObject().indexOfMethod("glossaryPairs()") >= 0
+    assert backend.glossaryPairs() == []
+    backend.controller.glossary_add("джирой", "Jira")
+    assert backend.glossaryPairs() == [{"variant": "джирой", "canonical": "Jira"}]

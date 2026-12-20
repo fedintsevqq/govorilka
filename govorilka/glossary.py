@@ -94,6 +94,14 @@ def _pattern(table: dict[str, str]) -> re.Pattern[str]:
     return re.compile(rf"(?<![а-яёa-z-])({'|'.join(parts)})(?![а-яёa-z-])", re.IGNORECASE)
 
 
+_URL_OR_EMAIL = re.compile(r"(?:[a-z][a-z0-9+.-]*://|www\.)\S+|\S+@\S+")
+
+
+def _in_url(text: str, start: int, end: int) -> bool:
+    """Попал ли кусок текста внутрь ссылки или адреса почты: там правильное написание уже задано автором."""
+    return any(span.start() <= start and end <= span.end() for span in _URL_OR_EMAIL.finditer(text))
+
+
 def _canonical(table: dict[str, str], token: str) -> str | None:
     """Написание по слову из текста: сначала как есть, затем без русского окончания."""
     hit = table.get(token)
@@ -111,7 +119,8 @@ def correct(text: str) -> str:
     if not table:
         return text
     flat = text.replace("ё", "е").replace("Ё", "Е")  # длина та же — позиции совпадают с оригиналом
-    pieces = [(m.start(), m.end(), _canonical(table, norm(m.group(1)))) for m in pattern.finditer(flat)]
+    pieces = [(m.start(), m.end(), _canonical(table, norm(m.group(1)))) for m in pattern.finditer(flat)
+              if not _in_url(flat, m.start(), m.end())]  # ссылка «https://slack.com/слак» не должна сломаться
     for start, end, canonical in reversed(pieces):
         if canonical:
             text = text[:start] + canonical + text[end:]
@@ -127,7 +136,7 @@ def terms(text: str) -> list[str]:
     found: list[str] = []
     for match in pattern.finditer(flat):
         canonical = _canonical(table, norm(match.group(1)))
-        if canonical and canonical not in found:
+        if canonical and canonical not in found and not _in_url(flat, match.start(), match.end()):
             found.append(canonical)
     return found
 

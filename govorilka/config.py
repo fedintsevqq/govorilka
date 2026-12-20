@@ -100,6 +100,15 @@ DEFAULT_PROMPT = (
 )
 
 
+# поля с ограниченным списком значений: мусор из файла настроек не должен падать в выпадающие списки пустыми
+CHOICES = {
+    "theme": ("system", "dark", "light"),
+    "hotkey_action": ("menu", "record"),
+    "ai_open_in": ("auto", "browser"),
+    "assistant_source": ("local", "api"),
+}
+
+
 @dataclass(frozen=True)
 class Settings:
     """Пользовательские настройки, лежат в settings.json рядом с приложением."""
@@ -209,6 +218,7 @@ def load_settings(path: Path = SETTINGS_FILE) -> Settings:
         key: value
         for key, value in data.items()
         if key in Settings.__dataclass_fields__ and _type_ok(key, value)
+        and (key not in CHOICES or value in CHOICES[key])
     }
     settings = replace(defaults, **known)
     if settings.claude_prompt == OLD_DEFAULT_PROMPT:  # запрос никто не менял — берём новый, подходящий и для чатов

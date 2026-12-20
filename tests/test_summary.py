@@ -501,3 +501,10 @@ def test_every_summary_template_has_headings_and_falls_back_to_general_format():
     assert summary.template_format("team") == summary.TEMPLATES["team"]
     assert summary.template_format("deal") == summary.TEMPLATES["deal"]
     assert summary.template_format("нет такого") == summary.FORMAT  # неизвестный шаблон — общий формат
+
+
+def test_clean_answer_removes_truly_empty_sections():
+    # модель часто оставляет пустой раздел — он только мешает, как и раздел с «Нет»
+    text = "### Пустой раздел\n\n### Полный\nтекст"
+    assert summary.clean_answer(text) == "### Полный\nтекст"
+    assert summary.clean_answer("### Решения\n\n### Кратко\nТекст") == "### Кратко\nТекст"

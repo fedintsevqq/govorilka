@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import tarfile
 from functools import lru_cache
 from pathlib import Path
@@ -113,6 +114,14 @@ def _fits_case(candidate: str, word: str) -> str:
     return candidate.capitalize() if word[:1].isupper() else candidate
 
 
+_URL_OR_EMAIL = re.compile(r"(?:[a-z][a-z0-9+.-]*://|www\.)\S+|\S+@\S+")
+
+
+def _in_url(text: str, start: int, end: int) -> bool:
+    """Внутри ссылки или адреса почты слов не правим: «https://марына.рф» и «марына@mail.ru» — это не осечка."""
+    return any(span.start() <= start and end <= span.end() for span in _URL_OR_EMAIL.finditer(text))
+
+
 def correction(word: str) -> str | None:
     """Правка осечки распознавания на ближайшее настоящее слово. Не уверены — возвращаем None.
 
@@ -138,6 +147,10 @@ def correction(word: str) -> str | None:
     named = [cand for cand in candidates if known_name(cand.capitalize())]
     if word[:1].isupper() and len(named) == 1:  # имя с заглавной — почти наверняка это оно
         return _fits_case(named[0], word)
+    if word[:1].isupper() and len(candidates) > 1:
+        # заглавная: скорее название компании или термин («Сбере»), а не осечка; звуковая пара («Сбире»)
+        # имя бы испортила, а оставить осечку безопаснее — правим только по словарю имён или единственному кандидату
+        return None
     if len(candidates) == 1:
         return _fits_case(next(iter(candidates)), word)
     confusable = [
@@ -191,10 +204,12 @@ def correct(text: str) -> str:
         token = match.group(0)
         if len(token) < MIN_LEN:
             continue
-        # «дом 5 корп. 2»: короткое незнакомое слово рядом с числом — адресное сокращение («корп», «стр»),
-        # а не осечка; правка дала бы «карп.» и «стя.»
-        if re.match(r"[\s.]*\d", text[match.end():]):
+        # «дом 5 корп. 2» и «дом 5 корп»: короткое незнакомое слово рядом с числом — адресное сокращение
+        # («корп», «стр»), а не осечка; правка дала бы «карп.» и «стя.»
+        if re.match(r"[\s.]*\d", text[match.end():]) or re.search(r"\d[\s.]*$", text[: match.start()]):
             continue
+        if _in_url(text, match.start(), match.end()):
+            continue  # «марына@mail.ru», «https://марына.рф» — настоящие адреса, а не осечки
         fixed = correction(token)
         if fixed and fixed != token:
             out = out[: match.start()] + fixed + out[match.end():]

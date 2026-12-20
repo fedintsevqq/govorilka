@@ -63,6 +63,10 @@ def _fix_word(match: re.Match[str], forms: dict[str, str]) -> str:
     key = _stem(low)
     if key in forms:
         return word  # слово уже правильно или это форма имени — не трогаем
+    from govorilka.names import known_name  # отложенный импорт: names → transcript → …
+
+    if known_name(low):
+        return word  # это другое настоящее имя («Маша» рядом с «Мишей») — переписывать нельзя
     for name_key, spelling in forms.items():
         if abs(len(word) - len(spelling)) > 1:  # дальше одного символа по длине — это похожее слово или прозвище
             continue
@@ -80,4 +84,11 @@ def correct(text: str, names: Iterable[str]) -> str:
     forms = known_forms(names)
     if not forms:
         return text
-    return _LETTERS.sub(lambda match: _fix_word(match, forms), text)
+    from govorilka.words import _in_url  # отложенный импорт: словарь тянет за собой слова
+
+    def fix(match: re.Match[str]) -> str:
+        if _in_url(text, match.start(), match.end()):
+            return match.group(0)  # внутри ссылки или адреса почты не правим
+        return _fix_word(match, forms)
+
+    return _LETTERS.sub(fix, text)

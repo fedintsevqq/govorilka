@@ -134,3 +134,31 @@ def test_default_signature_tracks_device_changes(monkeypatch):
     monkeypatch.setattr(audio_linux, "_pactl", fake_pactl(defaults={}))
     monkeypatch.setattr(audio_linux, "_pactl", fake_pactl(defaults={"get-default-source": "", "get-default-sink": ""}, info=""))
     assert audio_linux.AudioSystem.default_signature() is None
+
+
+def test_pactl_keeps_the_session_environment(monkeypatch):
+    # pactl находит сокет PulseAudio/PipeWire по XDG_RUNTIME_DIR и PULSE_SERVER: окружение сессии
+    # нельзя затирать, иначе программа не видит ни микрофон, ни колонки; нужен только LC_ALL=C для разбора
+    import os
+    import subprocess
+
+    seen = {}
+
+    def fake_run(cmd, **kwargs):
+        seen.update(kwargs)
+        class Result:
+            returncode = 0
+            stdout = ""
+            stderr = ""
+        return Result()
+
+    monkeypatch.setenv("XDG_RUNTIME_DIR", "/run/user/4242")
+    monkeypatch.setenv("PULSE_SERVER", "unix:/custom/pulse")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(os.environ, "get", os.environ.get)
+    audio_linux._pactl("info")
+    env = seen["env"]
+    assert env["XDG_RUNTIME_DIR"] == "/run/user/4242"
+    assert env["PULSE_SERVER"] == "unix:/custom/pulse"
+    assert env["LC_ALL"] == "C"
+    assert env.get("PATH")  # PATH тоже сохраняется: pactl может стоять вне /usr/bin

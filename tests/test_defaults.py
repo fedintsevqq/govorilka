@@ -71,3 +71,17 @@ def test_short_reply_is_not_mistaken_for_speaker_echo():
     others = [Utterance("Собеседник 1", 10, "Ну да, давайте так и сделаем", 13)]
     assert not is_echo(Utterance("Я", 12, "Да.", 12.5), others)
     assert is_echo(Utterance("Я", 10.5, "давайте так и сделаем", 13), others)
+
+
+def test_garbage_values_for_enums_fall_back_to_defaults(tmp_path):
+    # «theme: мусор» из рукописного файла не должен падать в настройки — окно показало бы пустой список
+    path = tmp_path / "settings.json"
+    path.write_text(
+        '{"theme": "мусор", "hotkey_action": "прыг", "ai_open_in": "?", "assistant_source": "нет"}',
+        encoding="utf-8",
+    )
+    settings = load_settings(path)
+    assert settings.theme == "system"
+    assert settings.hotkey_action == "menu"
+    assert settings.ai_open_in == "auto"
+    assert settings.assistant_source == "local"

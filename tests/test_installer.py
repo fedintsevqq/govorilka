@@ -282,3 +282,30 @@ def test_swap_script_calls_system_commands_by_full_path():
     text = installer.swap_script(Path("C:/a/Govorilka.exe"), Path("C:/a/Govorilka.new.exe"), 42)
     assert r"%SystemRoot%\System32\find.exe" in text and r"%SystemRoot%\System32\tasklist.exe" in text
     assert "| find " not in text and "\ntimeout " not in text
+
+
+def test_download_survives_garbage_content_length(tmp_path, monkeypatch):
+    # сервер может прислать мусор вместо длины файла — скачивание не должно падать ValueError
+    from govorilka import installer
+
+    class Response:
+        headers = {"Content-Length": "не число"}
+
+        def geturl(self):
+            return "https://github.com/a/b"
+
+        def read(self, _n):
+            return b""
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: Response())
+    status = []
+    target = tmp_path / "file.bin"
+    installer.download("https://github.com/a/b", target, 100, status.append, allowed=("github.com",))
+    assert target.exists()
+    assert status

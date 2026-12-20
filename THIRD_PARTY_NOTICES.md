@@ -24,7 +24,7 @@
 | pymorphy3 | 2.0.6 | MIT | Mikhail Korobov и участники, https://github.com/no-plagiarism/pymorphy3 |
 | pymorphy3-dicts-ru (словарь русского языка в архиве `govorilka/data/morph.tar.gz`) | 2.4 | MIT | https://github.com/no-plagiarism/pymorphy-dicts |
 | dawg-python | 0.7.2 | MIT | Mikhail Korobov, https://github.com/pytries/dawg-python |
-| requests | 2.32 | Apache-2.0 | Kenneth Reitz и участники, https://github.com/psf/requests |
+| requests | 2.33 | Apache-2.0 | Kenneth Reitz и участники, https://github.com/psf/requests |
 | huggingface_hub (загрузка моделей) | 2.8 | Apache-2.0 | Hugging Face, https://github.com/huggingface/huggingface_hub |
 | Python | 3.12 | PSF License | Python Software Foundation, https://www.python.org |
 | PyInstaller (упаковка) | 6.x | GPL-2.0 с исключением для собранных программ | https://pyinstaller.org |

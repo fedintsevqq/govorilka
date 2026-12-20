@@ -64,8 +64,12 @@ def _device_id(enumerator: IMMDeviceEnumerator, flow: int) -> str:
         device = enumerator.GetDefaultAudioEndpoint(flow, E_CONSOLE)
     except comtypes.COMError:
         return ""  # устройства такого типа нет вовсе (например, микрофон отключён)
-    address = device.GetId()
-    del device  # COM-объекты надо отпустить до CoUninitialize, иначе Release придёт в уже закрытый COM
+    try:
+        address = device.GetId()
+    finally:
+        # COM-объекты надо отпустить до CoUninitialize в любом случае: и при ошибке чтения id,
+        # иначе Release придёт в уже закрытый COM
+        del device
     try:
         return ctypes.wstring_at(address)
     finally:

@@ -28,7 +28,7 @@ class AudioSystem:
         except (OSError, LookupError):
             try:
                 info = self._pa.get_default_input_device_info()
-            except OSError as exc:
+            except (OSError, LookupError) as exc:  # и OSError, и LookupError — «микрофона нет»
                 raise AudioError(f"Не нашёл микрофон: {exc}") from exc
         return _to_device(info)
 

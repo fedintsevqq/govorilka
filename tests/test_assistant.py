@@ -238,3 +238,20 @@ def test_build_messages_skips_topic_section_when_nothing_relevant():
 def test_build_messages_tells_the_model_how_to_spell_terms():
     content = assistant.build_messages("Когда починим кубер", ["Собеседник 1: кубер упал в джире"], "")[1]["content"]
     assert "Так правильно писать термины: Kubernetes, Jira" in content
+
+
+def test_request_and_leading_words_are_recognized_as_questions():
+    from govorilka.assistant import is_question
+
+    # «Подскажите» — самая частая форма вежливого вопроса
+    assert is_question("Подскажите, пожалуйста, по документам")
+    # вступление не маскирует вопрос
+    assert is_question("А сколько стоит доставка")
+    assert is_question("Ну скажи, сколько это займёт")
+    assert is_question("Добрый день! Подскажите, пожалуйста, по документам")
+    assert is_question("Привет, подскажите по смете")
+    # а болтовня с вступлением вопросом не становится
+    assert not is_question("А я согласен")
+    assert not is_question("Ну всё, тогда до пятницы")
+    assert not is_question("Как бы то ни было, продолжаем.")
+    assert not is_question("Давай до пятницы")

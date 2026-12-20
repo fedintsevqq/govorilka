@@ -11,6 +11,7 @@ from __future__ import annotations
 import ctypes
 import ctypes.util
 import logging
+import os
 import queue
 import subprocess
 import threading
@@ -54,7 +55,9 @@ def _load_pulse() -> ctypes.CDLL:
 def _pactl(*args: str) -> str:
     """Ответ pactl; LC_ALL=C, чтобы разбор не зависел от языка системы."""
     try:
-        result = subprocess.run(["pactl", *args], capture_output=True, text=True, timeout=5, env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"})
+        # окружение наследуем целиком: pactl находит сокет звуковой системы по XDG_RUNTIME_DIR / PULSE_SERVER,
+        # и затирание окружения оставило бы программу без устройств; LC_ALL=C — чтобы разбор не зависел от языка
+        result = subprocess.run(["pactl", *args], capture_output=True, text=True, timeout=5, env=dict(os.environ, LC_ALL="C"))
     except FileNotFoundError as exc:  # pactl может быть не установлен — это не падение, а понятная ошибка
         raise AudioError(f"{NO_PULSE}: утилита pactl не найдена") from exc
     except subprocess.TimeoutExpired as exc:

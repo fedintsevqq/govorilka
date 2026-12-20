@@ -45,12 +45,14 @@ _INTRO = [
     re.compile(rf"\bменя зовут {_WORD}", re.IGNORECASE),
     re.compile(rf"^(?:да,?\s+|привет,?\s+|здравствуйте,?\s+|добрый день,?\s+)?это {_WORD}\b", re.IGNORECASE),
     re.compile(rf"\b{_WORD},? на связи\b", re.IGNORECASE),
+    re.compile(rf"\bна связи,? {_WORD}\b", re.IGNORECASE),  # «На связи Дмитрий»
     re.compile(rf"\bс вами {_WORD}\b", re.IGNORECASE),
+    re.compile(rf"\b{_WORD},? с вами\b", re.IGNORECASE),  # «Иван с вами»
     re.compile(rf"^(?:привет,?\s+|здравствуйте,?\s+)?я {_WORD}[,.!]", re.IGNORECASE),
 ]
-_ADDRESS_START = re.compile(rf"^{_WORD},", re.IGNORECASE)  # «Аня, что скажешь?» — ответит Аня
+_ADDRESS_START = re.compile(rf"^{_WORD}[,!?…]", re.IGNORECASE)  # «Аня, …», «Аня!», «Аня?» — ответит Аня
 _GREETING = re.compile(  # «Привет, Дима» — тоже обращение: ответит Дима
-    rf"^(?:привет|здравствуй|здравствуйте|добрый\s+день|доброе\s+утро|добрый\s+вечер|доброго\s+времени|хай|салют)"
+    rf"^(?:всем\s+привет|всем\s+здравствуйте|привет|здравствуй|здравствуйте|добрый\s+день|доброе\s+утро|добрый\s+вечер|доброго\s+времени|хай|салют)"
     rf",?\s+{_WORD}",
     re.IGNORECASE,
 )
@@ -140,9 +142,11 @@ def _next_other(items: list[Utterance], i: int, sources: set[str]) -> str | None
     for u in items[i + 1 :]:
         if u.start - items[i].end > ANSWER_WITHIN_S:
             return None
+        if u.source not in sources:
+            continue  # служебная пометка между обращением и ответом — не голос и не преграда
         other = u.voice_id or u.speaker
         if other != voice:
-            return other if u.source in sources else None
+            return other
     return None
 
 

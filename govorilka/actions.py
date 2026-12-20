@@ -16,6 +16,17 @@ TASK_HEADINGS = ("задачи", "договорённости", "следующ
 
 _HEADING = re.compile(r"^#{2,4}\s+(.+?)\s*$")
 _BULLET = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s*)?(.*\S)\s*$")
+_MARKUP = re.compile(r"\*\*|__|`")  # звёздочки и подчёркивания выделения Markdown
+
+
+def _plain_markdown(text: str) -> str:
+    """Снять выделение Markdown: «**Иван** — отчёт — **до пятницы**» → «Иван — отчёт — до пятницы».
+
+    Иначе в чек-листе видны звёздочки, а исполнитель и срок не распознаются: модель выделяет их почти всегда.
+    """
+    return _MARKUP.sub("", text).strip()
+
+
 _DONE_BOX = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s*\[[xX]\]\s*")
 _ANY_BOX = re.compile(r"^(\s*(?:[-*+]|\d+[.)])\s*)\[[ xX]\]\s*")  # любой маркер и любой чекбокс
 
@@ -25,7 +36,16 @@ _WORD = r"[а-яё]+(?:\s+[а-яё]+){0,2}(?:\s+\d{4})?"  # «следующей
 _DUE = re.compile(
     # срок — в конце строки (можно перед точкой или запятой): иначе «до пятницы подготовить стенды»
     # съедало бы весь хвост вместе с текстом задачи, и «что» осталось бы пустым
-    rf"(?:^|\s)(?:до|к|на|к\s+концу)\s+(?:{_NUM}|{_WORD})(?=\s*[,.—–]?\s*$|\s+[—–-]\s+)",
+    rf"(?:^|\s)(?:до|к|к\s+концу)\s+(?:{_NUM}|{_WORD})(?=\s*[,.—–]?\s*$|\s+[—–-]\s+)",
+    re.IGNORECASE,
+)
+# «на» ведёт срок с датой, временем или временными словами («на следующей неделе», «на понедельник»,
+# «на 20.05», «на 15:00»): иначе «возьму на себя презентацию» или «список на русском языке» принимались бы за срок
+_DUE_ON = re.compile(
+    r"(?:^|\s)на\s+(?:(?:этой|следующей|будущей|прошлой)\s+)?(?:днях|неделе|выходных"
+    r"|понедельник|вторник|среду|четверг|пятницу|субботу|воскресенье"
+    rf"|(?:{_NUM}))"
+    r"(?=\s*[,.—–]?\s*$|\s+[—–-]\s+)",
     re.IGNORECASE,
 )
 # срок без предлога в третьей части формата «Кто — что — срок»: «завтра», «в пятницу», «25 декабря», «в конце мая»
@@ -43,7 +63,9 @@ _WHEN = re.compile(
 
 # часть строки похожа на имя исполнителя: «Я», «Иван», «Мария Петрова», «кто-то». Не больше двух слов:
 # три слова с заглавных — скорее всего начало фразы («Сдать Отчёт Ивану»), а не имя
-_OWNER = re.compile(r"^(?:[А-ЯЁA-Z][а-яёa-z]*(?:\s+[А-ЯЁA-Z][а-яёa-z]*)?|(?i:я|мы|он|она|они|кто-то))$")
+_OWNER = re.compile(
+    r"^(?:[А-ЯЁA-Z][а-яёa-z]*(?:\s+[А-ЯЁA-Z][а-яёa-z]*)?|(?i:я|мы|он|она|они|кто-то|собеседник\s+\d+))$"
+)  # «Собеседник 1» — исполнитель ровно так, как его подписала Говорилка
 
 # разделители «кто — что — срок»
 _SEP = re.compile(r"\s+[—–-]\s+")
@@ -65,17 +87,27 @@ def _is_task_heading(title: str) -> bool:
     return any(name.startswith(heading) for heading in TASK_HEADINGS)
 
 
+def _due_at(text: str) -> "re.Match[str] | None":
+    matches = [m for m in (_DUE.search(text), _DUE_ON.search(text)) if m]
+    return min(matches, key=lambda m: m.start()) if matches else None
+
+
 def _parse_line(text: str) -> tuple[str, str, str]:
     """«Кто — что — срок» → (кто, что, срок). Не разобралось — всё уходит в «что»."""
+    head, colon, tail = text.partition(":")
+    if colon and tail.strip() and _OWNER.match(head.strip()):
+        # «Маша: прислать смету до 20.05» — исполнитель перед двоеточием, как пишут модели
+        owner, body, due = _parse_line(tail.strip())
+        return head.strip(), body, due
     parts = [p.strip(" .,:") for p in _SEP.split(text) if p.strip(" .,:")]
     if len(parts) >= 3 and _OWNER.match(parts[0]):
         # третья часть формата и есть срок: с предлогом («до пятницы») или сама по себе («завтра»)
-        due = parts[-1] if _DUE.search(f" {parts[-1]}") or _WHEN.match(parts[-1]) else ""
+        due = parts[-1] if _due_at(f" {parts[-1]}") or _WHEN.match(parts[-1]) else ""
         body = " — ".join(parts[1:-1] if due else parts[1:])
         return parts[0], body, due
     if len(parts) == 2 and _OWNER.match(parts[0]):
-        match = _DUE.search(parts[1])
-        if match and not _DUE.search(parts[0]):
+        match = _due_at(parts[1])
+        if match and not _due_at(parts[0]):
             head = parts[1][: match.start()].strip(" ,—–-")
             if head:
                 return parts[0], head, parts[1][match.start() :].strip(" ,.")  # «Иван — подготовить стенды до пятницы»
@@ -83,7 +115,10 @@ def _parse_line(text: str) -> tuple[str, str, str]:
         return parts[0], parts[1], ""
     due = ""
     body = text.strip()
-    match = _DUE.search(body)
+    parts = [p.strip(" .,:") for p in _SEP.split(body) if p.strip(" .,:")]
+    if len(parts) >= 2 and (_due_at(parts[-1]) or _WHEN.match(parts[-1])):
+        return "", " — ".join(parts[:-1]), parts[-1]  # «Что — завтра», «код — тесты — завтра»: срок отделён тире
+    match = _due_at(body)
     if match and match.start() > 0:
         head, tail = body[: match.start()].rstrip(" ,—–-"), body[match.start():].strip(" ,.")
         if head:
@@ -106,7 +141,7 @@ def extract(summary: str) -> list[ActionItem]:
         if not bullet:
             continue
         done = bool(_DONE_BOX.match(line))
-        owner, body, due = _parse_line(bullet.group(1))
+        owner, body, due = _parse_line(_plain_markdown(bullet.group(1)))
         if body and body.strip("—–- \t"):  # «— —» — пустая строка, а не задача
             items.append(ActionItem(body, owner, due, done, number))
     return items
@@ -118,7 +153,7 @@ def toggle(summary: str, index: int) -> str:
     if not 0 <= index < len(items):
         return summary
     target = items[index]
-    lines = summary.splitlines()
+    lines = summary.splitlines(keepends=True)  # переводы строк сохраняем как есть: файл пишется без правок
     line = lines[target.line]
     if _DONE_BOX.match(line):
         lines[target.line] = re.sub(r"^(\s*(?:[-*+]|\d+[.)])\s*)\[[xX]\]\s*", r"\1", line)
@@ -128,7 +163,7 @@ def toggle(summary: str, index: int) -> str:
             lines[target.line] = re.sub(r"^(\s*(?:[-*+]|\d+[.)])\s*)\[[ xX]\]\s*", r"\1[x] ", line)
         else:
             lines[target.line] = re.sub(r"^(\s*(?:[-*+]|\d+[.)])\s*)", r"\1[x] ", line)
-    return "\n".join(lines)
+    return "".join(lines)
 
 
 def toggle_inplace(summary: str, items: list[ActionItem], index: int) -> list[ActionItem]:

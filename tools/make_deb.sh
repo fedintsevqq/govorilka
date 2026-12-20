@@ -46,7 +46,7 @@ Maintainer: Govorilka <noreply@github.com>
 Section: utils
 Priority: optional
 Installed-Size: $SIZE_KB
-Depends: libc6, libglib2.0-0, libgl1, libegl1, libxkbcommon0, libdbus-1-3, libfontconfig1
+Depends: libc6, libglib2.0-0, libgl1, libegl1, libxkbcommon0, libdbus-1-3, libfontconfig1, libpulse0
 Description: Запись созвонов, расшифровка и итоги (русская речь, локальные модели)
  Говорилка пишет созвон (ваш микрофон и звук компьютера), распознаёт речь
  локальными моделями, находит имена собеседников и собирает итоги с задачами.

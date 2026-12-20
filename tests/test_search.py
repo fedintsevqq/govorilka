@@ -177,3 +177,35 @@ def test_search_query_with_phrases_and_exclusions(tmp_path: Path):
     )
     found = search(tmp_path, '"по бюджету" -отмена')
     assert [m.text for m in found] == ["вопрос по бюджету закрыт"]
+
+
+def test_phrases_work_with_typographic_quotes():
+    # русская раскладка печатает «ёлочки», а не прямые кавычки — фраза должна работать и с ними
+    assert line_matches('«по бюджету»', "обсудим по бюджету вопрос")
+    assert not line_matches('«по бюджету»', "бюджету обсудим по")  # слова вразнобой — это не фраза
+    assert not line_matches('"по бюджету"', "бюджету обсудим по")
+
+
+def test_speaker_filter_is_applied_before_the_limit(tmp_path):
+    # длинный файл: реплики других участников не должны съедать лимит раньше реплик искомого
+    lines = [f"**[0:{i:02d}] Мария:** да, согласна" for i in range(30)]
+    lines.append("**[1:00] Иван:** да, сделаю смету")
+    (tmp_path / "2026-12-19_15-00_Созвон.md").write_text(
+        "# Созвон\n\nДата: 19.12.2026 15:00\n\n## Разговор\n\n" + "\n\n".join(lines) + "\n",
+        encoding="utf-8",
+    )
+    from datetime import datetime
+    found = search(tmp_path, "да", speaker="Иван", limit=5, now=datetime(2026, 12, 19, 20, 0))
+    assert [(m.speaker, m.text) for m in found] == [("Иван", "да, сделаю смету")]
+    # и по регистру — как обещает докстринг
+    found = search(tmp_path, "да", speaker="мария", limit=2, now=datetime(2026, 12, 19, 20, 0))
+    assert len(found) == 2 and all(m.speaker == "Мария" for m in found)
+
+
+def test_minus_before_a_quoted_phrase_excludes_it():
+    # «- "смета в конце"» — исключить фразу, а не требовать её
+    assert not line_matches('бюджет -"смета в конце"', "бюджет со сметой в конце месяца")
+    assert line_matches('бюджет -"смета в конце"', "бюджет на следующий квартал")
+    assert line_matches('бюджет -«смета в конце»', "бюджет на следующий квартал")  # ёлочки тоже
+    # а фраза без минуса по-прежнему требуется
+    assert line_matches('бюджет "смета в конце"', "бюджет со сметой в конце месяца")

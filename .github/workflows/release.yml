@@ -276,15 +276,19 @@ jobs:
           name="Govorilka-${GOVORILKA_VERSION:-dev}-linux-x64"
           mkdir -p "dist/$name"
           cp dist/Govorilka "dist/$name/"
-          printf 'Говорилка\n\nЗапустите файл Govorilka из этой папки.\nМодели распознавания скачиваются при первом запуске (около 880 МБ).\n\nПакет для Ubuntu/Debian — рядом: sudo dpkg -i govorilka_*_amd64.deb\n' > "dist/$name/README.txt"
+          printf 'Говорилка\n\nЗапустите файл Govorilka из этой папки.\nМодели распознавания скачиваются при первом запуске (около 880 МБ).\n\nПакет для Ubuntu/Debian — рядом: sudo dpkg -i govorilka_*_amd64.deb
+AppImage — рядом: запустите файл Govorilka-…-linux-x64.AppImage, установка не нужна\n' > "dist/$name/README.txt"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
       - name: Package deb
         run: bash tools/make_deb.sh dist/Govorilka "${GOVORILKA_VERSION:-dev}" dist
+      - name: Package AppImage
+        run: bash tools/make_appimage.sh dist/Govorilka "${GOVORILKA_VERSION:-dev}" dist
       - uses: actions/upload-artifact@v7
         with:
           name: linux
           path: |
             dist/Govorilka-*-linux-x64.tar.gz
+            dist/Govorilka-*-linux-x64.AppImage
             dist/govorilka_*_amd64.deb
 
   # Установка одной командой (install.ps1 / install.sh) на последнем опубликованном релизе: скачать, сверить SHA-256,

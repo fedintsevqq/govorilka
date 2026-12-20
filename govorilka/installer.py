@@ -115,7 +115,10 @@ def download(
     try:
         with urllib.request.urlopen(request, timeout=READ_TIMEOUT_S, context=net.ssl_context()) as response:  # noqa: S310
             _check_url(response.geturl(), allowed)  # после перенаправлений мы всё ещё там, где разрешено
-            total = int(response.headers.get("Content-Length") or expected_size or 0)
+            try:
+                total = int(response.headers.get("Content-Length") or expected_size or 0)
+            except ValueError:  # сервер прислал мусор вместо длины — считаем проценты от известного размера
+                total = expected_size or 0
             on_status(models.format_progress(label, 0, total or None))
             with part.open("wb") as out:
                 while True:

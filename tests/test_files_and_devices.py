@@ -1,4 +1,5 @@
 import queue
+import sys
 import wave
 from pathlib import Path
 
@@ -172,3 +173,51 @@ def test_missing_device_is_retried_slowly_and_reported_once(session):
     s._last_retry = 0.0  # прошла пауза
     s._check_devices()
     assert "переключился" in notices[-1] and len(s.device_names) == 2
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Core Audio — только Windows")
+def test_default_device_ids_survive_a_missing_microphone():
+    # даже без микрофона функция возвращает пару строк и не роняет COM
+    from govorilka import win_devices
+
+    render, capture = win_devices.default_device_ids()
+    assert isinstance(render, str) and isinstance(capture, str)
+
+
+def test_default_mic_falls_back_and_reports_a_missing_microphone_as_audio_error():
+    # модуль рассчитан на Windows, но логику отката проверяем везде: подменяем pyaudiowpatch заглушкой
+    import importlib
+    import types
+
+    fake = types.ModuleType("pyaudiowpatch")
+    fake.PyAudio = object
+    fake.paInt16, fake.paContinue = 8, 0
+    previous = sys.modules.get("pyaudiowpatch")
+    sys.modules["pyaudiowpatch"] = fake
+    try:
+        sys.modules.pop("govorilka.audio_windows", None)
+        audio_windows = importlib.import_module("govorilka.audio_windows")
+
+        class NoWasapi:
+            def get_default_wasapi_device(self, d_out=False):
+                raise LookupError("wasapi недоступен")
+
+            def get_default_input_device_info(self):
+                raise LookupError("микрофона нет")
+
+        class NoWasapiButMic(NoWasapi):
+            def get_default_input_device_info(self):
+                return {"index": 3, "name": "Микрофон", "defaultSampleRate": 48000.0, "maxInputChannels": 2}
+
+        system = audio_windows.AudioSystem.__new__(audio_windows.AudioSystem)
+        system._pa = NoWasapiButMic()
+        assert system.default_mic().name == "Микрофон"  # без WASAPI берём обычное входное устройство
+        system._pa = NoWasapi()
+        with pytest.raises(audio_windows.AudioError):
+            system.default_mic()  # и то, и другое отсутствует — понятная ошибка, а не LookupError
+    finally:
+        sys.modules.pop("govorilka.audio_windows", None)
+        if previous is not None:
+            sys.modules["pyaudiowpatch"] = previous
+        else:
+            sys.modules.pop("pyaudiowpatch", None)

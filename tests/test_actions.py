@@ -98,3 +98,68 @@ def test_relative_due_dates_without_preposition():
         owner, body, got = actions._parse_line(text)
         assert got == due, text
         assert owner and body, text
+
+
+def test_toggle_keeps_every_other_byte_of_the_file():
+    # перевод строки в конце файла и пустые строки — часть Markdown, переключатель их не трогает
+    text = "### Задачи\n- Я — выслать счёт\n- Иван — стенды\n\nХвост файла.\n"
+    out = actions.toggle(text, 0)
+    assert out.endswith("Хвост файла.\n")
+    assert out == "### Задачи\n- [x] Я — выслать счёт\n- Иван — стенды\n\nХвост файла.\n"
+    assert actions.toggle(out, 0) == text
+
+
+def test_numbered_speaker_is_a_valid_owner():
+    # итоги подписывают голоса «Собеседник 1», «Собеседник 2» — они же исполнители в чек-листе
+    items = actions.extract("### Задачи\n- Собеседник 1 — позвонить клиенту — завтра\n- Собеседник 2 — смета\n")
+    assert [(i.owner, i.text, i.due) for i in items] == [
+        ("Собеседник 1", "позвонить клиенту", "завтра"),
+        ("Собеседник 2", "смета", ""),
+    ]
+
+
+def test_na_only_introduces_a_due_with_time_words():
+    # «взять на себя» и «на русском языке» — не сроки, а «на следующей неделе» и «на понедельник» — сроки
+    assert actions._parse_line("Я возьму на себя презентацию") == ("", "Я возьму на себя презентацию", "")
+    assert actions._parse_line("подготовить список литературы на русском языке") == (
+        "", "подготовить список литературы на русском языке", "")
+    assert actions._parse_line("Иван — нарисовать схему на следующей неделе") == ("Иван", "нарисовать схему", "на следующей неделе")
+    assert actions._parse_line("Встреча — назначить на понедельник") == ("Встреча", "назначить", "на понедельник")
+
+
+def test_on_with_number_is_due_again():
+    # «на» + дата/время — срок (как до уточнения «на себя»), а «на себя» — по-прежнему текст задачи
+    assert actions.extract("### Задачи\n- Сделать презентацию на 20.05\n")[0].due == "на 20.05"
+    assert actions.extract("### Задачи\n- Записать встречу в календарь на 15:00\n")[0].due == "на 15:00"
+    assert actions.extract("### Задачи\n- Забрать со склада на 3 марта\n")[0].due == "на 3 марта"
+    item = actions.extract("### Задачи\n- Возьму на себя презентацию\n")[0]
+    assert item.due == "" and item.text == "Возьму на себя презентацию"
+    item = actions.extract("### Задачи\n- Список на русском языке\n")[0]
+    assert item.due == "" and item.text == "Список на русском языке"
+
+
+def test_due_after_dash_without_owner():
+    # «Что — завтра» и «Что — 25 декабря»: срок после тире отделяется и без исполнителя
+    assert actions._parse_line("Подготовить стенды — завтра") == ("", "Подготовить стенды", "завтра")
+    assert actions._parse_line("Сдать отчёт — 25 декабря") == ("", "Сдать отчёт", "25 декабря")
+    assert actions._parse_line("Сдать отчёт — 20.05.2026") == ("", "Сдать отчёт", "20.05.2026")
+    assert actions._parse_line("Сдать отчёт — в конце мая") == ("", "Сдать отчёт", "в конце мая")
+
+
+def test_markdown_emphasis_does_not_hide_owner_and_due():
+    # модели выделяют жирным почти всегда: звёздочки не должны попадать в чек-лист и мешать разбору
+    items = actions.extract("### Задачи\n1. **Иван** — подготовить отчёт — до пятницы\n")
+    assert [(i.owner, i.text, i.due) for i in items] == [("Иван", "подготовить отчёт", "до пятницы")]
+    item = actions.extract("### Задачи\n- Иван — **подготовить** отчёт — **до пятницы**\n")[0]
+    assert (item.owner, item.text, item.due) == ("Иван", "подготовить отчёт", "до пятницы")
+    assert actions.extract("### Задачи\n- `код` — запустить тесты — завтра\n")[0].text == "код — запустить тесты"
+
+
+def test_colon_after_owner_is_a_separator():
+    # «Маша: прислать смету до 20.05» — так тоже пишут модели
+    item = actions.extract("### Задачи\n- **Маша**: прислать смету до 20.05\n")[0]
+    assert (item.owner, item.text, item.due) == ("Маша", "прислать смету", "до 20.05")
+    item = actions.extract("### Задачи\n- Собеседник 1: позвонить клиенту — завтра\n")[0]
+    assert (item.owner, item.text, item.due) == ("Собеседник 1", "позвонить клиенту", "завтра")
+    # время с двоеточием — не исполнитель
+    assert actions.extract("### Задачи\n- 10:30 созвон с командой\n")[0].owner == ""

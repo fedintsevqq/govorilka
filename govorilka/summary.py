@@ -798,7 +798,7 @@ def clean_answer(text: str) -> str:
     """Убирает рассуждения моделей (<think>…</think>) и лишние пустые строки."""
     text = re.sub(r"<think>.*?(?:</think>|$)", "", text, flags=re.DOTALL)  # недописанные размышления тоже вырезаем
     # раздел, в котором модель написала «Нет» или «—», не показываем: пустой раздел только мешает
-    text = re.sub(r"(?m)^#{2,4} [^\n]+\n\s*(?:нет|—|-|не указано)\.?\s*(?=\n#|\Z)", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"(?m)^#{2,4} [^\n]+\n\s*(?:(?:нет|—|-|не указано)\.?\s*)?(?=\n#|\Z)", "", text, flags=re.IGNORECASE)
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 

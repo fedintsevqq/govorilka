@@ -82,14 +82,21 @@ def _forms_match(query_word: str, text_word: str) -> bool:
     return len(right) >= 4 and left.startswith(right)
 
 
-def _parse_query(query: str) -> tuple[list[str], list[tuple[str, ...]], list[str]]:
-    """Запрос разбирается на слова, фразы в кавычках и слова-исключения с минусом.
+def _parse_query(query: str) -> tuple[list[str], list[tuple[str, ...]], list[str], list[tuple[str, ...]]]:
+    """Запрос разбирается на слова, фразы в кавычках и исключения с минусом (слова и фразы).
 
-    «встреча "по бюджету" -отмена» → слова ['встреча'], фразы [('по', 'бюджету')], исключения ['отмена'].
+    «встреча "по бюджету" -отмена -"смета в конце"» → слова ['встреча'], фразы [('по', 'бюджету')],
+    слова-исключения ['отмена'], фразы-исключения [('смета', 'в', 'конце')].
     """
-    phrases = [tuple(words(part)) for part in re.findall(r'"([^"]*)"', query)]
-    phrases = [phrase for phrase in phrases if phrase]
-    rest = re.sub(r'"[^"]*"', " ", query)
+    # русская раскладка печатает «ёлочки» и „лапки“, а не прямые кавычки: для разбора фраз их приравниваем
+    query = re.sub(r'[«„“”»]', '"', query)
+    phrases: list[tuple[str, ...]] = []
+    excluded_phrases: list[tuple[str, ...]] = []
+    for match in re.finditer(r'(-?)\s*"([^"]*)"', query):
+        phrase = tuple(words(match.group(2)))
+        if phrase:
+            (excluded_phrases if match.group(1) else phrases).append(phrase)
+    rest = re.sub(r'-?\s*"[^"]*"', " ", query)
     wanted: list[str] = []
     excluded: list[str] = []
     for token in rest.split():
@@ -97,7 +104,7 @@ def _parse_query(query: str) -> tuple[list[str], list[tuple[str, ...]], list[str
             excluded.extend(words(token[1:]))
         else:
             wanted.extend(words(token))
-    return wanted, phrases, excluded
+    return wanted, phrases, excluded, excluded_phrases
 
 
 def _phrase_matches(phrase: tuple[str, ...], found: list[str]) -> bool:
@@ -112,11 +119,13 @@ def _phrase_matches(phrase: tuple[str, ...], found: list[str]) -> bool:
 def line_matches(query: str, line: str) -> bool:
     """Строка попадает под запрос: каждое слово и каждая фраза (в любой форме) есть в ней,
     ни одного слова-исключения. Пустой запрос (только исключения) ничего не находит."""
-    wanted, phrases, excluded = _parse_query(query)
+    wanted, phrases, excluded, excluded_phrases = _parse_query(query)
     if not wanted and not phrases:
         return False
     found = words(line)
     if any(any(_forms_match(bad, word) for word in found) for bad in excluded):
+        return False
+    if any(_phrase_matches(phrase, found) for phrase in excluded_phrases):
         return False
     if not all(any(_forms_match(wanted_word, word) for word in found) for wanted_word in wanted):
         return False
@@ -128,7 +137,7 @@ def _plain(line: str) -> str:
     return _MARKUP.sub("", line).strip()
 
 
-def _search_file(path: Path, text: str, query: str, budget: int) -> list[Match]:
+def _search_file(path: Path, text: str, query: str, budget: int, keep=None) -> list[Match]:
     if budget <= 0:
         return []
     heading = _HEADING.search(text)
@@ -147,9 +156,10 @@ def _search_file(path: Path, text: str, query: str, budget: int) -> list[Match]:
             stamp, body = match.group(1), match.group(2)
         elif match := _NOTE.match(line):
             stamp, body = match.group(1), match.group(2)
-        found.append(
-            Match(file=path, title=title, when=when, stamp=stamp, speaker=speaker, text=_plain(body), line=number)
-        )
+        item = Match(file=path, title=title, when=when, stamp=stamp, speaker=speaker, text=_plain(body), line=number)
+        if keep is not None and not keep(item):
+            continue  # фильтры до лимита: иначе чужие реплики съедали бы бюджет, и свои не находились
+        found.append(item)
         if len(found) >= budget:
             break
     return found
@@ -161,7 +171,7 @@ def search(folder: Path | str, query: str, limit: int = MAX_RESULTS, speaker: st
     Фильтры: speaker — реплики только этого участника (без учёта регистра);
     days — только созвоны за последние дни (1 — сегодня, 7 — неделя, 31 — месяц).
     """
-    wanted, phrases, _excluded = _parse_query(query)
+    wanted, phrases, _excluded, _excluded_phrases = _parse_query(query)
     if not wanted and not phrases:
         return []
     root = Path(folder) if folder else None
@@ -175,25 +185,24 @@ def search(folder: Path | str, query: str, limit: int = MAX_RESULTS, speaker: st
         deadline = (now or datetime.now()) - timedelta(days=days)
     else:
         deadline = None
+    def keep(match: Match) -> bool:
+        if speaker and not _speaker_hit(speaker, match.speaker):
+            return False
+        if deadline is not None:
+            when = _parse_when(match.when)
+            return when is not None and when >= deadline
+        return True
+
     out: list[Match] = []
     for path in sorted(root.glob("*.md"), reverse=True):  # имя начинается с даты: новые созвоны выше
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        for match in _search_file(path, text, query, limit - len(out)):  # общий лимит, а не на каждый файл
-            if speaker and not _speaker_hit(speaker, match.speaker):
-                continue
-            if deadline is not None:
-                when = _parse_when(match.when)
-                if when is None or when < deadline:
-                    continue
-            out.append(match)
-            if len(out) >= limit:
-                break
+        out.extend(_search_file(path, text, query, limit - len(out), keep))  # общий лимит, а не на каждый файл
         if len(out) >= limit:
             break
-    return out
+    return out[:limit]
 
 
 def _speaker_hit(wanted: str, speaker: str) -> bool:
