@@ -276,8 +276,7 @@ jobs:
           name="Govorilka-${GOVORILKA_VERSION:-dev}-linux-x64"
           mkdir -p "dist/$name"
           cp dist/Govorilka "dist/$name/"
-          printf 'Говорилка\n\nЗапустите файл Govorilka из этой папки.\nМодели распознавания скачиваются при первом запуске (около 880 МБ).\n\nПакет для Ubuntu/Debian — рядом: sudo dpkg -i govorilka_*_amd64.deb
-AppImage — рядом: запустите файл Govorilka-…-linux-x64.AppImage, установка не нужна\n' > "dist/$name/README.txt"
+          printf 'Говорилка\n\nЗапустите файл Govorilka из этой папки.\nМодели распознавания скачиваются при первом запуске (около 880 МБ).\n\nПакет для Ubuntu/Debian — рядом: sudo dpkg -i govorilka_*_amd64.deb\nAppImage — рядом: запустите файл Govorilka-…-linux-x64.AppImage, установка не нужна\n' > "dist/$name/README.txt"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
       - name: Package deb
         run: bash tools/make_deb.sh dist/Govorilka "${GOVORILKA_VERSION:-dev}" dist
