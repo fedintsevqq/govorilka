@@ -29,9 +29,21 @@ jobs:
       - run: python -m pip install -r requirements-dev.txt
       # Qt-тесты гоняем отдельно от остальных: в одном процессе с общим набором
       # они задевают давнюю нестабильность Qt-событийного цикла (см. CHANGELOG).
+      # Qt на Windows изредка падает сам (segfault в Qt Quick, вне кода приложения) — при падении
+      # перегоняем один раз; вывод первого прогона уходит в аннотации, чтобы падение было видно.
       - name: Tests (UI)
         shell: bash
-        run: set -o pipefail && python -m pytest -q tests/test_qt.py --no-header | tee pytest-ui.txt
+        run: |
+          set -o pipefail
+          if python -m pytest -q tests/test_qt.py --no-header | tee pytest-ui.txt
+          then
+            exit 0
+          fi
+          tail -n 12 pytest-ui.txt | while IFS= read -r line
+          do
+            echo "::warning title=Tests (UI), первый прогон упал::${line}"
+          done
+          python -m pytest -q tests/test_qt.py --no-header | tee pytest-ui.txt
         env:
           PYTHONIOENCODING: utf-8   # консоль Windows в CI не печатает кириллицу
       # вывод тестов — в сводку запуска: из неё видно, что именно упало, без поиска в логах

@@ -104,6 +104,19 @@ def test_open_capture_failure_names_the_device(monkeypatch):
         audio.open_capture(audio_linux.DeviceInfo(0, "нет такого", 48000, 2), queue.Queue())
 
 
+def test_missing_pactl_is_a_clear_audio_error(monkeypatch):
+    # в минимальном окружении pactl может отсутствовать — это AudioError, а не падение приложения
+    def missing(*_args, **_kwargs):
+        raise FileNotFoundError(2, "No such file or directory", "pactl")
+
+    monkeypatch.setattr(audio_linux.subprocess, "run", missing)
+    with pytest.raises(AudioError, match="pactl"):
+        audio_linux._pactl("info")
+    with pytest.raises(AudioError, match="PulseAudio"):
+        audio_linux._default_names()
+    assert audio_linux.AudioSystem.default_signature() is None  # проверка подписи не роняет запись
+
+
 def test_missing_pulse_says_what_is_needed(monkeypatch):
     monkeypatch.setattr(audio_linux.ctypes.util, "find_library", lambda name: None)
 
