@@ -10,7 +10,7 @@ import pytest
 pytest.importorskip("PySide6")
 
 from conftest import pump  # noqa: E402
-from PySide6.QtCore import QObject  # noqa: E402
+from PySide6.QtCore import QModelIndex, QObject  # noqa: E402
 from PySide6.QtGui import QColor  # noqa: E402
 
 from govorilka.config import Settings  # noqa: E402
@@ -157,6 +157,69 @@ def test_model_exposes_roles_to_qml(qapp):
     index = model.index(0, 0)
     by_name = {bytes(n).decode(): role for role, n in model.roleNames().items()}
     assert model.data(index, by_name["text"]) == "текст" and model.data(index, by_name["time"]) == "01:05"
+
+
+def test_selection_within_one_row_returns_just_the_words(qapp):
+    model = TranscriptModel()
+    model.update([speech("Собеседник 1", 1, "привет мир")], [])
+    assert model.selection_text(0, 0, 0, 6) == "привет"
+
+
+def test_selection_across_rows_keeps_time_and_speaker(qapp):
+    # через несколько реплик — по строке на реплику с временем и говорящим, как в «Скопировать весь разговор»
+    model = TranscriptModel()
+    model.update([speech("Собеседник 1", 1, "первая фраза"), speech("Я", 5, "вторая фраза", "mic")], [])
+    text = model.selection_text(0, 8, 1, 6)
+    assert text.splitlines()[0] == "[00:01] Собеседник 1: раза"  # от позиции выделения в первой строке
+    assert text.splitlines()[1] == "[00:05] Я: вторая"  # до позиции во второй
+
+
+def test_selection_backwards_is_normalised(qapp):
+    model = TranscriptModel()
+    model.update([speech("Собеседник 1", 1, "привет")], [])
+    assert model.selection_text(0, 6, 0, 0) == "привет"
+
+
+def test_selection_of_a_mark_row_keeps_the_star(qapp):
+    model = TranscriptModel()
+    model.update([Utterance("", 5, "важное", 5, SOURCE_MARK)], [])
+    assert model.selection_text(0, 0, 0, 0) == "[00:05] ★ важное"
+
+
+def test_selection_in_an_empty_model_is_empty(qapp):
+    assert TranscriptModel().selection_text(0, 0, 0, 0) == ""
+
+
+def test_selection_rows_are_clamped_to_the_feed(qapp):
+    # прокрутка может запросить строку, которой уже нет: вместо падения — крайняя
+    model = TranscriptModel()
+    model.update([speech("Собеседник 1", 1, "единственная")], [])
+    assert model.selection_text(5, 0, 9, 4) == "един"
+
+
+def test_clear_resets_rows_and_colors(qapp):
+    model = TranscriptModel()
+    model.update([speech("Собеседник 1", 1, "а")], [])
+    model.clear()
+    assert model.rowCount() == 0 and model.rows == []
+    model.update([speech("Собеседник 2", 1, "б")], [])
+    assert model.rows[0].color == 0  # первый собеседник новой записи снова первый цвет
+
+
+def test_marks_are_passed_to_qml_as_plain_dicts(qapp):
+    model = TranscriptModel()
+    item = speech("Собеседник 1", 1, "марына")
+    model.update([item], [])
+    role = {bytes(name).decode(): number for number, name in model.roleNames().items()}["marks"]
+    marks = model.data(model.index(0, 0), role)
+    assert isinstance(marks, tuple) and (not marks or isinstance(marks[0], dict))
+
+
+def test_data_for_broken_index_is_none(qapp):
+    model = TranscriptModel()
+    model.update([speech("Собеседник 1", 1, "а")], [])
+    assert model.data(model.index(5, 0), 0) is None
+    assert model.data(QModelIndex(), 0) is None
 
 
 # ---------- настройки ----------
