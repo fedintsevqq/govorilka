@@ -34,6 +34,21 @@ def test_make_deb_builds_a_valid_package(tmp_path: Path):
     assert "hicolor/256x256/apps/govorilka.png" in listing  # значок
 
 
+def test_make_deb_accepts_a_dev_version(tmp_path: Path):
+    # сборка без тега передаёт версию «dev», а dpkg требует цифру в начале
+    binary = tmp_path / "Govorilka"
+    binary.write_text("#!/bin/sh\n", encoding="utf-8")
+    binary.chmod(0o755)
+    out = tmp_path / "out"
+    script = Path(__file__).resolve().parents[1] / "tools" / "make_deb.sh"
+    result = subprocess.run(["bash", str(script), str(binary), "dev", str(out)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    deb = out / "govorilka_0.0.0~dev_amd64.deb"
+    assert deb.exists()
+    info = subprocess.run([dpkg, "--info", str(deb)], capture_output=True, text=True).stdout
+    assert "Version: 0.0.0~dev" in info
+
+
 def test_make_deb_requires_arguments(tmp_path: Path):
     script = Path(__file__).resolve().parents[1] / "tools" / "make_deb.sh"
     result = subprocess.run(["bash", str(script)], capture_output=True, text=True)

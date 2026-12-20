@@ -6,6 +6,10 @@ set -euo pipefail
 BINARY="${1:?укажите путь к собранному бинарнику Govorilka}"
 VERSION="${2:?укажите версию (например 0.7.0)}"
 OUT_DIR="${3:-dist}"
+case "$VERSION" in
+  [0-9]*) ;;   # версия Debian должна начинаться с цифры
+  *) VERSION="0.0.0~$VERSION" ;;   # сборка без тега передаёт «dev» — пакет собирается, но сортируется раньше всех
+esac
 ARCH="amd64"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
