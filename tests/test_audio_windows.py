@@ -10,8 +10,12 @@ import types
 import numpy as np
 import pytest
 
-from govorilka import audio_windows
-from govorilka.audio_base import AudioChunk, AudioError
+# pyaudiowpatch ставится только на Windows: на других системах подставляем заглушку до импорта модуля
+if "pyaudiowpatch" not in sys.modules:
+    sys.modules["pyaudiowpatch"] = types.SimpleNamespace(paInt16=8, paContinue=0, PyAudio=object)
+
+from govorilka import audio_windows  # noqa: E402 — импорт после заглушки
+from govorilka.audio_base import AudioChunk, AudioError  # noqa: E402
 
 
 @pytest.fixture()
