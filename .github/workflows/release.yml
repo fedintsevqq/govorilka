@@ -32,8 +32,16 @@ jobs:
         with:
           path: ci-data/models
           key: ${{ env.MODEL_CACHE_KEY }}
-      - name: Tests
-        run: python -m pytest -q tests
+      # Qt-событийный цикл нестабилен между сьютами в одном процессе: интерфейс и ядро гоняем раздельно (как в tests.yml)
+      - name: Tests (UI)
+        run: python -m pytest -q tests/test_qt.py --no-header
+        env:
+          PYTHONIOENCODING: utf-8   # консоль Windows в CI не печатает кириллицу
+      - name: Tests (core)
+        run: python -m pytest -q tests --ignore=tests/test_qt.py --no-header
+        env:
+          PYTHONIOENCODING: utf-8
+          QT_QPA_PLATFORM: offscreen   # интерфейс тестируется без экрана
       - name: Version
         shell: bash
         run: echo "GOVORILKA_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
@@ -108,8 +116,16 @@ jobs:
         with:
           path: ci-data/models
           key: ${{ env.MODEL_CACHE_KEY }}-${{ runner.os }}-${{ matrix.arch }}
-      - name: Tests
-        run: python -m pytest -q tests
+      # Qt-событийный цикл нестабилен между сьютами в одном процессе: интерфейс и ядро гоняем раздельно (как в tests.yml)
+      - name: Tests (UI)
+        run: python -m pytest -q tests/test_qt.py --no-header
+        env:
+          PYTHONIOENCODING: utf-8   # консоль Windows в CI не печатает кириллицу
+      - name: Tests (core)
+        run: python -m pytest -q tests --ignore=tests/test_qt.py --no-header
+        env:
+          PYTHONIOENCODING: utf-8
+          QT_QPA_PLATFORM: offscreen   # интерфейс тестируется без экрана
       - name: Version
         run: echo "GOVORILKA_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
         if: startsWith(github.ref, 'refs/tags/v')
@@ -189,6 +205,88 @@ jobs:
           name: macos-${{ matrix.arch }}
           path: dist/Govorilka-*-macos-*.dmg
 
+  linux:
+    runs-on: ubuntu-latest
+    env:
+      GOVORILKA_DATA_DIR: ${{ github.workspace }}/ci-data
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install system libraries for Qt and sound
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgl1 libegl1 libxkbcommon0 libdbus-1-3 libfontconfig1 libglib2.0-0 pulseaudio-utils
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - uses: actions/cache@v6
+        with:
+          path: ci-data/models
+          key: ${{ env.MODEL_CACHE_KEY }}-Linux-x64
+      - name: Tests (UI)
+        run: python -m pytest -q tests/test_qt.py --no-header
+        env:
+          PYTHONIOENCODING: utf-8
+          QT_QPA_PLATFORM: offscreen   # без экрана: программная отрисовка
+      - name: Tests (core)
+        run: python -m pytest -q tests --ignore=tests/test_qt.py --no-header
+        env:
+          PYTHONIOENCODING: utf-8
+          QT_QPA_PLATFORM: offscreen
+      - name: Version
+        run: echo "GOVORILKA_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Build binary
+        run: pyinstaller --noconfirm --clean govorilka.spec
+      - name: Self-test binary (real model on test speech)
+        run: |
+          set -o pipefail
+          ./dist/Govorilka --selftest tests/fixtures/speech_ru.wav 2>&1 | tee selftest-run.txt
+          cat ci-data/selftest.txt
+        env:
+          QT_QPA_PLATFORM: offscreen
+      - name: Self-test UI (windows load without errors and draw something)
+        run: |
+          set -o pipefail
+          ./dist/Govorilka --selftest-ui 2>&1 | tee selftest-ui-run.txt
+          cat ci-data/selftest-ui.txt
+        env:
+          QT_QPA_PLATFORM: offscreen
+      - name: Report self-test failures
+        if: failure()
+        run: |
+          echo '### Linux: сборка и самопроверки' >> "$GITHUB_STEP_SUMMARY" || true
+          for f in selftest-run.txt selftest-ui-run.txt ci-data/selftest.txt ci-data/selftest-ui.txt
+          do
+            echo "--- $f ---" >> "$GITHUB_STEP_SUMMARY" || true
+            tail -n 20 "$f" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || echo '(нет файла)' >> "$GITHUB_STEP_SUMMARY" || true
+          done
+          ldd dist/Govorilka 2>/dev/null | grep -i 'not found' >> "$GITHUB_STEP_SUMMARY" || true
+          for f in selftest-run.txt selftest-ui-run.txt ci-data/selftest.txt ci-data/selftest-ui.txt
+          do
+            tail -n 6 "$f" 2>/dev/null | while IFS= read -r line
+            do
+              echo "::error title=selftest ($f)::${line}"
+            done || true
+          done
+      - name: Package tar.gz
+        run: |
+          name="Govorilka-${GOVORILKA_VERSION:-dev}-linux-x64"
+          mkdir -p "dist/$name"
+          cp dist/Govorilka "dist/$name/"
+          printf 'Говорилка\n\nЗапустите файл Govorilka из этой папки.\nМодели распознавания скачиваются при первом запуске (около 880 МБ).\n\nПакет для Ubuntu/Debian — рядом: sudo dpkg -i govorilka_*_amd64.deb\n' > "dist/$name/README.txt"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+      - name: Package deb
+        run: bash tools/make_deb.sh dist/Govorilka "${GOVORILKA_VERSION:-dev}" dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: |
+            dist/Govorilka-*-linux-x64.tar.gz
+            dist/govorilka_*_amd64.deb
+
   # Установка одной командой (install.ps1 / install.sh) на последнем опубликованном релизе: скачать, сверить SHA-256,
   # разложить по местам. Своя папка и без запуска, чтобы не трогать систему сборочной машины.
   installers:
@@ -222,7 +320,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, macos]
+    needs: [windows, macos, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write

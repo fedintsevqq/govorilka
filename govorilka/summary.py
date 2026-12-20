@@ -45,11 +45,12 @@ GITHUB = ("github.com", ".githubusercontent.com")
 HUGGING_FACE = ("huggingface.co", ".huggingface.co", ".hf.co")
 MODELSCOPE = ("modelscope.cn", ".modelscope.cn")  # запасной источник: те же файлы, часто доступнее из России
 MODEL_HOSTS = HUGGING_FACE + MODELSCOPE
-CONTEXT_TOKENS = 16384
+CONTEXT_TOKENS = 12_288
 CHARS_PER_TOKEN = 3.0  # русский текст в токенизаторах Qwen — примерно 3 символа на токен
-CHUNK_CHARS = 24_000  # кусок длинного разговора: ~8 тысяч токенов, с запасом под инструкцию и ответ
+CHUNK_CHARS = 18_000  # кусок длинного разговора: ~6 тысяч токенов, с запасом под инструкцию и ответ;
+# скромнее прежнего: меньше памяти под разговор — на компьютерах с 8 ГБ итоги считаются быстрее
 START_TIMEOUT_S = 180.0
-ANSWER_TOKENS = 1200
+ANSWER_TOKENS = 700  # разделы итогов спокойно укладываются: короче ответ — быстрее и меньше воды
 
 
 class SummaryError(RuntimeError):
@@ -82,6 +83,16 @@ ENGINES = {
     ("darwin", "x64"): EngineBuild(
         f"llama-{ENGINE_BUILD}-bin-macos-x64.tar.gz",
         "48a3f733cd19b1b620997656ea77c109176aa5605b7d98ef26d81d11989001cb",
+        f"llama-{ENGINE_BUILD}/llama-server",
+    ),
+    ("linux", "x64"): EngineBuild(
+        f"llama-{ENGINE_BUILD}-bin-ubuntu-x64.tar.gz",
+        "e7576bb22c4a41c035beffad928305f797e86a73d67e8e5cc4221b91f7e5c33c",
+        f"llama-{ENGINE_BUILD}/llama-server",
+    ),
+    ("linux", "arm64"): EngineBuild(
+        f"llama-{ENGINE_BUILD}-bin-ubuntu-arm64.tar.gz",
+        "6962885a067763e27e2beff952dea1760644359c488e522e1de849f31da23ff7",
         f"llama-{ENGINE_BUILD}/llama-server",
     ),
 }
@@ -148,6 +159,24 @@ CATALOG_BY_KEY = {model.key: model for model in CATALOG}
 DEFAULT_LLM = "qwen3-4b"
 
 
+def default_llm(ram_gb: float = 0.0) -> str:
+    """Модель итогов без ручного выбора: по памяти компьютера, а не всегда большая.
+
+    На компьютере с 8 ГБ Qwen3 4B запустится, но итоги будут считаться медленно, а другие программы
+    тормозить: такому компьютеру берём модель полегче. Выбранная в настройках модель остаётся своей.
+    """
+    if ram_gb <= 0:
+        ram_gb = total_ram_gb()
+    if ram_gb <= 0:  # память не узнали: рекомендованная подходит обычному ноутбуку
+        return DEFAULT_LLM
+    for comfortable in (True, False):  # сперва ищем модель по комфортному минимуму, потом — по жёсткому
+        for model in CATALOG:
+            need = model.comfortable_ram_gb if comfortable else model.min_ram_gb
+            if ram_gb + 0.5 >= need:
+                return model.key
+    return DEFAULT_LLM
+
+
 # ---------- память компьютера ----------
 
 
@@ -194,7 +223,12 @@ def fit(model: LlmModel, ram_gb: float) -> tuple[str, str]:
 
 def engine_build() -> EngineBuild | None:
     machine = platform.machine().lower()
-    arch = "arm64" if machine in ("arm64", "aarch64") else "x64"
+    if machine in ("arm64", "aarch64"):
+        arch = "arm64"
+    elif machine in ("x86_64", "amd64", "x64"):
+        arch = "x64"
+    else:  # незнакомая архитектура (riscv64, ppc64le, i686…): x64-движок на ней не запустится
+        return None
     return ENGINES.get((sys.platform, arch))
 
 
@@ -440,10 +474,19 @@ def _install_engine(build: EngineBuild, on_status: Callable[[str], None], cancel
         staging = work / "unpacked"
         if build.asset.endswith(".zip"):
             with zipfile.ZipFile(archive) as bundle:
+                names = bundle.namelist()
+                if any(name.startswith("/") or "\\" in name or ".." in Path(name).parts for name in names):
+                    raise SummaryError("Подозрительный архив движка") from None
                 bundle.extractall(staging)
         else:
             with tarfile.open(archive) as bundle:
-                bundle.extractall(staging, filter="data")  # без путей за пределы папки и без чужих владельцев
+                try:
+                    bundle.extractall(staging, filter="data")  # без путей за пределы папки и без чужих владельцев
+                except TypeError:  # Python < 3.11.4 не знает filter= — проверяем имена сами
+                    names = bundle.getnames()
+                    if any(name.startswith("/") or ".." in Path(name).parts for name in names):
+                        raise SummaryError("Подозрительный архив движка") from None
+                    bundle.extractall(staging)
         binary = staging / build.binary
         if not binary.is_file():
             raise SummaryError("В архиве движка не нашлось llama-server")
@@ -527,6 +570,20 @@ def stop_all() -> None:
 atexit.register(stop_all)
 
 
+def _kill_with_parent_posix() -> None:
+    """Linux: при смерти Говорилки ядро само пошлёт llama-server SIGTERM (PR_SET_PDEATHSIG).
+
+    Вызывается в дочернем процессе до exec: гигабайты модели не останутся висеть после падения приложения.
+    """
+    try:
+        import ctypes
+
+        libc = ctypes.CDLL("libc.so.6", use_errno=True)
+        libc.prctl(1, 15)  # PR_SET_PDEATHSIG=SIGTERM
+    except Exception:  # noqa: BLE001 — обычный выход всё равно гасит сервер через atexit
+        pass
+
+
 def _kill_with_parent(process: subprocess.Popen) -> None:
     """Windows: процесс в «задании», которое закрывается вместе с Говорилкой, даже если она упала. Иначе модель
     осталась бы в памяти, а файл модели — занят (не удалить)."""
@@ -593,6 +650,7 @@ class LlamaServer:
             "--no-webui", "--api-key", self.api_key, *gpu_layers,
         ]
         flags = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW: без чёрного окна консоли
+        preexec = _kill_with_parent_posix if sys.platform.startswith("linux") else None
         # журнал движка — в файл: канал, который никто не читает, переполнился бы, и движок встал бы
         self._log_path = LLM_DIR / "llama-server.log"
         self._log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -600,7 +658,7 @@ class LlamaServer:
         try:
             self._process = subprocess.Popen(  # noqa: S603 — программа и модель скачаны нами и сверены по SHA-256
                 command, stdin=subprocess.DEVNULL, stdout=log_file, stderr=subprocess.STDOUT,
-                creationflags=flags, cwd=str(engine.parent),
+                creationflags=flags, cwd=str(engine.parent), preexec_fn=preexec,
             )
         finally:
             log_file.close()  # у процесса своя копия
@@ -646,9 +704,12 @@ class LlamaServer:
         try:
             with net.local_opener().open(request, timeout=1800) as response:  # свой процесс на 127.0.0.1
                 data = json.loads(response.read().decode("utf-8"))
+            answer = str(data["choices"][0]["message"]["content"])
         except OSError as exc:
             raise SummaryError(f"Движок итогов не ответил: {exc}") from exc
-        return clean_answer(str(data["choices"][0]["message"]["content"]))
+        except (ValueError, KeyError, IndexError) as exc:
+            raise SummaryError("Движок итогов ответил непонятным ответом: попробуйте ещё раз") from exc
+        return clean_answer(answer)
 
     def stop(self) -> None:
         with _RUNNING_LOCK:
@@ -668,8 +729,9 @@ SYSTEM = (
     "ничего не придумывай, не добавляй сроков и имён, которых не называли. Пиши коротко и по делу."
 )
 FORMAT = (
-    "Составь итоги в Markdown строго по разделам, пропуская пустые:\n"
+    "Составь итоги в Markdown строго по разделам, пропуская пустые. Начинай ответ сразу со строки «### Кратко»:\n"
     "### Кратко\n2–4 предложения: о чём говорили и к чему пришли.\n"
+    "### Темы\nКороткий список обсуждённого, по 2–4 слова на тему. Если тема одна, раздел пропусти.\n"
     "### Решения\nТолько то, о чём прямо договорились («решили», «принято», «договорились»).\n"
     "### Задачи\nОтдельный пункт на каждое обещание или поручение: «Кто — что сделать — срок». Кто — тот, кто взял на себя "
     "(«я сделаю», «возьму») или кому поручили по имени; «Я» и «Собеседник 1» пиши как в разговоре. Срок пиши, только если "
@@ -678,12 +740,65 @@ FORMAT = (
     "Без вступлений и заключений, только разделы. Не выдумывай то, чего не говорили."
 )
 
+TAIL = "Без вступлений и заключений, только разделы. Не выдумывай то, чего не говорили."
+
+TEMPLATES: dict[str, str] = {
+    # «» — общий формат (FORMAT выше); остальное — шаблоны для типичных созвонов
+    "standup": (
+        "Составь итоги стендапа в Markdown строго по разделам, пропуская пустые. "
+        "Начинай ответ сразу со строки «### Сделано»:\n"
+        "### Сделано\nЧто успели с прошлого раза, по пунктам.\n"
+        "### В работе\nЧто делаем сейчас и на каком этапе.\n"
+        "### Планы\nЧто дальше, со сроками, если их назвали.\n"
+        "### Помехи\nЧто мешает или блокирует. Если такого нет, раздел пропусти.\n" + TAIL
+    ),
+    "one_on_one": (
+        "Составь итоги разговора один на один в Markdown строго по разделам, пропуская пустые. "
+        "Начинай ответ сразу со строки «### Настрой»:\n"
+        "### Настрой\nОщущения от разговора в 1–2 предложениях.\n"
+        "### Что получилось\nУспехи, которые назвали.\n"
+        "### Трудности\nЧто тяжело, что тревожит, какие опасения прозвучали.\n"
+        "### Обратная связь\nЧто сказали друг другу: похвала и пожелания.\n"
+        "### Договорённости\nЗадачи и обещания: «Кто — что — срок», если назвали.\n" + TAIL
+    ),
+    "client": (
+        "Составь итоги клиентского звонка в Markdown строго по разделам, пропуская пустые. "
+        "Начинай ответ сразу со строки «### Клиент»:\n"
+        "### Клиент\nКомпания, собеседник и его роль, если назвали.\n"
+        "### Задача клиента\nЧто ему нужно и что сейчас не работает.\n"
+        "### Что мы предложили\nРешение, условия, цены — всё, что назвали.\n"
+        "### Сомнения и возражения\nЧто клиента остановило.\n"
+        "### Следующие шаги\n«Кто — что — когда»: демо, счёт, следующий звонок.\n" + TAIL
+    ),
+    "team": (
+        "Составь итоги встречи команды в Markdown строго по разделам, пропуская пустые. "
+        "Начинай ответ сразу со строки «### Что обсудили»:\n"
+        "### Что обсудили\nТемы встречи по порядку, по 2–4 слова на тему.\n"
+        "### Решения\nТолько то, о чём прямо договорились.\n"
+        "### Задачи\nОтдельный пункт на каждое обещание или поручение: «Кто — что сделать — срок».\n"
+        "### Вопросы команды\nЧто поднимали, но не решили, и кому нужен ответ.\n" + TAIL
+    ),
+    "deal": (
+        "Составь итоги разговора о сделке в Markdown строго по разделам, пропуская пустые. "
+        "Начинай ответ сразу со строки «### Резюме сделки»:\n"
+        "### Резюме сделки\nО чём договорились и на каком этапе сделка, 1–2 предложения.\n"
+        "### Условия и цена\nЧто согласовали: суммы, сроки, объёмы — только названное.\n"
+        "### Возражения и сомнения\nЧто смущает вторую сторону и как ответили.\n"
+        "### Следующие шаги\n«Кто — что — когда»: счёт, договор, следующий звонок.\n" + TAIL
+    ),
+}
+
+
+def template_format(template: str) -> str:
+    """Инструкция формата итогов: выбранный шаблон или общий формат."""
+    return TEMPLATES.get(template, FORMAT)
+
 
 def clean_answer(text: str) -> str:
     """Убирает рассуждения моделей (<think>…</think>) и лишние пустые строки."""
-    text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
+    text = re.sub(r"<think>.*?(?:</think>|$)", "", text, flags=re.DOTALL)  # недописанные размышления тоже вырезаем
     # раздел, в котором модель написала «Нет» или «—», не показываем: пустой раздел только мешает
-    text = re.sub(r"(?m)^#{2,4} [^\n]+\n\s*(?:нет|—|-|не указано)\.?\s*(?=\n#|\Z)", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"(?m)^#{2,4} [^\n]+\n\s*(?:(?:нет|—|-|не указано)\.?\s*)?(?=\n#|\Z)", "", text, flags=re.IGNORECASE)
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
@@ -697,16 +812,23 @@ def looks_like_text(text: str) -> bool:
     return usual / len(letters) >= 0.9
 
 
+_METAL_VERIFIED = False  # видеоядро уже ответило по-человечески в этом сеансе: проверку не повторяем
+
+
 def start_server(engine: Path, model: Path, cancelled: Callable[[], bool] = lambda: False) -> LlamaServer:
     """Запускает llama-server и проверяет короткий ответ. На видеоядре ответ — бессмыслица (бывает в виртуальных
-    машинах и на редких сборках macOS): перезапускаем на процессоре. Медленнее, но правильно."""
+    машинах и на редких сборках macOS): перезапускаем на процессоре. Медленнее, но правильно.
+
+    Проверка занимает десятки секунд, поэтому после первого человеческого ответа видеоядра её больше не повторяем."""
+    global _METAL_VERIFIED
     server = LlamaServer(engine, model)
     try:
         server.wait_ready(cancelled=cancelled)
-        if not getattr(server, "metal", False):
+        if not getattr(server, "metal", False) or _METAL_VERIFIED:
             return server
         probe = server.chat("Отвечай по-русски.", "Напиши одно предложение: какой сегодня план работы?", max_tokens=40)
         if looks_like_text(probe):
+            _METAL_VERIFIED = True
             return server
         log.warning("Модель на видеоядре отвечает бессмыслицей (%r): перезапускаю на процессоре", probe[:80])
     except BaseException:
@@ -746,12 +868,16 @@ def split_transcript(text: str, limit: int = CHUNK_CHARS) -> list[str]:
 
 
 def summarize(server: LlamaServer, transcript: str, on_status: Callable[[str], None] = lambda _: None,
-              cancelled: Callable[[], bool] = lambda: False) -> str:
-    """Итоги разговора. Длинный разговор сначала сжимается по частям в заметки, потом из заметок — итоги."""
+              cancelled: Callable[[], bool] = lambda: False, template: str = "") -> str:
+    """Итоги разговора. Длинный разговор сначала сжимается по частям в заметки, потом из заметок — итоги.
+
+    template — шаблон итогов («», standup, one_on_one, client, team, deal): какой разбор вести.
+    """
+    fmt = template_format(template)
     chunks = split_transcript(transcript)
     if len(chunks) == 1:
         on_status("Составляю итоги…")
-        return clean_answer(server.chat(SYSTEM, f"Разговор:\n\n{transcript}\n\n{FORMAT}"))
+        return clean_answer(server.chat(SYSTEM, f"Разговор:\n\n{transcript}\n\n{fmt}"))
     notes = []
     for number, chunk in enumerate(chunks, 1):
         if cancelled():
@@ -762,8 +888,8 @@ def summarize(server: LlamaServer, transcript: str, on_status: Callable[[str], N
             f"Это часть {number} из {len(chunks)} длинного разговора:\n\n{chunk}\n\n"
             "Выпиши подробные заметки: о чём говорили, какие решения приняли, кто что обещал сделать и к какому сроку, "
             "какие вопросы остались. Только факты из этой части.",
-            max_tokens=800,
+            max_tokens=500,
         )))
     on_status("Составляю итоги…")
     joined = "\n\n".join(f"Заметки по части {i}:\n{note}" for i, note in enumerate(notes, 1))
-    return clean_answer(server.chat(SYSTEM, f"Заметки по всему разговору:\n\n{joined}\n\n{FORMAT}"))
+    return clean_answer(server.chat(SYSTEM, f"Заметки по всему разговору:\n\n{joined}\n\n{fmt}"))

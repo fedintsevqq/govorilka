@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import queue
 import threading
+import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 
@@ -17,11 +18,54 @@ import numpy as np
 from govorilka.audio import AudioChunk, AudioSystem, Capture
 from govorilka.engines import Engines
 from govorilka.segmenter import Segmenter
+from govorilka.vad import EnergyDetector
 
 log = logging.getLogger(__name__)
 
 MAX_S = 120.0  # дольше диктовка останавливается сама: зажатую по ошибке клавишу не пишем вечно
 QUEUE_LIMIT = 600  # минута звука в очереди, если распознавание не успевает
+GATE_CANCEL_S = 3.0  # молча и меньше трёх секунд — случайное нажатие, диктовку не начинаем
+GATE_MAX_S = 30.0  # дольше держат только нарочно: модели грузим и без слов
+
+
+class SpeechGate:
+    """Микрофон уже открыт, но модели ещё не грузим: копим звук и слушаем речь простым детектором.
+
+    Случайное удержание комбинации диктовки не должно перезагружать модели, а сказанное
+    в первые секунды не должно теряться, пока модели грузятся: накопленный звук уходит в диктовку.
+    """
+
+    def __init__(self, audio: AudioSystem | None = None, on_level: Callable[[float], None] = lambda _: None) -> None:
+        self._audio = audio
+        self._on_level = on_level
+        self.preroll: list[AudioChunk] = []  # звук до решения: он же достаётся диктовке без потерь
+
+    def wait(self, released: Callable[[], bool]) -> bool:
+        """True — пора начинать диктовку; False — комбинацию отпустили молча и быстро."""
+        audio = self._audio or AudioSystem()
+        chunks: queue.Queue[AudioChunk] = queue.Queue(maxsize=QUEUE_LIMIT)
+        capture = audio.open_capture(audio.default_mic(), chunks)
+        detector = EnergyDetector()
+        started = time.monotonic()
+        try:
+            while True:
+                if released():
+                    return time.monotonic() - started >= GATE_CANCEL_S  # держали долго: диктовку ждут
+                try:
+                    chunk = chunks.get(timeout=0.1)
+                except queue.Empty:
+                    continue
+                self.preroll.append(chunk)
+                if len(chunk.samples):
+                    self._on_level(float(np.sqrt(np.mean(chunk.samples * chunk.samples))))
+                if detector.is_speech(chunk.samples):
+                    return True
+                if time.monotonic() - started >= GATE_MAX_S:
+                    return True
+        finally:
+            capture.stop()
+            if self._audio is None:
+                audio.close()  # свою систему звука закрываем: иначе держит устройства и течёт
 
 
 class Dictation:
@@ -34,12 +78,15 @@ class Dictation:
         on_level: Callable[[float], None] = lambda _: None,
         max_s: float = MAX_S,
         on_limit: Callable[[], None] = lambda: None,
+        preroll: list[AudioChunk] | None = None,
     ) -> None:
         self._engines = engines
         self._audio = audio
         self._on_level = on_level
         self._max_s = max_s
         self._on_limit = on_limit
+        self._preroll = preroll or []
+        self._owns_audio = audio is None
         self._queue: queue.Queue[AudioChunk] = queue.Queue(maxsize=QUEUE_LIMIT)
         self._capture: Capture | None = None
         self._segmenter = Segmenter(detector=engines.vad.detector())
@@ -51,8 +98,13 @@ class Dictation:
 
     def start(self) -> None:
         """Открывает микрофон. AudioError / PermissionDeniedError — микрофона нет или нет доступа."""
+        owns = self._audio is None
         audio = self._audio or AudioSystem()
+        self._audio = audio
+        self._owns_audio = owns
         self._capture = audio.open_capture(audio.default_mic(), self._queue)
+        for chunk in self._preroll:  # звук, накопленный пока грузились модели, распознаём без потерь
+            self._feed(chunk)
         self._reader.start()
 
     def finish(self) -> str:
@@ -75,6 +127,8 @@ class Dictation:
     def _close(self) -> None:
         if self._capture is not None:
             self._capture.stop()
+        if self._owns_audio and self._audio is not None:
+            self._audio.close()  # освобождает устройства PortAudio/WASAPI
         self._stop.set()
         if self._reader.is_alive():
             self._reader.join(timeout=5)

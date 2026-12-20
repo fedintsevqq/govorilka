@@ -45,15 +45,55 @@ _INTRO = [
     re.compile(rf"\bменя зовут {_WORD}", re.IGNORECASE),
     re.compile(rf"^(?:да,?\s+|привет,?\s+|здравствуйте,?\s+|добрый день,?\s+)?это {_WORD}\b", re.IGNORECASE),
     re.compile(rf"\b{_WORD},? на связи\b", re.IGNORECASE),
+    re.compile(rf"\bна связи,? {_WORD}\b", re.IGNORECASE),  # «На связи Дмитрий»
     re.compile(rf"\bс вами {_WORD}\b", re.IGNORECASE),
+    re.compile(rf"\b{_WORD},? с вами\b", re.IGNORECASE),  # «Иван с вами»
     re.compile(rf"^(?:привет,?\s+|здравствуйте,?\s+)?я {_WORD}[,.!]", re.IGNORECASE),
 ]
-_ADDRESS_START = re.compile(rf"^{_WORD},", re.IGNORECASE)  # «Аня, что скажешь?» — ответит Аня
+_ADDRESS_START = re.compile(rf"^{_WORD}[,!?…]", re.IGNORECASE)  # «Аня, …», «Аня!», «Аня?» — ответит Аня
+_GREETING = re.compile(  # «Привет, Дима» — тоже обращение: ответит Дима
+    rf"^(?:всем\s+привет|всем\s+здравствуйте|привет|здравствуй|здравствуйте|добрый\s+день|доброе\s+утро|добрый\s+вечер|доброго\s+времени|хай|салют)"
+    rf",?\s+{_WORD}",
+    re.IGNORECASE,
+)
 _THANKS = re.compile(rf"\b(?:спасибо|благодарю|понял|поняла|ок|хорошо),? {_WORD}[.!]?$", re.IGNORECASE)  # «спасибо, Дима» — Дима говорил
 
 
 def known_name(word: str) -> str | None:
     return NAMES.get(word.lower().replace("ё", "е"))
+
+
+def assign_participants(utterances: Iterable[Utterance], sources: set[str], taken: dict[str, str],
+                        participants: Iterable[str]) -> dict[str, str]:
+    """Имена участников из настроек — голосам по порядку появления реплик.
+
+    Так реплики подписываются именами с самого начала, даже если никто не представлялся.
+    Голоса, которым имя уже дали (из речи, пользователь, память голосов), не трогаем; нумерованные
+    голоса берут имена по порядку, а одиночный «Собеседник» без разделения получает имя, только
+    когда участник один — иначе непонятно, кто из них это.
+    """
+    used = set(taken.values())
+    free: list[str] = []
+    for raw in participants:
+        name = raw.strip()
+        # одно имя — одному человеку: дубли в списке участников не должны подписать два голоса одинаково
+        if name and name not in used and name not in free:
+            free.append(name)
+    if not free:
+        return {}
+    order: list[str] = []
+    for u in utterances:
+        if not u.text or u.source not in sources:
+            continue
+        voice = u.voice_id or u.speaker
+        if voice and voice not in taken and voice not in order:
+            order.append(voice)
+    if not order:
+        return {}
+    numbered = any(v.rsplit(" ", 1)[-1].isdigit() for v in order)
+    if not numbered and len(free) > 1:
+        return {}  # голоса не разделены, а участников несколько: не угадываем
+    return {voice: free[i] for i, voice in enumerate(order) if i < len(free)}
 
 
 def suggest_names(utterances: Iterable[Utterance], sources: set[str], taken: dict[str, str]) -> dict[str, str]:
@@ -74,8 +114,12 @@ def suggest_names(utterances: Iterable[Utterance], sources: set[str], taken: dic
             previous = _previous_other(items, i)
             if name and previous is not None:
                 votes[previous][name] += ADDRESS
-        address = _ADDRESS_START.match(u.text)
-        name = known_name(address.group(1)) if address else None
+        name = None
+        for pattern in (_ADDRESS_START, _GREETING):  # «Аня, …» и «Привет, Аня» — оба обращения
+            match = pattern.match(u.text)
+            name = known_name(match.group(1)) if match else None
+            if name:
+                break
         answer = _next_other(items, i, sources) if name else None
         if name and answer is not None:
             votes[answer][name] += ADDRESS
@@ -98,9 +142,11 @@ def _next_other(items: list[Utterance], i: int, sources: set[str]) -> str | None
     for u in items[i + 1 :]:
         if u.start - items[i].end > ANSWER_WITHIN_S:
             return None
+        if u.source not in sources:
+            continue  # служебная пометка между обращением и ответом — не голос и не преграда
         other = u.voice_id or u.speaker
         if other != voice:
-            return other if u.source in sources else None
+            return other
     return None
 
 

@@ -71,11 +71,17 @@ def _win_delete(name: str) -> None:
 # ---------- macOS: Keychain через /usr/bin/security ----------
 
 
+def _quote(arg: str) -> str:
+    """Кавычки для команды security -i: секрет и имя не должны выйти за пределы своей строки."""
+    return "'" + arg.replace("'", "'\\''") + "'"
+
+
 def _mac_set(name: str, value: str) -> None:
-    # -U обновляет, если ключ уже был. Ключ передаётся аргументом: в истории оболочки его нет, процесс короткий
+    # -U обновляет, если ключ уже был. Команда уходит в security -i через stdin: ключ не виден в ps другим процессам
+    command = f"add-generic-password -U -s {_quote(SERVICE)} -a {_quote(name)} -w {_quote(value)}\n"
     result = subprocess.run(
-        ["/usr/bin/security", "add-generic-password", "-U", "-s", SERVICE, "-a", name, "-w", value],
-        capture_output=True, text=True, timeout=20, check=False,
+        ["/usr/bin/security", "-i"],
+        input=command, capture_output=True, text=True, timeout=20, check=False,
     )
     if result.returncode != 0:
         raise SecretError(f"Связка ключей не сохранила ключ: {result.stderr.strip()[:200]}")
@@ -94,6 +100,32 @@ def _mac_delete(name: str) -> None:
                    capture_output=True, timeout=20, check=False)
 
 
+# ---------- Linux: secret-tool из libsecret (GNOME Keyring, KWallet через Secret Service) ----------
+
+def _linux_tool(args: list[str], value: str | None = None) -> subprocess.CompletedProcess[str]:
+    import shutil
+
+    if not shutil.which("secret-tool"):
+        raise SecretError("Хранилище паролей: установите libsecret (команда secret-tool)")
+    return subprocess.run(["secret-tool", *args], input=value, capture_output=True, text=True, timeout=20, check=False)
+
+
+def _linux_set(name: str, value: str) -> None:
+    # секрет приходит через stdin, а не аргументом: его не видно в списке процессов
+    result = _linux_tool(["store", "--label", f"{SERVICE}:{name}", "service", SERVICE, "name", name], value)
+    if result.returncode != 0:
+        raise SecretError(f"Хранилище паролей не сохранило ключ: {result.stderr.strip()[:200]}")
+
+
+def _linux_get(name: str) -> str:
+    result = _linux_tool(["lookup", "service", SERVICE, "name", name])
+    return result.stdout if result.returncode == 0 else ""
+
+
+def _linux_delete(name: str) -> None:
+    _linux_tool(["clear", "service", SERVICE, "name", name])
+
+
 # ---------- общий вход ----------
 
 
@@ -107,7 +139,7 @@ def set_secret(name: str, value: str) -> None:
     elif sys.platform == "darwin":
         _mac_set(name, value)
     else:
-        raise SecretError("Хранилище паролей поддерживается только на Windows и macOS")
+        _linux_set(name, value)
 
 
 def get_secret(name: str) -> str:
@@ -117,6 +149,7 @@ def get_secret(name: str) -> str:
             return _win_get(name)
         if sys.platform == "darwin":
             return _mac_get(name)
+        return _linux_get(name)
     except Exception:  # noqa: BLE001 — нет ключа: просто попросим ввести
         log.exception("Не прочитал ключ из хранилища паролей")
     return ""
@@ -128,5 +161,7 @@ def delete_secret(name: str) -> None:
             _win_delete(name)
         elif sys.platform == "darwin":
             _mac_delete(name)
+        else:
+            _linux_delete(name)
     except Exception:  # noqa: BLE001
         log.exception("Не удалил ключ из хранилища паролей")

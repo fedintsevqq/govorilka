@@ -1,7 +1,8 @@
 from datetime import datetime
 
+from govorilka import lexicon
 from govorilka.names import known_name, suggest_names
-from govorilka.transcript import Transcript, Utterance
+from govorilka.transcript import SOURCE_MARK, Transcript, Utterance
 
 
 def line(voice, start, text, source="system"):
@@ -49,3 +50,81 @@ def test_names_from_speech_are_not_treated_as_given_by_the_user():
     assert transcript.utterances[0].speaker == "Аня" and transcript.user_named == set()
     transcript.rename_voice("Собеседник 1", "Анна")
     assert transcript.name_voices({"Собеседник 1": "Аня"}) == []  # пользователь поправил — догадка его не перебьёт
+
+
+# ─── Лексикон: имена, которые распознавание слышит неточно ───
+
+
+def test_misspelled_name_is_fixed_in_text():
+    assert lexicon.correct("передай Олга файл", ["Ольга"]) == "передай Ольга файл"
+    assert lexicon.correct("передай Олге файл", ["Ольга"]) == "передай Ольге файл"  # окончание сохраняется
+    assert lexicon.correct("олга сказала", ["Ольга"]) == "ольга сказала"  # регистр текста бережётся
+
+
+def test_name_word_forms_are_not_touched():
+    assert lexicon.correct("передай Ольге файл", ["Ольга"]) == "передай Ольге файл"
+    assert lexicon.correct("скажи, Ань", ["Аня"]) == "скажи, Ань"
+    assert lexicon.correct("передай Ане", ["Аня"]) == "передай Ане"
+
+
+def test_similar_words_and_nicknames_are_not_touched():
+    assert lexicon.correct("привет, Света", ["Светлана"]) == "привет, Света"  # прозвище — не опечатка
+    assert lexicon.correct("передай Маше", ["Марина"]) == "передай Маше"
+    assert lexicon.correct("просто текст", []) == "просто текст"
+
+
+def test_names_from_alias_words_are_known():
+    assert lexicon.correct("передай Олга файл", ["Ольга Петрова"]) == "передай Ольга файл"  # из полного имени
+    assert lexicon.correct("передай Олга файл", ["Я"]) == "передай Олга файл"  # короткие слова не имена
+
+
+def test_transcript_add_fixes_misspelled_known_names():
+    t = Transcript(datetime(2026, 12, 19), "Созвон")
+    t.add(Utterance("Собеседник 1", 1, "Это Марина говорит", 2, "system", "v1"))
+    t.rename_voice("v1", "Марина")
+    t.add(Utterance("Собеседник 1", 3, "Марына, смотри сюда", 4, "system", "v1"))
+    assert t.snapshot()[0][-1].text == "Марина, смотри сюда"
+
+def test_greeting_names_the_one_who_answers():
+    once = [line("Я", 0, "Привет, Дима!", "mic"), line("Собеседник 4", 3, "Привет, слушаю.")]
+    assert suggest_names(once, {"system"}, {}) == {}  # одно приветствие — ещё догадка
+    twice = once + [line("Я", 10, "Здравствуйте, Дима, по срокам вопрос.", "mic"), line("Собеседник 4", 13, "Да, слушаю.")]
+    assert suggest_names(twice, {"system"}, {}) == {"Собеседник 4": "Дима"}
+
+
+def test_a_mark_between_address_and_answer_does_not_hide_the_name():
+    # «Аня, привет!» — [отметка] — ответ Ани: имя всё равно узнаётся
+    items = [
+        line("Я", 0, "Ира, что скажешь?", "mic"),
+        Utterance("", 1, "Отметка", 1, SOURCE_MARK),
+        line("Собеседник 3", 3, "Думаю, успеем."),
+        line("Я", 10, "Ира, а по срокам?", "mic"),
+        line("Собеседник 3", 13, "До пятницы."),
+    ]
+    assert suggest_names(items, {"system"}, {}) == {"Собеседник 3": "Ира"}
+
+
+def test_address_with_exclamation_or_question_mark():
+    # к человеку обращаются не только через запятую: «Андрей!», «Ольга?»
+    twice = [
+        line("Собеседник 1", 0, "Андрей!"), line("Собеседник 2", 3, "Да"),
+        line("Собеседник 1", 6, "Андрей?"), line("Собеседник 2", 9, "Слушаю"),
+    ]
+    assert suggest_names(twice, {"system"}, {}) == {"Собеседник 2": "Андрей"}
+
+
+def test_greeting_with_vsem_addresses_the_one_who_answers():
+    twice = [
+        line("Собеседник 1", 0, "Всем привет, Пётр"), line("Собеседник 2", 3, "Привет"),
+        line("Собеседник 1", 6, "Всем привет, Пётр"), line("Собеседник 2", 9, "Слушаю"),
+    ]
+    assert suggest_names(twice, {"system"}, {}) == {"Собеседник 2": "Пётр"}
+
+
+def test_self_introduction_in_reversed_word_order():
+    # «На связи Дмитрий» и «Иван с вами» — те же представления, что «Дмитрий, на связи» и «с вами Иван»
+    items = [
+        line("Собеседник 1", 0, "На связи Дмитрий, слушаю вас."),
+        line("Собеседник 2", 3, "Иван с вами, здравствуйте."),
+    ]
+    assert suggest_names(items, {"system"}, {}) == {"Собеседник 1": "Дмитрий", "Собеседник 2": "Иван"}

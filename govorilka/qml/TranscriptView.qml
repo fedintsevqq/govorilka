@@ -12,7 +12,8 @@ Item {
     property string hotkeyLabel: ""
     property bool recording: false
     signal renameRequested(string voiceId, string name, color tint)
-    signal editMarkRequested(int row, string text)
+            signal editMarkRequested(int row, string text)
+    signal editSpeechRequested(int row, string text)
     signal copyRequested(int startRow, int startPos, int endRow, int endPos)
     signal copyAllRequested()
 
@@ -122,6 +123,7 @@ Item {
             required property int colorIndex
             required property bool first
             required property string voiceId
+            required property var marks   // сомнительные слова реплики: [{"start", "end", "score", "reason"}]
             sourceComponent: kind === "mark" ? markRow : kind === "note" ? noteRow : speechRow
             // растворение только у живых строк: при загрузке длинного файла строки не мигают разом
             readonly property bool animate: !Theme.reduceMotion && ListView.view !== null && ListView.view.count < 40
@@ -164,7 +166,22 @@ Item {
         onReleased: (mouse) => {
             const mark = pendingMark
             pendingMark = null
-            if (mark && Math.abs(mouse.x - mark.x) < 6 && Math.abs(mouse.y - mark.y) < 6) root.editMarkRequested(mark.row, mark.text)   // щёлкнули, а не потянули
+            if (mark && Math.abs(mouse.x - mark.x) < 6 && Math.abs(mouse.y - mark.y) < 6) {
+                root.editMarkRequested(mark.row, mark.text)   // щёлкнули, а не потянули
+                return
+            }
+            if (root.hasSelection) { suggestPopup.visible = false; return }
+            // простой щелчок по слову: сомнительное — показываем замены из словаря
+            const p = root.hit(mouse.x, mouse.y)
+            if (!p || p.header || p.mark) { suggestPopup.visible = false; return }
+            const info = backend.wordInfo(p.row, p.pos)
+            const loader = list.itemAtIndex(p.row)
+            const body = loader && loader.item ? loader.item.body : null
+            if (info && (info.reason || (info.suggestions && info.suggestions.length)) && body) {
+                suggestPopup.show(p.row, info, body.text, selector.mapToItem(root, mouse.x, mouse.y))
+            } else {
+                suggestPopup.visible = false
+            }
         }
         onDoubleClicked: (mouse) => {   // двойной щелчок — слово
             const p = root.hit(mouse.x, mouse.y)
@@ -214,6 +231,92 @@ Item {
         MenuRow { text: "Скопировать весь разговор"; enabled: list.count > 0; onTriggered: root.copyAllRequested() }
     }
 
+    // ---------- замены для сомнительного слова ----------
+
+    property int suggestRow: -1
+    property var suggestInfo: ({})
+    property string suggestText: ""
+
+    Rectangle {
+        id: suggestPopup
+        visible: false
+        z: 300
+        radius: 12
+        color: Theme.coreRaised
+        border.color: Theme.shellLine
+        width: 264
+        height: popupCol.implicitHeight + 18
+
+        function show(row, info, text, at) {
+            root.suggestRow = row
+            root.suggestInfo = info
+            root.suggestText = text
+            x = Math.max(8, Math.min(at.x + 10, root.width - width - 8))
+            y = Math.max(8, Math.min(at.y + 14, root.height - height - 8))
+            visible = true
+        }
+
+        Column {
+            id: popupCol
+            x: 14; y: 9
+            width: 236
+            spacing: 2
+            Text {
+                text: "«" + (root.suggestInfo.word || "") + "»"
+                font.pixelSize: 13
+                font.weight: Font.DemiBold
+                color: Theme.text
+                elide: Text.ElideRight
+                width: 236
+            }
+            Text {
+                visible: root.suggestInfo.reason !== ""
+                width: 236
+                text: root.suggestInfo.reason === "модель" ? "Модель сомневалась в этом слове" : "Слова нет в словаре русского языка"
+                font.pixelSize: 11
+                color: Theme.textTertiary
+                wrapMode: Text.WordWrap
+            }
+            Repeater {
+                model: root.suggestInfo.suggestions || []
+                delegate: AbstractButton {
+                    required property var modelData
+                    width: 236
+                    height: 30
+                    contentItem: Text {
+                        text: modelData
+                        font.pixelSize: 14
+                        color: Theme.accent
+                        leftPadding: 6
+                        verticalAlignment: Text.AlignVCenter
+                        elide: Text.ElideRight
+                    }
+                    background: Rectangle { radius: 7; color: parent.hovered ? Theme.hover : "transparent" }
+                    onClicked: {
+                        backend.fixWord(root.suggestRow, root.suggestInfo.start, root.suggestInfo.end, modelData)
+                        suggestPopup.visible = false
+                    }
+                }
+            }
+            AbstractButton {
+                width: 236
+                height: 30
+                contentItem: Text {
+                    text: "Поправить вручную…"
+                    font.pixelSize: 13
+                    color: Theme.textSecondary
+                    leftPadding: 6
+                    verticalAlignment: Text.AlignVCenter
+                }
+                background: Rectangle { radius: 7; color: parent.hovered ? Theme.hover : "transparent" }
+                onClicked: {
+                    suggestPopup.visible = false
+                    root.editSpeechRequested(root.suggestRow, root.suggestText)
+                }
+            }
+        }
+    }
+
     // ---------- строки ----------
 
     Component {
@@ -228,6 +331,16 @@ Item {
             property alias header: header
             width: parent.width
             implicitHeight: body.implicitHeight + (showHeader ? header.height + 18 : 6)
+
+            HoverHandler { id: rowHover }   // правка реплики: карандаш появляется при наведении
+            IconButton {
+                visible: rowHover.hovered && !speech.partial && !root.hasSelection
+                x: speech.width - 30
+                y: 12
+                iconName: "edit"
+                tip: "Поправить реплику: текст сохранится в ленте и в файле"
+                onClicked: root.editSpeechRequested(speech.parent.index, speech.parent.text)
+            }
 
             Rectangle {   // кружок с инициалом
                 visible: speech.showHeader
@@ -306,6 +419,22 @@ Item {
                 onRangeChanged: Qt.callLater(applyRange)   // не внутри привязки: select() меняет поле, и Qt видел бы петлю
                 Component.onCompleted: applyRange()
                 HoverHandler { cursorShape: Qt.IBeamCursor }
+                Repeater {   // подчёркивание сомнительных слов: где модель сомневалась или слова нет в словаре
+                    model: speech.partial ? [] : (speech.parent.marks || [])
+                    delegate: Rectangle {
+                        required property var modelData
+                        readonly property var startRect: body.positionToRectangle(modelData.start)
+                        readonly property var endRect: body.positionToRectangle(modelData.end)
+                        visible: endRect.y === startRect.y   // слово не должно переноситься между строками
+                        x: startRect.x   // дочерний элемент body: смещения на body.x/y уже не нужны
+                        y: startRect.y + startRect.height - 3
+                        width: Math.max(8, endRect.x - startRect.x)
+                        height: 2
+                        radius: 1
+                        color: modelData.reason === "модель" ? "#E8A33D" : "#E06666"
+                        opacity: 0.9
+                    }
+                }
                 Rectangle {   // курсор недосказанной фразы
                     visible: speech.partial
                     width: 2; height: 15; radius: 1

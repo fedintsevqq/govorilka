@@ -22,6 +22,9 @@ FROZEN = bool(getattr(sys, "frozen", False))  # запущены из собра
 def _user_data_dir() -> Path:
     if sys.platform == "darwin":
         return Path.home() / "Library" / "Application Support" / "Govorilka"
+    if sys.platform.startswith("linux"):
+        # принятое на Linux место: ~/.local/share (или XDG_DATA_HOME), а не короткая папка в $HOME
+        return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "Govorilka"
     return Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Govorilka"
 
 
@@ -97,6 +100,15 @@ DEFAULT_PROMPT = (
 )
 
 
+# поля с ограниченным списком значений: мусор из файла настроек не должен падать в выпадающие списки пустыми
+CHOICES = {
+    "theme": ("system", "dark", "light"),
+    "hotkey_action": ("menu", "record"),
+    "ai_open_in": ("auto", "browser"),
+    "assistant_source": ("local", "api"),
+}
+
+
 @dataclass(frozen=True)
 class Settings:
     """Пользовательские настройки, лежат в settings.json рядом с приложением."""
@@ -111,13 +123,18 @@ class Settings:
     capture_system: bool = True
     echo_filter: bool = True  # убирать из микрофона звук колонок
     split_speakers: bool = True  # различать собеседников по голосу: «Собеседник 1», «Собеседник 2»
+    participants: str = ""  # имена участников созвона через запятую: реплики подписываются сразу
     hotkey_enabled: bool = True  # старт и стоп записи по комбинации клавиш, когда окно свёрнуто
     hotkey: str = DEFAULT_HOTKEY  # «ctrl+shift», «alt+cmd», «ctrl+alt+r»
     show_indicator: bool = False  # маленькая плашка «● Запись» поверх окон (видна только вам, не в демонстрации)
     hotkey_action: str = "menu"  # menu — круговое меню у курсора, record — сразу старт/стоп записи
     dictation_enabled: bool = True  # диктовка в любое поле: зажал комбинацию, сказал, отпустил — текст у курсора
     dictation_hotkey: str = DEFAULT_DICTATION_HOTKEY
-    summary_model: str = "qwen3-4b"  # локальная модель итогов: см. govorilka/summary.py
+    assistant_voice: bool = False  # озвучивать ответы подсказок голосом (Piper, см. govorilka/tts.py)
+    assistant_voice_id: str = "dmitri"  # голос: dmitri (мужской) или irina (женский)
+    summary_model: str = ""  # локальная модель итогов: пусто — по памяти компьютера (см. govorilka/summary.py)
+    summary_template: str = ""  # шаблон итогов: "", standup, one_on_one, client (см. govorilka/summary.py)
+    summary_cloud: bool = False  # считать итоги нейросетью по ключу API: быстрее и точнее, но разговор уходит провайдеру
     # подсказки в звонке (govorilka/assistant.py): отдельная функция, выключена по умолчанию
     assistant_enabled: bool = False
     assistant_source: str = "local"  # local — модель на компьютере, api — провайдер по ключу (ключ — в хранилище паролей)
@@ -142,6 +159,11 @@ class Settings:
     @property
     def transcripts_path(self) -> Path:
         return Path(self.transcripts_dir)
+
+    @property
+    def participant_names(self) -> tuple[str, ...]:
+        """Имена участников созвона, которые человек ввёл в настройках."""
+        return tuple(name.strip() for name in self.participants.split(",") if name.strip())
 
     @property
     def claude_path(self) -> Path:
@@ -178,15 +200,25 @@ def load_settings(path: Path = SETTINGS_FILE) -> Settings:
     if not isinstance(data, dict):
         return _recover(path, "в файле не объект настроек")
     defaults = Settings()
-    if data.get("settings_version", 1) < 3:
+    stored_version = data.get("settings_version", 1)
+    if not isinstance(stored_version, int) or isinstance(stored_version, bool):
+        stored_version = 1  # в файле мусор вместо номера версии: считаем самой старой, но не падаем
+    if stored_version < 3:
         data.pop("show_indicator", None)  # плашка записи стала выключенной по умолчанию: прежнее «включено» не выбирали
-    if _same_path(data.get("transcripts_dir"), OLD_DEFAULT_TRANSCRIPTS_DIRS) and data.get("settings_version", 1) < 2:
+    if _same_path(data.get("transcripts_dir"), OLD_DEFAULT_TRANSCRIPTS_DIRS) and stored_version < 2:
         data.pop("transcripts_dir")  # папку никто не выбирал, это был прежний вариант по умолчанию: берём «Загрузки»
     # берём только известные поля нужного типа: строка вместо флага не должна доезжать до окна
+    def _type_ok(key: str, value: object) -> bool:
+        expected = type(getattr(defaults, key))
+        if expected is int and isinstance(value, bool):
+            return False  # в JSON true — это bool, но не число: в счётчике минут он бы чудил
+        return isinstance(value, expected)
+
     known = {
         key: value
         for key, value in data.items()
-        if key in Settings.__dataclass_fields__ and isinstance(value, type(getattr(defaults, key)))
+        if key in Settings.__dataclass_fields__ and _type_ok(key, value)
+        and (key not in CHOICES or value in CHOICES[key])
     }
     settings = replace(defaults, **known)
     if settings.claude_prompt == OLD_DEFAULT_PROMPT:  # запрос никто не менял — берём новый, подходящий и для чатов

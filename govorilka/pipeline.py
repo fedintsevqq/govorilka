@@ -11,9 +11,10 @@ from typing import Literal
 
 import numpy as np
 
+from govorilka import confidence, textclean
 from govorilka.audio_base import AudioChunk
 from govorilka.config import SAMPLE_RATE
-from govorilka.recognizer import Recognizer
+from govorilka.recognizer import Recognition, Recognizer
 from govorilka.segmenter import Segmenter, SegmentEvent
 from govorilka.speakers import Diarizer
 from govorilka.vad import SpeechDetector
@@ -33,6 +34,7 @@ class TextEvent:
     text: str
     start: float  # секунды от начала записи
     end: float
+    marks: tuple = ()  # сомнительные слова (confidence.Mark): модель не уверена или слова нет в словаре
 
 
 TextCallback = Callable[[TextEvent], None]
@@ -72,22 +74,27 @@ class PhraseProcessor:
             return
         try:
             # черновик не стоит в очереди за чужой финальной фразой: модель занята — просто пропускаем
-            text = self._recognizer.transcribe(event.audio, skip_if_busy=event.kind == "partial")
+            result = self._recognize(event)
         except Exception:  # одна сломанная фраза не должна ронять запись
             log.exception("Ошибка распознавания (%s)", self.speaker)
             if event.kind == "final":
                 self._report_failure()
                 self._emit("discard", self.speaker, "", event.start, end)
             return
-        if text is None:  # черновик пропущен
+        if result is None:  # черновик пропущен
             return
         if event.kind == "final":
             self._failures = 0
-        if event.kind == "final" and not text:
+        if event.kind == "final" and not result.text:
             self._emit("discard", self.speaker, "", event.start, end)
             return
+        text = textclean.tidy(result.text)  # и черновики показываются читаемыми: без запинок и с терминами
+        if event.kind == "final" and not text:  # из «ну, э-э» ничего не осталось — пустая реплика не нужна
+            self._emit("discard", self.speaker, "", event.start, end)
+            return
+        marks = confidence.assess(result.text, text, result.tokens, result.logprobs)
         speaker = self._speaker_for(event) if text else self.speaker
-        self._emit(event.kind, speaker, text, event.start, end)
+        self._emit(event.kind, speaker, text, event.start, end, marks)
 
     def _report_failure(self) -> None:
         self._failures += 1
@@ -96,6 +103,14 @@ class PhraseProcessor:
                 f"Не распознал фразу ({self.speaker}): ошибка модели, подробности в govorilka.log. "
                 f"Пропущено подряд: {self._failures}"
             )
+
+    def _recognize(self, event: SegmentEvent):  # -> Recognition | None
+        """Фраза с уверенностью модели; старые распознаватели без transcribe_detailed тоже годятся."""
+        skip_if_busy = event.kind == "partial"
+        if hasattr(self._recognizer, "transcribe_detailed"):
+            return self._recognizer.transcribe_detailed(event.audio, skip_if_busy=skip_if_busy)
+        text = self._recognizer.transcribe(event.audio, skip_if_busy=skip_if_busy)
+        return None if text is None else Recognition(text)
 
     def _speaker_for(self, event: SegmentEvent) -> str:
         # черновики голос не определяют: дорого и бессмысленно, фраза ещё не закончена
@@ -121,9 +136,9 @@ class PhraseProcessor:
         except Exception:
             log.exception("Не переподписал прошлые фразы (%s)", self.speaker)
 
-    def _emit(self, kind: Kind, speaker: str, text: str, start: float, end: float) -> None:
+    def _emit(self, kind: Kind, speaker: str, text: str, start: float, end: float, marks: tuple = ()) -> None:
         try:
-            self._on_text(TextEvent(self.source, speaker, kind, text, start, end))
+            self._on_text(TextEvent(self.source, speaker, kind, text, start, end, marks))
         except Exception:
             log.exception("Ошибка в обработчике текста")
 

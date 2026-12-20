@@ -21,6 +21,11 @@
 | PyAudioWPatch (только Windows) | 0.2.12 | Apache-2.0 | s0d3s, https://github.com/s0d3s/PyAudioWPatch |
 | comtypes (только Windows) | 1.5 | MIT | Thomas Heller, Enthought, https://github.com/enthought/comtypes |
 | truststore | 0.10 | MIT | Seth Michael Larson, https://github.com/sethmlarson/truststore |
+| pymorphy3 | 2.0.6 | MIT | Mikhail Korobov и участники, https://github.com/no-plagiarism/pymorphy3 |
+| pymorphy3-dicts-ru (словарь русского языка в архиве `govorilka/data/morph.tar.gz`) | 2.4 | MIT | https://github.com/no-plagiarism/pymorphy-dicts |
+| dawg-python | 0.7.2 | MIT | Mikhail Korobov, https://github.com/pytries/dawg-python |
+| requests | 2.33 | Apache-2.0 | Kenneth Reitz и участники, https://github.com/psf/requests |
+| huggingface_hub (загрузка моделей) | 2.8 | Apache-2.0 | Hugging Face, https://github.com/huggingface/huggingface_hub |
 | Python | 3.12 | PSF License | Python Software Foundation, https://www.python.org |
 | PyInstaller (упаковка) | 6.x | GPL-2.0 с исключением для собранных программ | https://pyinstaller.org |
 
@@ -49,6 +54,18 @@ x265 — https://bitbucket.org/multicoreware/x265_git; сборка колёс �
 Тексты лицензий: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html и
 https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html. Если вам нужны исходные тексты именно тех версий, что
 лежат в нашей сборке, напишите в [Issues](https://github.com/fedintsevqq/govorilka/issues): пришлём ссылку.
+
+### Piper: озвучка подсказок голосом (GPL-3.0-or-later)
+
+Голосовая озвучка ответов ([govorilka/tts.py](govorilka/tts.py)) использует пакет
+[piper-tts](https://pypi.org/project/piper-tts/) — **GPL-3.0-or-later**. Его зависимости: piper-phonemize
+со встроенным синтезатором [espeak-ng](https://github.com/espeak-ng/espeak-ng) (GPL-3.0-or-later) и
+[onnxruntime](https://github.com/microsoft/onnxruntime) (MIT). Исходники: https://github.com/OHF-Voice/piper1-gpl.
+
+⚠️ **Важно.** piper-tts распространяется под GPL-3.0-or-later. Если вы распространяете сборку Говорилки вместе
+с Piper, объединённая сборка подпадает под GPL-3.0 — соблюдайте её условия, в частности по предоставлению
+исходного кода. Говорилка подключает Piper отдельным модулем: без установленного пакета озвучка лишь показывает
+подсказку об установке, и убрав строку `piper-tts` из requirements.txt, вы получаете сборку без него.
 
 ## Что скачивается отдельно при использовании
 
@@ -90,8 +107,30 @@ https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html. Если вам нуж�
 использованием прочтите её сами. Файл модели в наш установщик не входит: Говорилка скачивает его с Hugging Face по
 вашей просьбе, условия лицензии смотрите на странице модели.
 
+### Голоса Piper для озвучки
+
+| Модель | Лицензия | Автор и источник |
+|---|---|---|
+| ru_RU-dmitri-medium, ru_RU-irina-medium | MIT | RHASSPY / contributors, https://huggingface.co/rhasspy/piper-voices |
+
+Голоса (по 63 МБ) Говорилка скачивает с Hugging Face при первом ответе с включённой озвучкой и проверяет
+контрольными суммами архива. Файлы моделей в установщик не входят.
+
 ## Сервисы, к которым вы можете подключиться
 
 В режиме «Через нейросеть в интернете» Говорилка отправляет текст провайдеру, которого выбрали вы: OpenAI, DeepSeek,
 OpenRouter, Anthropic (Claude) или свой адрес. Названия ChatGPT, Claude, Gemini, DeepSeek, GigaChat и Алиса принадлежат
 их владельцам и используются только для обозначения сервисов; Говорилка с ними не связана.
+
+## Словарь русского языка (данные в приложении)
+
+В папке `govorilka/data/morph` лежит морфологический словарь русского языка — около трёх миллионов словоформ.
+Говорилка использует его, чтобы отличать настоящие слова от осечек распознавания и искать по формам слов.
+
+| Компонент | Лицензия | Автор |
+|---|---|---|
+| pymorphy3-dicts-ru (словарь OpenCorpora, на основе грамматического словаря А. А. Зализняка) | CC BY-SA (Creative Commons Attribution-ShareAlike) | Контрибьюторы OpenCorpora, https://github.com/no-plagiarism/pymorphy3-dicts |
+
+Данные распространяются на условиях CC BY-SA: авторство указано здесь и в `govorilka/data/morph/CREDITS.txt`,
+производные словари должны распространяться на тех же условиях. Код pymorphy3 (MIT) в установщик не входит
+целиком — используется только как библиотека чтения; его лицензия MIT.

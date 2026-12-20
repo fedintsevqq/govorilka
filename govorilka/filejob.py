@@ -105,7 +105,7 @@ class FileJob:
         on_done: Callable[[Path | None, str | None], None],
     ) -> None:
         self.source_path = path
-        self.transcript = Transcript(datetime.now(), path.stem)
+        self.transcript = Transcript(datetime.now(), path.stem, settings.participant_names)
         self.saver = AutoSaver(self.transcript, settings.transcripts_path)
         self._engines = engines
         self._diarize = settings.split_speakers
@@ -179,7 +179,8 @@ class FileJob:
 
     def _collect(self, event: TextEvent) -> None:
         if event.kind == "final":
-            self.transcript.add(Utterance(event.speaker, event.start, event.text, event.end, event.source, event.speaker))
+            self.transcript.add(Utterance(event.speaker, event.start, event.text, event.end, event.source, event.speaker,
+                                         marks=event.marks))
             # файл расшифровывается быстро — сохраняем не после каждой фразы, а раз в несколько секунд
             if time.monotonic() - self._last_save >= SAVE_EVERY_S:
                 self.saver.save()

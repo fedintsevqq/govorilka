@@ -26,11 +26,13 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from govorilka import net
+from govorilka import glossary, net, search
 
 log = logging.getLogger(__name__)
 
-CONTEXT_LINES = 40  # сколько последних реплик видит модель: хватает на тему разговора и не тормозит
+CONTEXT_LINES = 15  # сколько последних реплик видит модель: хватает на тему, а лишние реплики только отвлекают
+RELEVANT_LINES = 8  # сколько реплик из всего разговора подбирать по теме вопроса
+MAX_CONTEXT_LINES = 400  # весь разговор помним для подбора реплик по теме (последние 400 реплик — минут 40)
 ANSWER_TOKENS = 260
 TIMEOUT_S = 120
 SECRET_NAME = "assistant-api-key"
@@ -38,12 +40,19 @@ SECRET_NAME = "assistant-api-key"
 QUESTION_WORDS = (
     "как", "какой", "какая", "какое", "какие", "каким", "какую", "почему", "зачем", "когда", "где", "куда", "откуда",
     "сколько", "что", "чем", "кто", "кому", "кого", "чей", "чья", "можете", "можешь", "могли", "расскажите",
-    "расскажи", "объясните", "объясни", "опишите", "назовите", "приведите", "есть ли", "был ли", "была ли",
+    "расскажи", "объясните", "объясни", "опишите", "назовите", "приведите", "подскажите", "подскажи",
+    "есть ли", "был ли", "была ли",
     "правда ли", "а если", "а вы", "а ты", "вы когда-нибудь", "давайте обсудим",
 )
 REQUEST_WORDS = ("расскажите", "расскажи", "объясните", "объясни", "опишите", "назовите", "приведите", "поделитесь",
-                 "можете рассказать", "можете объяснить")
+                 "подскажите", "подскажи", "можете рассказать", "можете объяснить")
 _WORD = re.compile(r"[а-яёa-z\-]+", re.IGNORECASE)
+# приветствие и частицы в начале фразы: «Добрый день! Подскажите…», «А сколько…», «Ну скажи…»
+_INTRO_PREFIX = re.compile(
+    r"^(?:(?:привет|здравствуй|здравствуйте|добрый\s+день|доброе\s+утро|добрый\s+вечер|доброго\s+времени|хай|салют)"
+    r"\s*[,!.…-]?\s*|(?:(?:а|и|ну|так|вот|э)\s+)+|(?:скажи(?:те)?)\s*,\s*)+",
+    re.IGNORECASE,
+)
 
 
 def is_question(text: str) -> bool:
@@ -54,12 +63,21 @@ def is_question(text: str) -> bool:
     if clean.rstrip("»\"').").endswith("?"):
         return True
     words = [w.lower() for w in _WORD.findall(clean)]
+    # «Ага, давай», «Ну расскажи» — короткое согласие послушать: это приглашение говорить, а не болтовня;
+    # одних «да» и «ага» недостаточно (молчим), и «Давай до пятницы» — про срок, а не про рассказ
+    if 2 <= len(words) <= 3 and words[0] in {"ага", "да", "ну", "угу", "окей", "давай", "давайте"} and words[-1] in {
+        "давай", "давайте", "рассказывай", "расскажи", "расскажите", "объясняй", "объясни", "объясните",
+    }:
+        return True
     if len(words) < 3:
         return False
-    head = " ".join(words[:3])
+    # вступление не должно маскировать вопрос: «А сколько стоит доставка», «Добрый день! Подскажите…»
+    spoken = _INTRO_PREFIX.sub("", clean).strip()
+    head_words = [w.lower() for w in _WORD.findall(spoken)]
+    head = " ".join(head_words[:3])
     # Модель ставит «?» сама. Фраза с точкой — вопрос, только если это просьба («расскажите…»): «как бы то ни было,
     # переходим дальше.» вопросом не считаем. Без знака в конце (модель без пунктуации) — по вопросительному слову.
-    words_to_check = REQUEST_WORDS if clean.rstrip("»\"')").endswith((".", "!")) else QUESTION_WORDS
+    words_to_check = REQUEST_WORDS if spoken.rstrip("»\"')").endswith((".", "!")) else QUESTION_WORDS
     return any(head == w or head.startswith(w + " ") for w in words_to_check)
 
 
@@ -100,6 +118,22 @@ class ChatEndpoint:
     @property
     def is_local(self) -> bool:
         return net.is_loopback(self.base_url)
+
+
+class ApiChat:
+    """Разговор с провайдером по ключу API одним запросом: тот же интерфейс chat(), что у llama-server итогов.
+
+    Так итоги можно считать через summary.summarize, подменив только источник ответов: на слабом компьютере
+    нейросеть по ключу отвечает за секунды и точнее маленькой локальной модели.
+    """
+
+    def __init__(self, endpoint: ChatEndpoint, cancelled: Callable[[], bool] = lambda: False) -> None:
+        self._endpoint = endpoint
+        self._cancelled = cancelled
+
+    def chat(self, system: str, user: str, max_tokens: int = ANSWER_TOKENS) -> str:
+        messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+        return stream_chat(self._endpoint, messages, lambda _partial: None, self._cancelled, max_tokens=max_tokens)
 
 
 def stream_chat(
@@ -144,7 +178,9 @@ def stream_chat(
                     on_delta("".join(parts))
     except urllib.error.HTTPError as exc:
         try:
-            detail = exc.read().decode("utf-8", "replace")[:300] if exc.fp else ""
+            detail = exc.read()   # у пустой ошибки разные Python подкладывают и bytes, и str
+            detail = detail.decode("utf-8", "replace") if isinstance(detail, bytes) else str(detail)
+            detail = detail[:300]
         except OSError:  # сервер оборвал соединение, не дослав пояснение: обойдёмся кодом ответа
             detail = ""
         if exc.code in (401, 403):
@@ -158,30 +194,45 @@ def stream_chat(
                                  "Укажите в настройках точный адрес API") from exc
         raise AssistantError(f"Провайдер ответил ошибкой {exc.code}: {detail}") from exc
     except OSError as exc:
+        if parts:  # ответ уже начал приходить: обрыв связи не должен стирать готовые фразы
+            return strip_thinking("".join(parts))
         raise AssistantError(f"Нет связи с {'моделью' if endpoint.is_local else 'провайдером'}: {exc}") from exc
     return strip_thinking("".join(parts))
 
 
 def strip_thinking(text: str) -> str:
-    return re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
+    # закрывающий тег может не прийти (ответ оборвали на середине размышлений) — вырезаем и недописанное
+    return re.sub(r"<think>.*?(?:</think>|$)", "", text, flags=re.DOTALL).strip()
 
 
 # ---------- запрос ----------
 
 SYSTEM = (
     "Ты подсказываешь человеку прямо во время созвона. Собеседник задал вопрос, человеку надо ответить сейчас. "
+    "Отвечай строго на вопрос собеседника, а не просто продолжай разговор. "
     "Напиши ответ, который он может сказать вслух: от первого лица, по-русски, коротко — 2–4 предложения или до "
-    "4 коротких пунктов. Сначала главное. Опирайся на разговор и на сведения о человеке, если они есть. Если не знаешь "
+    "4 коротких пунктов. Сначала главное. Опирайся на разговор и на сведения о человеке, если они есть: если ответ "
+    "уже прозвучал в разговоре, повтори его теми же фактами. Если не знаешь "
     "фактов, не выдумывай цифры и имена: подскажи, как ответить честно или уточнить вопрос. Без вступлений."
 )
 
 
 def build_messages(question: str, context: list[str], profile: str) -> list[dict[str, str]]:
+    """Вопрос — первым, разговор — справкой после: маленькая модель иначе отвечает про контекст, а не про вопрос.
+
+    В контекст попадают и реплики по теме вопроса из всего разговора (а не только последние): собеседник
+    спрашивает про то, что обсуждали в начале, — модель должна это видеть.
+    """
     about = f"Сведения о человеке и теме:\n{profile.strip()}\n\n" if profile.strip() else ""
     history = "\n".join(context[-CONTEXT_LINES:])
+    earlier = context[: -CONTEXT_LINES] if len(context) > CONTEXT_LINES else []
+    picked = "\n".join(search.relevant_lines(question, earlier, limit=RELEVANT_LINES))
+    topic = f"Из разговора по теме вопроса:\n{picked}\n\n" if picked else ""
+    terms = glossary.terms(f"{question}\n{history}\n{picked}")
+    spelling = f"Так правильно писать термины: {', '.join(terms[:8])}.\n\n" if terms else ""
     return [
         {"role": "system", "content": SYSTEM},
-        {"role": "user", "content": f"{about}Разговор (последние реплики):\n{history}\n\nВопрос собеседника: {question}"},
+        {"role": "user", "content": f"Вопрос собеседника: {question}\n\n{about}{spelling}{topic}Разговор (последние реплики, для справки):\n{history}"},
     ]
 
 
@@ -202,7 +253,7 @@ class CallAssistant:
         self._auto = auto
         self._stop_server = stop_server
         self._endpoint: ChatEndpoint | None = None
-        self._context: deque[str] = deque(maxlen=CONTEXT_LINES)
+        self._context: deque[str] = deque(maxlen=MAX_CONTEXT_LINES)  # помним весь разговор: реплики подбираются по теме
         self._last_other = ""
         self._questions: queue.Queue[str | None] = queue.Queue()
         self._generation = 0  # номер текущего вопроса: новый вопрос обрывает ответ на старый

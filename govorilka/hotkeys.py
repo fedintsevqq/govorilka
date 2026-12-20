@@ -352,12 +352,72 @@ def conflicts_with_language_switch(chord: Chord, switch: frozenset[str] | None) 
     return chord.key is None and switch is not None and chord.mods == switch
 
 
+class LinuxKeyboard:
+    """X11: читаем состояние клавиш через XQueryKeymap. Wayland без XWayland — честная ошибка.
+
+    Xlib работает из любого потока под замком: XInitThreads нужно вызывать до первого открытия дисплея.
+    """
+
+    _lock = threading.Lock()
+    _display = None
+    _map: dict[int, str] = {}
+
+    def __init__(self) -> None:
+        import ctypes.util
+
+        name = ctypes.util.find_library("X11") or "libX11.so.6"
+        self._x11 = ctypes.CDLL(name)
+        self._x11.XOpenDisplay.restype = ctypes.c_void_p
+        self._x11.XKeysymToKeycode.restype = ctypes.c_ubyte
+        self._x11.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        self._x11.XQueryKeymap.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        with LinuxKeyboard._lock:
+            if LinuxKeyboard._display is None:
+                self._x11.XInitThreads()
+                LinuxKeyboard._display = self._x11.XOpenDisplay(None)
+                if not LinuxKeyboard._display:
+                    raise RuntimeError("Не нашёлся X11 (на Wayland нужны XWayland или права на ввод)")
+                LinuxKeyboard._map = self._build_map()
+
+    def _build_map(self) -> dict[int, str]:
+        display = LinuxKeyboard._display
+        names = {
+            "Control_L": "ctrl", "Control_R": "ctrl", "Shift_L": "shift", "Shift_R": "shift",
+            "Alt_L": "alt", "Alt_R": "alt", "Super_L": "cmd", "Super_R": "cmd",
+            "space": "space",
+            **{c: c for c in _LETTERS},
+            **{d: d for d in _DIGITS},
+            **{f"f{n}": f"f{n}" for n in range(1, 25)},
+        }
+        keymap: dict[int, str] = {}
+        for symbol, name in names.items():
+            keysym = ord(symbol) if len(symbol) == 1 else {
+                "Control_L": 0xFFE3, "Control_R": 0xFFE4, "Shift_L": 0xFFE1, "Shift_R": 0xFFE2,
+                "Alt_L": 0xFFE9, "Alt_R": 0xFFEA, "Super_L": 0xFFEB, "Super_R": 0xFFEC, "space": 0x20,
+            }.get(symbol, 0xFFBE + int(symbol[1:]) - 1 if symbol.startswith("f") else 0)
+            code = self._x11.XKeysymToKeycode(display, keysym)
+            if code and code not in keymap:
+                keymap[code] = name
+        return keymap
+
+    def snapshot(self) -> KeySnapshot:
+        buffer = ctypes.create_string_buffer(32)
+        with LinuxKeyboard._lock:
+            self._x11.XQueryKeymap(LinuxKeyboard._display, buffer)
+        bits = buffer.raw
+        mods, keys = set(), set()
+        for code, name in LinuxKeyboard._map.items():
+            if bits[code >> 3] & (1 << (code & 7)):
+                (mods if name in MODIFIERS else keys).add(name)
+        return KeySnapshot(frozenset(mods), frozenset(keys))
+
+
 def system_keyboard() -> Keyboard:
     if IS_WINDOWS:
         return WindowsKeyboard()
     if IS_MAC:
         return MacKeyboard()
-    raise RuntimeError("Горячая клавиша поддерживается только на Windows и macOS")
+    return LinuxKeyboard()
 
 
 # ---------- фоновый опрос ----------

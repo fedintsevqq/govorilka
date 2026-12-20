@@ -40,6 +40,7 @@ ICONS: dict[str, tuple[str, bool]] = {
         False,
     ),
     "open": ('<path d="M12 15.5V4M7.8 8.2 12 4l4.2 4.2M5 20h14"/>', False),
+    "search": ('<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.6 4.6"/>', False),
     "save": ('<path d="M12 4v11.5M7.8 11.3 12 15.5l4.2-4.2M5 20h14"/>', False),
     "folder": (
         '<path d="M3.5 7.6A2.3 2.3 0 0 1 5.8 5.3h3.6l2.1 2.2h6.7a2.3 2.3 0 0 1 2.3 2.3v8a2.3 2.3 0 0 1-2.3 2.3H5.8'

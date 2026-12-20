@@ -64,6 +64,7 @@ Window {
         apiKeyField.text = ""
         apiBox.currentIndex = Math.max(0, backend.apiPresets.findIndex(p => p.id === draft.assistant_api_preset))
         folderField.text = draft.transcripts_dir
+        participantsField.text = draft.participants || ""
         claudeField.text = draft.claude_workdir
         customKey = backend.isCustomModel(draft.model) ? draft.model : ""
         customOpen = false
@@ -76,6 +77,7 @@ Window {
         unloadBox.currentIndex = Math.max(0, [5, 10, 30, 0].indexOf(draft.unload_after_min))
         themeBox.currentIndex = ["system", "dark", "light"].indexOf(draft.theme)
         actionBox.currentIndex = draft.hotkey_action === "record" ? 1 : 0
+        glossaryList.reload()
         show()
         raise()
         requestActivate()
@@ -529,6 +531,8 @@ Window {
                     Text { text: "В памяти голосов: " + backend.knownVoices; font.pixelSize: 13; color: Theme.textSecondary; Layout.fillWidth: true }
                     PillButton { text: "Забыть всех"; tip: "Стереть все запомненные голоса с этого компьютера"; variant: "danger"; implicitHeight: 36; onClicked: backend.forgetVoices() }
                 }
+                Label { text: "Участники созвона" }
+                FieldBox { id: participantsField; placeholder: "Например: Аня Орлова, Петя Ким. Реплики подписываются их именами с самого начала" }
             }
 
             Section {
@@ -571,6 +575,22 @@ Window {
                         spacing: 7
                         ChipToggle { exclusive: true; text: "Модель на компьютере"; iconName: "power"; checked: !assistantSection.api; onClicked: win.setValue("assistant_source", "local"); tip: "Разговор не покидает компьютер. Нужна память и время на ответ" }
                         ChipToggle { exclusive: true; text: "Через нейросеть в интернете"; iconName: "sparkle"; checked: assistantSection.api; onClicked: win.setValue("assistant_source", "api"); tip: "OpenAI, DeepSeek, OpenRouter, Claude или свой адрес по вашему ключу: быстрее и умнее" }
+                    }
+                    Label { text: "Озвучка ответа голосом" }
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 7
+                        ChipToggle { exclusive: true; text: "Без голоса"; checked: win.draft.assistant_voice !== true; onClicked: win.setValue("assistant_voice", false); tip: "Ответ только текстом" }
+                        ChipToggle { exclusive: true; text: "Дмитрий"; iconName: "speaker"; checked: win.draft.assistant_voice === true && win.draft.assistant_voice_id !== "irina"; onClicked: (win.setValue("assistant_voice", true), win.setValue("assistant_voice_id", "dmitri")); tip: "Мужской голос: ответ читается вслух" }
+                        ChipToggle { exclusive: true; text: "Ирина"; iconName: "speaker"; checked: win.draft.assistant_voice === true && win.draft.assistant_voice_id === "irina"; onClicked: (win.setValue("assistant_voice", true), win.setValue("assistant_voice_id", "irina")); tip: "Женский голос: ответ читается вслух" }
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: "Ответ читает локальная нейросеть Piper: речь синтезируется на этом компьютере, текст никуда не уходит. Голосовая модель (около 63 МБ) скачается при первом ответе. Piper распространяется под GPL-3.0 — см. THIRD_PARTY_NOTICES.md."
+                        font.pixelSize: 12
+                        lineHeight: 1.2
+                        color: Theme.textTertiary
                     }
                     Text {
                         visible: !assistantSection.api
@@ -684,8 +704,30 @@ Window {
                 Text {
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
-                    text: "Модель, которая пишет итоги созвона на вкладке «Итоги». Она работает на этом компьютере без интернета, скачивается один раз. "
+                    text: "Кто пишет итоги созвона на вкладке «Итоги»: модель на этом компьютере (без интернета, скачивается один раз) "
+                          + "или нейросеть по вашему ключу API. "
                           + (backend.ramGb > 0 ? "Памяти у компьютера: " + backend.ramGb + " ГБ." : "")
+                    font.pixelSize: 12
+                    lineHeight: 1.2
+                    color: Theme.textTertiary
+                }
+                ToggleRow {
+                    title: "Считать нейросетью по ключу API"
+                    hint: "Быстрее и точнее, особенно на компьютерах с 8 ГБ памяти. Разговор уходит провайдеру — как при отправке в нейросеть. Ключ API и провайдер — в разделе «Подсказки в звонке»."
+                    checked: win.draft.summary_cloud === true
+                    onToggled: (v) => win.setValue("summary_cloud", v)
+                }
+                Label { text: "Шаблон итогов" }
+                ComboField {
+                    id: summaryTemplate
+                    model: ["Общий итог созвона", "Стендап", "Разговор один на один", "Клиентский звонок", "Встреча команды", "Закрытие сделки"]
+                    currentIndex: Math.max(0, ["", "standup", "one_on_one", "client", "team", "deal"].indexOf(win.draft.summary_template))
+                    onActivated: win.setValue("summary_template", ["", "standup", "one_on_one", "client", "team", "deal"][currentIndex])
+                }
+                Text {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: "Шаблон подсказывает модели, какой разбор вести: стендап (сделано / в работе / планы / помехи), разговор один на один (настрой, трудности, обратная связь), клиентский звонок (задача клиента, возражения, следующие шаги), встречу команды (что обсудили, решения, задачи) или закрытие сделки (условия и цена, возражения, следующие шаги)."
                     font.pixelSize: 12
                     lineHeight: 1.2
                     color: Theme.textTertiary
@@ -695,7 +737,9 @@ Window {
                     ModelCard {
                         required property var modelData
                         info: modelData
+                        // «пусто» в настройках — модель по памяти компьютера: её и показываем выбранной
                         selected: win.draft.summary_model === modelData.key
+                                  || (win.draft.summary_model === "" && backend.summaryModel.key === modelData.key)
                         downloading: backend.llmDownloading === modelData.key
                         fraction: backend.llmDownloadFraction
                         busy: backend.llmDownloading !== ""
@@ -707,6 +751,109 @@ Window {
                     }
                 }
                 StorageRow { kind: "llm" }
+            }
+
+            Section {
+                id: glossarySection
+                heading: "Личный словарь"
+                Text {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: "Слова, которые Говорилка пишет правильно: имена, названия, термины. Пара «как слышится → как правильно» работает в диктовке, расшифровке и подсказках. Свои пары Говорилка запоминает и сама — когда вы правите слово дважды."
+                    font.pixelSize: 12
+                    lineHeight: 1.2
+                    color: Theme.textTertiary
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Rectangle {
+                        Layout.preferredWidth: 190
+                        implicitHeight: 38
+                        radius: 12
+                        color: Theme.core
+                        border.color: newVariant.activeFocus ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.6) : Theme.shellLine
+                        TextField {
+                            id: newVariant
+                            anchors.fill: parent
+                            leftPadding: 12
+                            color: Theme.text
+                            placeholderText: "Как слышится"
+                            placeholderTextColor: Theme.textTertiary
+                            font.pixelSize: 13
+                            selectByMouse: true
+                            background: Item {}
+                            onAccepted: glossaryAdd.clicked()
+                        }
+                    }
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: 38
+                        radius: 12
+                        color: Theme.core
+                        border.color: newCanonical.activeFocus ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.6) : Theme.shellLine
+                        TextField {
+                            id: newCanonical
+                            anchors.fill: parent
+                            leftPadding: 12
+                            color: Theme.text
+                            placeholderText: "Как правильно: например, Kubernetes"
+                            placeholderTextColor: Theme.textTertiary
+                            font.pixelSize: 13
+                            selectByMouse: true
+                            background: Item {}
+                            onAccepted: glossaryAdd.clicked()
+                        }
+                    }
+                    PillButton {
+                        id: glossaryAdd
+                        text: "Добавить"
+                        enabled: newVariant.text.trim() !== "" && newCanonical.text.trim() !== ""
+                        onClicked: {
+                            backend.addGlossaryPair(newVariant.text.trim(), newCanonical.text.trim())
+                            newVariant.text = ""
+                            newCanonical.text = ""
+                            glossaryList.reload()
+                        }
+                    }
+                }
+                ColumnLayout {
+                    id: glossaryList
+                    property var pairs: []
+                    function reload() { pairs = backend.glossaryPairs() || [] }
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Repeater {
+                        model: glossaryList.pairs
+                        delegate: RowLayout {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Text {
+                                Layout.fillWidth: true
+                                elide: Text.ElideRight
+                                text: modelData.variant + "  →  " + modelData.canonical
+                                font.pixelSize: 13
+                                color: Theme.text
+                            }
+                            PillButton {
+                                text: "Убрать"
+                                implicitHeight: 28
+                                tip: "Убрать пару из словаря"
+                                onClicked: { backend.removeGlossaryPair(modelData.variant); glossaryList.reload() }
+                            }
+                        }
+                    }
+                }
+                Text {
+                    visible: glossaryList.pairs.length === 0
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: "Пока пусто. Добавьте пару вручную или научите Говорилку: поправьте слово в тексте, и она запомнит замену."
+                    font.pixelSize: 12
+                    lineHeight: 1.2
+                    color: Theme.textTertiary
+                }
             }
 
             Section {
@@ -862,6 +1009,7 @@ Window {
                 iconName: "check"
                 onClicked: {
                     win.draft.transcripts_dir = folderField.text
+                    win.draft.participants = participantsField.text
                     win.draft.claude_workdir = claudeField.text
                     win.draft.claude_prompt = promptField.text
                     win.draft.assistant_profile = profileField.text

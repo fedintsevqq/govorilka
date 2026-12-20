@@ -18,6 +18,44 @@ Item {
         anchors.margins: 6
         visible: root.hasText && !backend.summaryBusy
         spacing: 0
+        // чек-лист задач: кто что обещал и к какому сроку. Отметки «сделано» сохраняются в итогах и в файле
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.leftMargin: 24
+            Layout.rightMargin: 24
+            Layout.topMargin: 14
+            spacing: 4
+            visible: backend.summaryActions.length > 0
+            Text {
+                text: "Задачи"
+                font.pixelSize: 13
+                font.weight: Font.DemiBold
+                color: Theme.textSecondary
+            }
+            Repeater {
+                model: backend.summaryActions
+                delegate: RowLayout {
+                    required property var modelData
+                    required property int index
+                    spacing: 10
+                    CheckBox {
+                        checked: modelData.done
+                        onClicked: backend.toggleAction(index)
+                        Accessible.name: "Отметить сделанным"
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: (modelData.owner ? modelData.owner + " — " : "") + modelData.text
+                              + (modelData.due ? " — " + modelData.due : "")
+                        font.pixelSize: Theme.fontBody
+                        color: modelData.done ? Theme.textTertiary : Theme.text
+                        font.strikeout: modelData.done
+                        wrapMode: Text.WordWrap
+                    }
+                }
+            }
+            Item { Layout.preferredHeight: 6 }
+        }
         ScrollView {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -44,6 +82,13 @@ Item {
             Layout.margins: 12
             spacing: 8
             PillButton { text: "Копировать"; iconName: "copy"; onClicked: backend.copySummary() }
+            PillButton {
+                visible: backend.summaryActions.length > 0
+                text: "Скопировать задачи"
+                iconName: "check"
+                tip: "Чек-листом: с отметками сделанного"
+                onClicked: backend.copyActions()
+            }
             PillButton { text: "Сделать заново"; iconName: "sparkle"; tip: "Посчитать итоги ещё раз (например, после того как подписали людей)"; onClicked: backend.makeSummary() }
             Item { Layout.fillWidth: true }
             Text { text: "Модель: " + root.model.title; font.pixelSize: 12; color: Theme.textTertiary }

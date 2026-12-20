@@ -29,7 +29,7 @@ trap cleanup EXIT
 echo "Говорилка: ищу последнюю версию..."
 AUTH=()
 [[ -n "${GITHUB_TOKEN:-}" ]] && AUTH=(-H "Authorization: Bearer $GITHUB_TOKEN")  # необязательно: в CI, чтобы не упереться в лимит
-curl -fsSL -H "User-Agent: Govorilka-installer" "${AUTH[@]}" "https://api.github.com/repos/$REPO/releases/latest" -o "$WORK/release.json"
+curl -fsSL -H "User-Agent: Govorilka-installer" ${AUTH[@]+"${AUTH[@]}"} "https://api.github.com/repos/$REPO/releases/latest" -o "$WORK/release.json"
 
 # plutil понимает JSON и есть на любом Mac: без python и jq
 count=$(plutil -extract assets raw -o - "$WORK/release.json")
@@ -57,8 +57,9 @@ if [[ -z "${GOVORILKA_NO_OPEN:-}" ]]; then
   osascript -e 'quit app "Govorilka"' 2>/dev/null || true
   sleep 1
 fi
+ditto "$MOUNT/Govorilka.app" "$APP.new"  # сначала копия рядом: если она не удалась, прежняя версия цела
 rm -rf "$APP"
-ditto "$MOUNT/Govorilka.app" "$APP"
+mv "$APP.new" "$APP"
 xattr -dr com.apple.quarantine "$APP" 2>/dev/null || true
 
 # SHA-256 уже сверен с GitHub; подпись проверяем для журнала (у старых версий она была временной)

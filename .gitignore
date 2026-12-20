@@ -21,3 +21,6 @@ govorilka.port
 selftest-ui.txt
 govorilka.log.*
 dist-try/
+glossary.txt
+/morph/
+.coverage

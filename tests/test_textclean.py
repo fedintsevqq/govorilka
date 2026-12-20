@@ -1,0 +1,112 @@
+"""Чистка текста: запинки, слова-паразиты, цифры, даты, заглавные."""
+
+from govorilka import textclean
+
+
+def test_fillers_and_hesitations_are_removed():
+    assert textclean.remove_fillers("э-э, ну мы как бы запустим, короче, в марте") == "мы запустим, в марте"
+    assert textclean.remove_fillers("м-м, давайте посмотрим") == "давайте посмотрим"
+    assert textclean.remove_fillers("хм. интересно") == "интересно"
+
+
+def test_meaningful_words_are_not_removed():
+    assert textclean.remove_fillers("значит, это важно") == "значит, это важно"
+    assert textclean.remove_fillers("вообще не работает") == "вообще не работает"
+    assert textclean.remove_fillers("вот это работает") == "вот это работает"
+
+
+def test_number_words_become_digits():
+    assert textclean.numbers("сто двадцать три участника") == "123 участника"
+    assert textclean.numbers("две тысячи двадцать шесть заявок") == "2026 заявок"
+    assert textclean.numbers("пять процентов") == "5%"
+    assert textclean.numbers("сорок два процента") == "42%"
+
+
+def test_years_are_left_in_words():
+    assert textclean.numbers("две тысячи двадцать шестой год") == "две тысячи двадцать шестой год"
+
+
+def test_separate_numbers_are_counted_separately():
+    assert textclean.numbers("двадцать, три") == "20, 3"
+
+
+def test_fraction_phrases_become_one_number():
+    assert textclean.numbers("два с половиной миллиона") == "2500000"
+    assert textclean.numbers("два с половиной") == "2,5"
+    assert textclean.numbers("три с половиной дня") == "3,5 дня"
+    assert textclean.numbers("сто с половиной тысяч") == "100500"
+    assert textclean.numbers("разделить с половиной") == "разделить с половиной"
+
+
+def test_mixed_fractions_become_one_number():
+    assert textclean.numbers("две целых пять десятых") == "2,5"
+    assert textclean.numbers("две целых пять сотых") == "2,05"
+    assert textclean.numbers("два целых стакана") == "2 целых стакана"
+
+
+def test_dates_become_numeric():
+    assert textclean.dates("встреча двадцать третье марта") == "встреча 23 марта"
+    assert textclean.dates("созвон третье марта") == "созвон 3 марта"
+    assert textclean.dates("дедлайн двадцать шестого марта") == "дедлайн 26 марта"
+    assert textclean.dates("23 марта уже прошло") == "23 марта уже прошло"
+
+
+def test_sentences_start_with_capital():
+    assert textclean.caps("привет. как дела?") == "Привет. Как дела?"
+    assert textclean.caps("уже хорошо") == "Уже хорошо"
+
+
+def test_clean_runs_everything_in_order():
+    assert textclean.clean("э-э, ну мы запустим в двадцать третье марта, там пять процентов") == \
+        "Мы запустим в 23 марта, там 5%"
+
+def test_letter_abbreviations_keep_their_form():
+    assert textclean.clean("он, т.е. Иван, пришёл") == "Он, т.е. Иван, пришёл"
+    assert textclean.clean("стулья, столы и т.д.") == "Стулья, столы и т.д."
+    assert textclean.clean("т.к. сроки горят") == "Т.к. сроки горят"
+    assert textclean.remove_fillers("ну это т.е. самое") == "это т.е. самое"
+
+
+def test_initials_are_capitalized_but_not_abbreviations():
+    assert textclean.clean("а. с. пушкин") == "А. С. Пушкин"
+
+
+def test_one_word_abbreviations_do_not_capitalize_the_next_word():
+    # «см. приложение» — продолжение предложения, а не новое: заглавная тут ошибка
+    assert textclean.clean("см. приложение") == "См. приложение"
+    assert textclean.clean("рис. 3 и табл. 2 в конце") == "Рис. 3 и табл. 2 в конце"
+    assert textclean.clean("закончили рано. домой") == "Закончили рано. Домой"  # настоящая точка — конец предложения
+
+
+def test_billions_are_converted_like_millions():
+    assert textclean.numbers("миллиард") == "1000000000"
+    assert textclean.numbers("три миллиарда рублей") == "3000000000 рублей"
+    assert textclean.numbers("полтора миллиарда") == "1500000000"
+
+
+def test_single_letter_abbreviations_are_not_sentence_ends():
+    # «т.», «д.», «н.» — сокращения, после их точек предложения не начинается
+    assert textclean.caps("и т. д. потом") == "И т. д. потом"
+    assert textclean.caps("до н. э.") == "До н. э."
+    assert textclean.caps("см. рис. 2") == "См. рис. 2"  # прежние сокращения тоже целы
+
+
+def test_noise_sounds_inside_abbreviations_stay():
+    # «э» — запинка, но в «н. э.» это часть сокращения: удалять её нельзя
+    assert textclean.clean("до н. э.") == "До н. э."
+    assert textclean.remove_fillers("э-э, давай") == "давай"  # настоящие запинки уходят
+
+
+def test_abbreviations_after_numbers_and_address_abbreviations():
+    # «г.», «ч.», «т.» после цифры — единицы измерения и годы, а не концы предложений
+    assert textclean.clean("в 1999 г. родился") == "В 1999 г. родился"
+    assert textclean.clean("1 ч. назад") == "1 ч. назад"
+    assert textclean.clean("5 т. угля") == "5 т. угля"
+    # адресные сокращения не начинают предложение
+    assert textclean.clean("жил на пер. толстого") == "Жил на пер. толстого"
+    assert textclean.clean("сокр. говоря") == "Сокр. говоря"
+    assert textclean.clean("20 коп. тогда") == "20 коп. тогда"
+    # «кв. м» — квадратный метр: «м» не запинка и не пропадает
+    assert textclean.clean("кв. м площадью") == "Кв. м площадью"
+    # инициалы по-прежнему требуют заглавной после точек
+    assert textclean.clean("а. г. пушкин") == "А. Г. Пушкин"

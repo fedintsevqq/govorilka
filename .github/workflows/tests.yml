@@ -1,0 +1,66 @@
+# Тесты на Linux, Mac и Windows при каждом изменении. Linux ловит окружные ошибки (пути, архивы,
+# регистры файлов), Mac и Windows — те платформы, где Говорилка записывает созвоны.
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: System libraries for Qt on Linux
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libdbus-1-3
+      - run: python -m pip install -r requirements-dev.txt
+      # Qt-тесты гоняем отдельно от остальных: в одном процессе с общим набором
+      # они задевают давнюю нестабильность Qt-событийного цикла (см. CHANGELOG).
+      # Qt на Windows изредка падает сам (segfault в Qt Quick, вне кода приложения) — при падении
+      # перегоняем один раз; вывод первого прогона уходит в аннотации, чтобы падение было видно.
+      - name: Tests (UI)
+        shell: bash
+        run: |
+          set -o pipefail
+          if python -m pytest -q tests/test_qt.py --no-header | tee pytest-ui.txt
+          then
+            exit 0
+          fi
+          tail -n 12 pytest-ui.txt | while IFS= read -r line
+          do
+            echo "::warning title=Tests (UI), первый прогон упал::${line}"
+          done
+          python -m pytest -q tests/test_qt.py --no-header | tee pytest-ui.txt
+        env:
+          PYTHONIOENCODING: utf-8   # консоль Windows в CI не печатает кириллицу
+      # вывод тестов — в сводку запуска: из неё видно, что именно упало, без поиска в логах
+      - name: Report UI test failures
+        if: failure()
+        shell: bash
+        run: |
+          echo '### Tests (UI)' >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY" || true
+          tail -n 60 pytest-ui.txt >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || echo 'вывод тестов не сохранился' >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY" || true
+          tail -n 12 pytest-ui.txt 2>/dev/null | while IFS= read -r line
+          do
+            echo "::error title=Tests (UI)::${line}"
+          done || true
+      - name: Tests (core)
+        run: python -m pytest -q tests --ignore=tests/test_qt.py --no-header
+        env:
+          PYTHONIOENCODING: utf-8   # консоль Windows в CI не печатает кириллицу
+          QT_QPA_PLATFORM: offscreen   # интерфейс тестируется без экрана

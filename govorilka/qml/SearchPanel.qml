@@ -1,0 +1,202 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+// Вкладка «Поиск»: умный поиск по прошлым созвонам. Запрос можно надиктовать голосом:
+// зажмите комбинацию диктовки и скажите — текст вставится в поле поиска, как в любое поле.
+Item {
+    id: root
+    property string query: ""
+    property var results: []
+    property bool searched: false
+    property int periodDays: 0   // 0 — всё время, иначе за последние дни
+
+    function runSearch() {
+        root.searched = true
+        root.results = backend.searchCalls(field.text.trim(), speakerField.text.trim(), root.periodDays) || []
+    }
+
+    function reset() {
+        root.query = ""
+        root.results = []
+        root.searched = false
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: 18
+        spacing: 10
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: 44
+                radius: Theme.radiusControl
+                color: Theme.core
+                border.color: field.activeFocus ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.6) : Theme.shellLine
+                TextField {
+                    id: field
+                    anchors.fill: parent
+                    leftPadding: 14
+                    color: Theme.text
+                    placeholderText: "Слово, имя или тема; фразу — в кавычках"
+                    placeholderTextColor: Theme.textTertiary
+                    font.pixelSize: 14
+                    selectByMouse: true
+                    background: Item {}
+                    Accessible.name: "Поиск по прошлым созвонам"
+                    onTextChanged: {
+                        root.query = text
+                        if (text.trim() === "") {
+                            root.reset()
+                            debounce.stop()
+                        } else {
+                            debounce.restart()
+                        }
+                    }
+                    onAccepted: root.runSearch()
+                }
+            }
+            IconButton { iconName: "search"; tip: "Искать"; onClicked: root.runSearch() }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+            Text {
+                text: "Кто сказал:"
+                font.pixelSize: Theme.fontMeta
+                color: Theme.textTertiary
+            }
+            Rectangle {
+                Layout.preferredWidth: 160
+                implicitHeight: 32
+                radius: Theme.radiusControl
+                color: Theme.core
+                border.color: speakerField.activeFocus ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.6) : Theme.shellLine
+                TextField {
+                    id: speakerField
+                    anchors.fill: parent
+                    leftPadding: 12
+                    color: Theme.text
+                    placeholderText: "любой"
+                    placeholderTextColor: Theme.textTertiary
+                    font.pixelSize: 13
+                    selectByMouse: true
+                    background: Item {}
+                    Accessible.name: "Фильтр по участнику"
+                    onTextChanged: if (root.query.trim() !== "") debounce.restart()
+                    onAccepted: root.runSearch()
+                }
+            }
+            Item { width: 4 }
+            ChipToggle { exclusive: true; text: "Всё время"; checked: root.periodDays === 0; onClicked: (root.periodDays = 0, root.query.trim() !== "" ? root.runSearch() : undefined) }
+            ChipToggle { exclusive: true; text: "Сегодня"; checked: root.periodDays === 1; onClicked: (root.periodDays = 1, root.query.trim() !== "" ? root.runSearch() : undefined) }
+            ChipToggle { exclusive: true; text: "Неделя"; checked: root.periodDays === 7; onClicked: (root.periodDays = 7, root.query.trim() !== "" ? root.runSearch() : undefined) }
+            ChipToggle { exclusive: true; text: "Месяц"; checked: root.periodDays === 31; onClicked: (root.periodDays = 31, root.query.trim() !== "" ? root.runSearch() : undefined) }
+            Item { Layout.fillWidth: true }
+        }
+
+        Text {
+            Layout.fillWidth: true
+            text: "Можно надиктовать: зажмите комбинацию диктовки и скажите — текст вставится в поле."
+            font.pixelSize: Theme.fontMeta
+            color: Theme.textTertiary
+        }
+
+        Text {
+            visible: root.query.trim() === ""
+            Layout.fillWidth: true
+            Layout.topMargin: 30
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
+            text: "Ищет по всем сохранённым расшифровкам: слова в любом падеже, имена и темы.\nНужный созвон откроется одним нажатием."
+            font.pixelSize: Theme.fontBody
+            color: Theme.textTertiary
+        }
+
+        Text {
+            visible: root.searched && root.query.trim() !== "" && root.results.length === 0
+            Layout.fillWidth: true
+            Layout.topMargin: 30
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
+            text: "Ничего не нашли. Попробуйте другое слово или его начало."
+            font.pixelSize: Theme.fontBody
+            color: Theme.textTertiary
+        }
+
+        ListView {
+            id: list
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            spacing: 8
+            model: root.results
+            ScrollBar.vertical: ScrollBar {}
+
+            delegate: Rectangle {
+                id: card
+                required property var modelData
+                width: list.width
+                height: content.implicitHeight + 20
+                radius: Theme.radiusCore
+                color: cardMouse.containsMouse ? Theme.hover : Theme.core
+                border.color: Theme.shellLine
+
+                ColumnLayout {
+                    id: content
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: 10
+                    anchors.leftMargin: 14
+                    anchors.rightMargin: 14
+                    spacing: 4
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Text {
+                            text: card.modelData.title + (card.modelData.when ? " · " + card.modelData.when : "")
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
+                            font.pixelSize: Theme.fontMeta
+                            color: Theme.textSecondary
+                        }
+                        Text {
+                            text: card.modelData.stamp
+                            font.pixelSize: Theme.fontMeta
+                            font.features: { "tnum": 1 }
+                            color: Theme.textTertiary
+                        }
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: (card.modelData.speaker ? card.modelData.speaker + ": " : "") + card.modelData.text
+                        font.pixelSize: Theme.fontBody
+                        color: Theme.text
+                    }
+                }
+
+                MouseArea {
+                    id: cardMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: backend.openCallFile(card.modelData.file)
+                }
+            }
+        }
+    }
+
+    Timer {
+        id: debounce
+        interval: 400  // пауза между буквами: ищем, когда запрос набран
+        onTriggered: root.runSearch()
+    }
+}

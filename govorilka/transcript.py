@@ -15,6 +15,8 @@ from pathlib import Path
 
 import numpy as np
 
+from govorilka import textclean
+
 log = logging.getLogger(__name__)
 
 SOURCE_MARK = "mark"  # отметка момента («тут обсуждали баг»)
@@ -29,6 +31,7 @@ class Utterance:
     end: float = -1.0  # -1 — конец неизвестен, считаем равным началу
     source: str = ""  # откуда звук: mic, system или file (см. config.SOURCE_*)
     voice_id: str = ""  # стабильный ярлык голоса («Собеседник 2»); speaker — то, что показываем (может быть именем)
+    marks: tuple = ()  # сомнительные слова (confidence.Mark) — где распознавание могло напутать
 
     def __post_init__(self) -> None:
         if self.end < self.start:
@@ -42,17 +45,24 @@ def format_offset(seconds: float) -> str:
     return f"{hours:d}:{minutes:02d}:{secs:02d}" if hours else f"{minutes:02d}:{secs:02d}"
 
 
+WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+
+
 def safe_filename(title: str) -> str:
     cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", title).strip().strip(".")
-    return re.sub(r"\s+", "_", cleaned)[:60]
+    cleaned = re.sub(r"\s+", "_", cleaned)[:60]
+    if cleaned.upper() in WINDOWS_RESERVED:
+        cleaned += "_"  # Windows не создаст файл с именем устройства — запись бы не сохранилась
+    return cleaned
 
 
 class Transcript:
     """Потокобезопасный список реплик, отсортированный по времени."""
 
-    def __init__(self, started_at: datetime, title: str = "") -> None:
+    def __init__(self, started_at: datetime, title: str = "", names: Iterable[str] = ()) -> None:
         self.started_at = started_at
         self.title = title
+        self.names = tuple(names)  # имена участников из настроек: известны до первого «меня зовут»
         self._items: list[Utterance] = []
         self.aliases: dict[str, str] = {}  # ярлык голоса -> имя, которое дал пользователь или узнала память голосов
         self.centroids: dict[str, np.ndarray] = {}  # ярлык голоса -> усреднённый отпечаток (для памяти голосов)
@@ -61,12 +71,27 @@ class Transcript:
         self._lock = threading.Lock()
 
     def add(self, utterance: Utterance) -> None:
-        """Добавляет реплику. Если говорящего уже назвали, новая реплика сразу приходит с его именем."""
+        """Добавляет реплику. Если говорящего уже назвали, новая реплика сразу приходит с его именем.
+        Текст приводится к читаемому виду: запинки и паразиты убираются, числа и даты пишутся цифрами,
+        имена и термины — в правильном написании."""
         with self._lock:
             name = self.aliases.get(utterance.voice_id) if utterance.voice_id else None
             if name and utterance.speaker != name:
                 utterance = replace(utterance, speaker=name)
+            text = textclean.tidy(utterance.text, [*self.aliases.values(), *self.names])
+            if text != utterance.text:
+                # позиции меток считаются по прежнему тексту — с новым они уже не совпадают
+                utterance = replace(utterance, text=text, marks=())
             self._items = sorted([*self._items, utterance], key=lambda u: u.start)
+
+    def edit_utterance(self, old: Utterance, text: str) -> bool:
+        """Меняет текст реплики вручную — в отличие от edit_note, подходит и для реплик людей."""
+        with self._lock:
+            for index, item in enumerate(self._items):
+                if item is old or item == old:
+                    self._items[index] = replace(item, text=text, marks=())  # позиции меток к новому тексту не годятся
+                    return True
+        return False
 
     def edit_note(self, old: Utterance, text: str | None) -> bool:
         """Меняет текст отметки или убирает её (text=None). Работает только с отметками и заметками, не с репликами людей."""

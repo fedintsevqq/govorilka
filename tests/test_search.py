@@ -1,0 +1,186 @@
+"""Умный поиск по прошлым созвонам: формы слов, разбор строк транскрипта и поиск по папке."""
+
+from pathlib import Path
+
+from govorilka.search import Match, line_matches, relevant_lines, search, words
+
+
+def test_words_are_normalized_without_case_and_yo():
+    assert words("Встретимся, Ёлки-палки!") == ["встретимся", "елки", "палки"]
+
+
+def test_words_match_in_any_case_form():
+    assert line_matches("встреча", "**[0:12] Аня:** обсудим встречу завтра")  # «встречу» — та же основа
+    assert line_matches("встречами", "созвонились про встречи")
+    assert line_matches("встреч", "на встрече обсуждали")  # надиктовали без окончания — тоже ищем
+    assert not line_matches("встреча", "**[0:12] Аня:** обсуждали отпуск")
+    assert not line_matches("кот", "обсудили котировку акций")  # короткие слова — только точно
+
+
+def test_every_word_of_the_query_must_be_in_the_line():
+    assert line_matches("хлеб молоко", "купить хлеб и молоко")
+    assert not line_matches("хлеб масло", "купить хлеб и молоко")
+
+
+def test_search_finds_utterances_with_time_and_speaker(tmp_path: Path):
+    (tmp_path / "2026-12-18_10-00.md").write_text(
+        "# Планёрка\n"
+        "\n"
+        "Дата: 18.12.2026 10:00\n"
+        "\n"
+        "**[0:05] Аня:** обсудим бюджет на квартал\n"
+        "\n"
+        "**[1:20] Борис:** бюджет согласован\n",
+        encoding="utf-8",
+    )
+    found = search(tmp_path, "бюджет")
+    assert [(m.speaker, m.stamp, m.text) for m in found] == [
+        ("Аня", "0:05", "обсудим бюджет на квартал"),
+        ("Борис", "1:20", "бюджет согласован"),
+    ]
+    assert found[0].title == "Планёрка" and found[0].when == "18.12.2026 10:00" and found[0].line == 5
+
+
+def test_search_reads_marks_notes_and_summary_lines(tmp_path: Path):
+    (tmp_path / "2026-12-18_10-00.md").write_text(
+        "# Созвон\nДата: 18.12.2026 10:00\n"
+        "## Итоги\n- Договорились про релиз\n"
+        "## Разговор\n"
+        "**[0:05] ★ тут обсуждали релиз**\n"
+        "_[0:09] пауза, потом релиз_\n",
+        encoding="utf-8",
+    )
+    found = search(tmp_path, "релиз")
+    assert [(m.stamp, m.speaker, m.text) for m in found] == [
+        ("", "", "Договорились про релиз"),
+        ("0:05", "", "тут обсуждали релиз"),
+        ("0:09", "", "пауза, потом релиз"),
+    ]
+
+
+def test_newer_calls_come_first_and_the_limit_is_kept(tmp_path: Path):
+    for day in ("17", "18"):
+        (tmp_path / f"2026-12-{day}_10-00.md").write_text(
+            f"# Созвон {day}\nДата: {day}.12.2026 10:00\n**[0:01] Аня:** важный разговор\n",
+            encoding="utf-8",
+        )
+    found = search(tmp_path, "разговор", limit=1)
+    assert len(found) == 1 and found[0].title == "Созвон 18"
+    assert all(isinstance(m, Match) for m in search(tmp_path, "разговор"))
+
+
+def test_empty_query_and_missing_folder_give_nothing(tmp_path: Path):
+    assert search(tmp_path, "   ") == []
+    assert search(tmp_path / "нет-такой-папки", "слово") == []
+
+
+# ---------- открытие найденного созвона ----------
+
+class _Listener:
+    def __getattr__(self, name):
+        return lambda *a, **k: None
+
+
+class _Hotkeys:
+    def set_chord(self, chord): ...
+    def set_dictation_chord(self, chord): ...
+    def start(self): ...
+    def stop(self): ...
+
+
+def test_open_call_opens_only_files_from_the_transcripts_folder(tmp_path: Path, monkeypatch):
+    from govorilka import controller as controller_module
+    from govorilka.config import Settings
+
+    opened = []
+    monkeypatch.setattr(controller_module, "open_path", opened.append)
+    controller = controller_module.Controller(
+        _Listener(), Settings(transcripts_dir=str(tmp_path)), hotkeys=_Hotkeys()
+    )
+    inside = tmp_path / "2026-12-18_10-00.md"
+    inside.write_text("# Созвон\n", encoding="utf-8")
+    assert controller.open_call(str(inside)) and opened == [inside.resolve()]
+
+    outside = tmp_path.parent / "чужой_файл.md"
+    outside.write_text("чужое", encoding="utf-8")
+    try:
+        assert not controller.open_call(str(outside))  # чужие файлы поиск не открывает
+    finally:
+        outside.unlink()
+    assert len(opened) == 1
+
+
+def test_relevant_lines_picks_those_with_more_words_in_common():
+    lines = [
+        "Рефакторинг затронет два файла, но код тестами прикрыт",
+        "Дедлайн у нас в четверг, потом релиз",
+        "Кода в рефакторинге чуть, зато тесты надёжнее",
+    ]
+    picked = relevant_lines("Когда закончим рефакторинг кода", lines, limit=2)
+    assert picked[0].startswith("Кода")  # два слова темы против одного
+    assert picked[1].startswith("Рефакторинг")
+    assert "Дедлайн" not in "\n".join(picked)
+
+
+def test_relevant_lines_respects_limit_and_prefers_recent_lines():
+    lines = [f"Вопрос про проект номер {i}" for i in range(10)]
+    picked = relevant_lines("проект", lines, limit=3)
+    assert len(picked) == 3
+    assert picked == list(reversed(lines[-3:]))  # все равны — важнее свежие, они идут первыми
+
+
+def test_relevant_lines_ignores_words_missing_from_lines():
+    assert relevant_lines("отчёт", ["Тут ничего про это"], limit=5) == []
+    assert relevant_lines("", ["Что угодно"], limit=5) == []
+
+
+def test_filters_by_speaker_and_period(tmp_path: Path):
+    from datetime import datetime
+
+    (tmp_path / "2026-12-01_10-00.md").write_text(
+        "# Старый созвон\nДата: 01.12.2026 10:00\n**[0:05] Аня:** обсудим бюджет на квартал\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "2026-12-18_12-00.md").write_text(
+        "# Свежий созвон\nДата: 18.12.2026 12:00\n**[0:05] Аня:** бюджет готов\n\n**[1:00] Борис:** бюджет согласован\n",
+        encoding="utf-8",
+    )
+    now = datetime(2026, 12, 18, 13, 0)
+    assert [m.text for m in search(tmp_path, "бюджет", speaker="борис", now=now)] == ["бюджет согласован"]
+    assert [m.when for m in search(tmp_path, "бюджет", days=1, now=now)] == ["18.12.2026 12:00"] * 2
+    assert [m.text for m in search(tmp_path, "бюджет", days=1, speaker="аня", now=now)] == ["бюджет готов"]
+    assert len(search(tmp_path, "бюджет", now=now)) == 3   # без фильтров — всё время, все люди
+    assert [m.text for m in search(tmp_path, "бюджет", days=2, now=now)] == ["бюджет готов", "бюджет согласован"]
+
+def test_quoted_phrase_is_searched_as_adjacent_words():
+    assert line_matches('"по бюджету"', "обсудим вопрос по бюджету")
+    assert line_matches('"встреча по бюджету"', "назначили встречу по бюджету")
+    assert not line_matches('"бюджет по"', "обсудим вопрос по бюджету")  # слова фразы — только подряд
+    assert not line_matches('"по бюджету"', "бюджет обсудили по дороге")  # не рядом — не фраза
+    assert line_matches('встреча "по бюджету"', "встреча по бюджету перенесена")  # слово и фраза вместе
+
+
+def test_minus_words_exclude_lines():
+    assert not line_matches("бюджет -отмена", "бюджет на отмену мероприятия")
+    assert line_matches("бюджет -отмена", "бюджет согласован")
+    assert not line_matches("-отмена", "бюджет согласован")  # только исключения — пустой запрос
+    assert line_matches('бюджет "по бюджету" -смета', "встреча по бюджету: бюджет согласован")
+
+
+def test_search_query_with_phrases_and_exclusions(tmp_path: Path):
+    (tmp_path / "2026-12-18_10-00.md").write_text(
+        "# Созвон\nДата: 18.12.2026 10:00\n"
+        "**[0:05] Аня:** вопрос по бюджету закрыт\n"
+        "**[0:07] Борис:** бюджет по дороге обсуждали\n"
+        "**[0:09] Витя:** бюджет на отмену мероприятия\n",
+        encoding="utf-8",
+    )
+    found = search(tmp_path, '"по бюджету" -отмена')
+    assert [m.text for m in found] == ["вопрос по бюджету закрыт"]
+
+
+def test_phrases_work_with_typographic_quotes():
+    # русская раскладка печатает «ёлочки», а не прямые кавычки — фраза должна работать и с ними
+    assert line_matches('«по бюджету»', "обсудим по бюджету вопрос")
+    assert not line_matches('«по бюджету»', "бюджету обсудим по")  # слова вразнобой — это не фраза
+    assert not line_matches('"по бюджету"', "бюджету обсудим по")

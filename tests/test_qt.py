@@ -1258,3 +1258,70 @@ def test_mac_menu_bar_is_in_russian_and_every_item_works(qapp):
     assert sorted(called) == sorted(names)  # у каждого пункта своё действие
     shortcuts = [a.shortcut().toString() for m in menus for a in m.actions() if not a.shortcut().isEmpty()]
     assert len(shortcuts) == len(set(shortcuts))  # одно сочетание — один пункт
+
+
+# ---------- новые возможности 0.7.0: задачи, подсветка, живой текст ----------
+
+def test_summary_actions_list_and_checkbox_survive_into_the_file(backend):
+    from govorilka.transcript import Transcript
+
+    transcript = Transcript(datetime(2026, 1, 1), "Тема")
+    transcript.summary = "### Кратко\nГоворили о релизе.\n\n### Задачи\n- Иван — подготовить стенды — до пятницы\n- Я — выслать счёт\n"
+    backend.controller.transcript = transcript
+    backend._on_transcript(transcript, Path("a.md"))
+
+    actions_list = backend.summaryActions
+    assert [a["text"] for a in actions_list] == ["подготовить стенды", "выслать счёт"]
+    assert actions_list[0]["owner"] == "Иван" and actions_list[0]["due"] == "до пятницы"
+    assert all(not a["done"] for a in actions_list)
+
+    backend.toggleAction(1)
+    assert "- [x] Я — выслать счёт" in backend._transcript.summary  # отметка ушла в Markdown
+    assert backend.summaryActions[1]["done"] is True
+    assert backend.summaryActions[0]["done"] is False
+
+
+def test_word_info_offers_dictionary_fix_and_fix_word_applies_it(backend, monkeypatch):
+    from govorilka import words
+    from govorilka.confidence import Mark
+    from govorilka.transcript import Transcript, Utterance
+
+    # как в реальном потоке: текст дошёл уже чистым, а осечка осталась (словарь не был уверен в замене)
+    monkeypatch.setattr("govorilka.transcript.textclean.tidy", lambda text, names=(): text)
+    monkeypatch.setattr(words, "correction", lambda word: "Ольга" if word == "Олга" else None)
+    monkeypatch.setattr(words, "candidates", lambda word, limit=3: ["Ольга"] if word == "Олга" else [])
+
+    transcript = Transcript(datetime(2026, 1, 1), "Тема")
+    transcript.add(Utterance("Я", 0, "Олга придёт", 2, "mic", "Я", marks=(Mark(0, 4, 0.2, "модель"),)))
+    backend.controller.transcript = transcript
+    backend._on_transcript(transcript, Path("a.md"))
+    backend._refresh()
+
+    info = backend.wordInfo(0, 1)  # клик по «Олга»
+    assert info["word"] == "Олга" and info["reason"] == "модель"
+    assert info["suggestions"] == ["Ольга"]  # словарь русского языка предлагает правильное написание
+
+    backend.fixWord(0, info["start"], info["end"], info["suggestions"][0])
+    rows = backend._model.rows
+    assert rows[0].text == "Ольга придёт" and rows[0].marks == ()  # после правки подсветки нет
+
+
+def test_live_text_follows_partials_and_clears_with_state(backend):
+    from govorilka.pipeline import TextEvent
+
+    backend._on_text(TextEvent("system", "Собеседник 1", "partial", "Недосказанная фраза", 1, 2))
+    assert backend.liveText == "Недосказанная фраза"
+    backend._on_text(TextEvent("system", "Собеседник 1", "final", "Недосказанная фраза.", 1, 2))
+    assert backend.liveText == ""
+
+
+def test_glossary_pairs_slot_matches_the_qml_call(backend, tmp_path, monkeypatch):
+    # QML зовёт backend.glossaryPairs() без аргументов: слот обязан принимать ноль параметров,
+    # иначе окно настроек получает «Insufficient arguments» и список личного словаря всегда пуст
+    from govorilka import glossary
+
+    monkeypatch.setattr(glossary, "PERSONAL_FILE", tmp_path / "glossary.txt")
+    assert backend.metaObject().indexOfMethod("glossaryPairs()") >= 0
+    assert backend.glossaryPairs() == []
+    backend.controller.glossary_add("джирой", "Jira")
+    assert backend.glossaryPairs() == [{"variant": "джирой", "canonical": "Jira"}]

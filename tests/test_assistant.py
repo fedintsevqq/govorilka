@@ -79,6 +79,14 @@ def test_profile_and_context_reach_the_model():
     assert "Я тимлид" in messages[1]["content"] and "Собеседник 1: Привет" in messages[1]["content"]
 
 
+def test_the_question_goes_first_so_the_model_answers_it_and_not_the_context():
+    # маленькая модель после сорока реплик отвечала про разговор, а не про вопрос
+    messages = assistant.build_messages("Когда релиз?", ["Собеседник 1: Привет", "Я: Завтра"], "")
+    content = messages[1]["content"]
+    assert content.startswith("Вопрос собеседника: Когда релиз?")
+    assert content.index("Когда релиз?") < content.index("Собеседник 1: Привет")
+
+
 # ---------- подключение к записи и настройкам ----------
 
 
@@ -192,3 +200,58 @@ def test_capture_guard_reports_failure_instead_of_crashing():
     from govorilka.qt import capture_guard
 
     assert capture_guard.protect(0) == ""  # нет такого окна: «не получилось», без исключения
+
+
+def test_api_chat_sends_system_and_question_with_the_token_limit(monkeypatch):
+    seen = {}
+
+    def fake_stream(endpoint, messages, on_delta, cancelled=lambda: False, max_tokens=0):
+        seen["messages"], seen["max_tokens"] = messages, max_tokens
+        return "Ответ"
+
+    monkeypatch.setattr(assistant, "stream_chat", fake_stream)
+    chat = assistant.ApiChat(assistant.ChatEndpoint("https://api.openai.com/v1", "gpt-test", "key"))
+    assert chat.chat("система", "вопрос", max_tokens=500) == "Ответ"  # тот же интерфейс, что у llama-server итогов
+    assert seen["messages"] == [{"role": "system", "content": "система"}, {"role": "user", "content": "вопрос"}]
+    assert seen["max_tokens"] == 500
+
+
+def test_build_messages_picks_topic_lines_from_earlier_conversation():
+    context = [f"Строка {i}" for i in range(30)]
+    context[3] = "Рефакторинг модуля затронет два файла"
+    context[7] = "Рефакторинг начнём в среду"
+    content = assistant.build_messages("Когда закончим рефакторинг", context, "")[1]["content"]
+    assert "Рефакторинг модуля затронет два файла" in content  # реплики из начала разговора найдены по теме
+    assert "Рефакторинг начнём в среду" in content
+    assert "Строка 5" not in content  # посторонние реплики в подборку не попадают
+    assert content.count("Из разговора по теме вопроса:") == 1
+    assert content.index("Вопрос собеседника") < content.index("Из разговора")  # вопрос по-прежнему первым
+
+
+def test_build_messages_skips_topic_section_when_nothing_relevant():
+    context = [f"Строка {i}" for i in range(30)]
+    content = assistant.build_messages("Что с бюджетом", context, "")[1]["content"]
+    assert "Из разговора по теме вопроса:" not in content
+    assert "Строка 29" in content  # последние реплики на месте
+
+
+def test_build_messages_tells_the_model_how_to_spell_terms():
+    content = assistant.build_messages("Когда починим кубер", ["Собеседник 1: кубер упал в джире"], "")[1]["content"]
+    assert "Так правильно писать термины: Kubernetes, Jira" in content
+
+
+def test_request_and_leading_words_are_recognized_as_questions():
+    from govorilka.assistant import is_question
+
+    # «Подскажите» — самая частая форма вежливого вопроса
+    assert is_question("Подскажите, пожалуйста, по документам")
+    # вступление не маскирует вопрос
+    assert is_question("А сколько стоит доставка")
+    assert is_question("Ну скажи, сколько это займёт")
+    assert is_question("Добрый день! Подскажите, пожалуйста, по документам")
+    assert is_question("Привет, подскажите по смете")
+    # а болтовня с вступлением вопросом не становится
+    assert not is_question("А я согласен")
+    assert not is_question("Ну всё, тогда до пятницы")
+    assert not is_question("Как бы то ни было, продолжаем.")
+    assert not is_question("Давай до пятницы")

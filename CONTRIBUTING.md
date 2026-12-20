@@ -5,9 +5,9 @@
 ## Нашли ошибку
 
 [Откройте обращение](https://github.com/fedintsevqq/govorilka/issues/new/choose) с типом «Ошибка» и заполните форму.
-Чаще всего нужны четыре вещи: версия Говорилки, система (Windows или Mac и какой чип), что вы делали и что случилось.
+Чаще всего нужны четыре вещи: версия Говорилки, система (Windows, Mac или Linux и какой чип), что вы делали и что случилось.
 Если программа упала или молчит, приложите последние строки журнала `govorilka.log`. Он лежит в
-`%LOCALAPPDATA%\Govorilka` на Windows и в `~/Library/Application Support/Govorilka` на Mac. Перед отправкой
+`%LOCALAPPDATA%\Govorilka` на Windows, в `~/Library/Application Support/Govorilka` на Mac и в `~/.local/state/govorilka` на Linux. Перед отправкой
 просмотрите его: в журнале нет текста разговоров, но есть пути и имя пользователя компьютера.
 
 ## Хотите новую возможность

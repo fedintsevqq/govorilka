@@ -84,7 +84,7 @@ def _engines(data: dict[str, Any]) -> tuple[str, dict[tuple[str, str], summary.E
     found = {}
     for name, item in platforms.items():
         system, _, arch = str(name).partition("-")
-        if system not in ("win32", "darwin") or arch not in ("x64", "arm64") or not isinstance(item, dict):
+        if system not in ("win32", "darwin", "linux") or arch not in ("x64", "arm64") or not isinstance(item, dict):
             raise CatalogError(f"неизвестная платформа движка: {name}")
         sha, asset, binary = str(item.get("sha256", "")).lower(), item.get("asset"), item.get("binary")
         if (not _SHA.match(sha) or not isinstance(asset, str) or "/" in asset or "\\" in asset

@@ -26,7 +26,7 @@ def test_second_recording_in_the_same_minute_does_not_overwrite_the_first(tmp_pa
     second = AutoSaver(Transcript(started, "Планёрка"), tmp_path)  # остановили и сразу начали заново
     second.save()
     assert first.path != second.path and second.path.name.endswith("_2.md")
-    assert "важный текст" in first.path.read_text(encoding="utf-8")
+    assert "Важный текст" in first.path.read_text(encoding="utf-8")  # чистка начинает предложения с заглавной
 
 
 def test_unique_path_counts_up(tmp_path):
@@ -137,7 +137,7 @@ def test_diarizer_failure_keeps_the_text():
     )
     processor.handle(_final())
     processor.handle(_final())
-    assert [(e.kind, e.text, e.speaker) for e in events] == [("final", "текст", "Собеседник")] * 2
+    assert [(e.kind, e.text, e.speaker) for e in events] == [("final", "Текст", "Собеседник")] * 2   # начало реплики — с большой буквы
     assert len(problems) == 1  # о сбое голосов говорим один раз
 
 

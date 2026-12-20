@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -11,6 +12,15 @@ from govorilka import asr_models, models
 from govorilka.config import SAMPLE_RATE
 
 log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class Recognition:
+    """Результат распознавания одной фразы: текст и (когда модель даёт) уверенность по токенам."""
+
+    text: str
+    tokens: tuple[str, ...] | None = None
+    logprobs: tuple[float, ...] | None = None
 
 
 class RecognizerError(RuntimeError):
@@ -40,15 +50,34 @@ class Recognizer:
 
     def transcribe(self, audio: np.ndarray, skip_if_busy: bool = False) -> str | None:
         """Текст фразы. skip_if_busy — для черновиков: если модель уже занята, вернуть None и не ждать."""
+        result = self.transcribe_detailed(audio, skip_if_busy=skip_if_busy)
+        return None if result is None else result.text
+
+    def transcribe_detailed(self, audio: np.ndarray, skip_if_busy: bool = False) -> Recognition | None:
+        """Фраза с уверенностью модели по токенам (когда модель её отдаёт)."""
         if audio.size < SAMPLE_RATE // 10:
-            return ""
+            return Recognition("")
         with self._busy_lock:
             if skip_if_busy and self._busy:
                 return None
             self._busy += 1
         try:
-            text = self._model.recognize(audio.astype(np.float32, copy=False), sample_rate=SAMPLE_RATE)
+            model = self._model
+            try:
+                detailed = model.with_timestamps()  # тот же прогон, но с токенами и logprob
+            except Exception:  # noqa: BLE001 — у кастомных моделей может не быть такого режима: работаем как раньше
+                detailed = None
+            if detailed is not None:
+                result = detailed.recognize(audio.astype(np.float32, copy=False), sample_rate=SAMPLE_RATE)
+                text = getattr(result, "text", result)  # некоторые модели отдают просто строку
+                text = "" if text is None else str(text).strip()  # text=None — тишина, а не слово «None»
+                tokens = tuple(result.tokens) if getattr(result, "tokens", None) else None
+                logprobs = tuple(float(p) for p in result.logprobs) if getattr(result, "logprobs", None) else None
+                if tokens is not None and logprobs is not None and len(tokens) != len(logprobs):
+                    tokens = logprobs = None
+                return Recognition(text, tokens, logprobs)
+            text = model.recognize(audio.astype(np.float32, copy=False), sample_rate=SAMPLE_RATE)
         finally:
             with self._busy_lock:
                 self._busy -= 1
-        return str(text).strip()
+        return Recognition("" if text is None else str(text).strip())

@@ -62,6 +62,15 @@ Window {
                 font.features: { "tnum": 1 }
                 color: Theme.textSecondary
             }
+            Text {   // живая транскрипция: последняя недосказанная фраза — видно и на плашке
+                anchors.verticalCenter: parent.verticalCenter
+                visible: backend.liveText !== ""
+                text: backend.liveText
+                font.pixelSize: 13
+                color: Theme.textSecondary
+                elide: Text.ElideRight
+                width: Math.min(implicitWidth, 240)
+            }
             Row {   // крошечный уровень звука
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 2
