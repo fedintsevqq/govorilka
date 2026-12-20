@@ -64,7 +64,7 @@
 
 ## Установка
 
-Работает на **Windows 10 и 11**, на Mac с **Apple Silicon** (M1 и новее, macOS 14+) и на Mac с **Intel** (macOS 13+).
+Работает на **Windows 10 и 11**, на Mac с **Apple Silicon** (M1 и новее, macOS 14+) и на Mac с **Intel** (macOS 13+), на **Linux** (x64).
 
 **Windows**, PowerShell:
 
@@ -84,14 +84,20 @@ curl -fsSL https://raw.githubusercontent.com/fedintsevqq/govorilka/main/install.
 brew install --cask fedintsevqq/tap/govorilka
 ```
 
-Или скачайте файл со страницы [релизов](https://github.com/fedintsevqq/govorilka/releases/latest): `windows-x64.exe` для Windows, `apple-silicon.dmg` для Mac с чипом M1 и новее, `intel.dmg` для Mac с Intel. Какой у вас чип, видно в меню Apple, «Об этом Mac».
+**Linux**, Терминал (Ubuntu/Debian):
+
+```bash
+sudo dpkg -i govorilka_*_amd64.deb
+```
+
+Или скачайте `linux-x64.tar.gz` со страницы [релизов](https://github.com/fedintsevqq/govorilka/releases/latest), распакуйте и запустите `Govorilka` из папки — пакет подойдёт для любого дистрибутива x64. Файлы релиза: `windows-x64.exe` для Windows, `apple-silicon.dmg` для Mac с чипом M1 и новее, `intel.dmg` для Mac с Intel. Какой у вас чип, видно в меню Apple, «Об этом Mac».
 
 Команда ставит программу без предупреждений «неизвестный издатель»: скрипт сам скачивает последний релиз с GitHub и сверяет его контрольную сумму. При первом запуске Говорилка скачает модели (около 880 МБ) и покажет процент. Дальше интернет не нужен.
 
 <details>
 <summary><b>Первый запуск на Mac</b></summary>
 
-Приложение не подписано сертификатом Apple, и скачанный вручную файл macOS в первый раз не откроет. Закройте предупреждение и откройте «Системные настройки → Конфиденциальность и безопасность → Всё равно открыть». Или в Терминале:
+Сборка подписана и проверена Apple, поэтому открывается сразу. Если macOS всё же написала, что разработчик неизвестен, откройте Говорилку через «Системные настройки → Конфиденциальность и безопасность → Всё равно открыть». Или в Терминале:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/Govorilka.app

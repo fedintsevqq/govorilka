@@ -85,3 +85,16 @@ def test_to_markdown_exports_checklist():
     assert text.startswith("### Задачи\n")
     assert "- [x] Иван — подготовить стенды — до пятницы" in text
     assert "- [ ] Я — выслать клиенту счёт" in text
+
+def test_relative_due_dates_without_preposition():
+    for text, due in [
+        ("Аня — смета — в ближайшие дни", "в ближайшие дни"),
+        ("Иван — отчёт — на днях", "на днях"),
+        ("Аня — смета — в течение недели", "в течение недели"),
+        ("Витя — отчёт — скоро", "скоро"),
+        ("Аня — смета — на этой неделе", "на этой неделе"),
+        ("Аня — смета — в следующем месяце", "в следующем месяце"),
+    ]:
+        owner, body, got = actions._parse_line(text)
+        assert got == due, text
+        assert owner and body, text

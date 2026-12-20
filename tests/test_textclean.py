@@ -59,3 +59,13 @@ def test_sentences_start_with_capital():
 def test_clean_runs_everything_in_order():
     assert textclean.clean("э-э, ну мы запустим в двадцать третье марта, там пять процентов") == \
         "Мы запустим в 23 марта, там 5%"
+
+def test_letter_abbreviations_keep_their_form():
+    assert textclean.clean("он, т.е. Иван, пришёл") == "Он, т.е. Иван, пришёл"
+    assert textclean.clean("стулья, столы и т.д.") == "Стулья, столы и т.д."
+    assert textclean.clean("т.к. сроки горят") == "Т.к. сроки горят"
+    assert textclean.remove_fillers("ну это т.е. самое") == "это т.е. самое"
+
+
+def test_initials_are_capitalized_but_not_abbreviations():
+    assert textclean.clean("а. с. пушкин") == "А. С. Пушкин"

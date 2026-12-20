@@ -42,7 +42,7 @@ Item {
                     anchors.fill: parent
                     leftPadding: 14
                     color: Theme.text
-                    placeholderText: "Слово, имя или тема созвона"
+                    placeholderText: "Слово, имя или тема; фразу — в кавычках"
                     placeholderTextColor: Theme.textTertiary
                     font.pixelSize: 14
                     selectByMouse: true

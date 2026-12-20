@@ -49,6 +49,11 @@ _INTRO = [
     re.compile(rf"^(?:привет,?\s+|здравствуйте,?\s+)?я {_WORD}[,.!]", re.IGNORECASE),
 ]
 _ADDRESS_START = re.compile(rf"^{_WORD},", re.IGNORECASE)  # «Аня, что скажешь?» — ответит Аня
+_GREETING = re.compile(  # «Привет, Дима» — тоже обращение: ответит Дима
+    rf"^(?:привет|здравствуй|здравствуйте|добрый\s+день|доброе\s+утро|добрый\s+вечер|доброго\s+времени|хай|салют)"
+    rf",?\s+{_WORD}",
+    re.IGNORECASE,
+)
 _THANKS = re.compile(rf"\b(?:спасибо|благодарю|понял|поняла|ок|хорошо),? {_WORD}[.!]?$", re.IGNORECASE)  # «спасибо, Дима» — Дима говорил
 
 
@@ -107,8 +112,12 @@ def suggest_names(utterances: Iterable[Utterance], sources: set[str], taken: dic
             previous = _previous_other(items, i)
             if name and previous is not None:
                 votes[previous][name] += ADDRESS
-        address = _ADDRESS_START.match(u.text)
-        name = known_name(address.group(1)) if address else None
+        name = None
+        for pattern in (_ADDRESS_START, _GREETING):  # «Аня, …» и «Привет, Аня» — оба обращения
+            match = pattern.match(u.text)
+            name = known_name(match.group(1)) if match else None
+            if name:
+                break
         answer = _next_other(items, i, sources) if name else None
         if name and answer is not None:
             votes[answer][name] += ADDRESS

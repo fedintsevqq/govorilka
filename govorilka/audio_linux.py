@@ -53,7 +53,12 @@ def _load_pulse() -> ctypes.CDLL:
 
 def _pactl(*args: str) -> str:
     """Ответ pactl; LC_ALL=C, чтобы разбор не зависел от языка системы."""
-    result = subprocess.run(["pactl", *args], capture_output=True, text=True, timeout=5, env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"})
+    try:
+        result = subprocess.run(["pactl", *args], capture_output=True, text=True, timeout=5, env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"})
+    except FileNotFoundError as exc:  # pactl может быть не установлен — это не падение, а понятная ошибка
+        raise AudioError(f"{NO_PULSE}: утилита pactl не найдена") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise AudioError(f"pactl {args[0]} не ответил за 5 секунд") from exc
     if result.returncode != 0:
         raise AudioError(f"pactl {args[0]} не ответил: {result.stderr.strip() or result.returncode}")
     return result.stdout
@@ -80,7 +85,10 @@ def _default_names() -> tuple[str, str]:
             return source, sink
     except (AudioError, OSError, subprocess.SubprocessError):
         pass
-    source, sink = _default_from_info()
+    try:
+        source, sink = _default_from_info()
+    except (AudioError, OSError, subprocess.SubprocessError):
+        source = sink = None  # и старый pactl молчит — значит звуковой системы нет
     if not source or not sink:
         raise AudioError(NO_PULSE)
     return source, sink
