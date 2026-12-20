@@ -750,7 +750,7 @@ def test_allow_button_first_asks_then_opens_the_pane_on_the_next_click(backend, 
     asked, opened = [], []
     monkeypatch.setattr(permissions, "request", asked.append)
     monkeypatch.setattr(backend_module.QDesktopServices, "openUrl", staticmethod(lambda url: opened.append(url.toString())))
-    monkeypatch.setattr(permissions, "access_status", lambda: {"screen": False, "microphone": True})
+    monkeypatch.setattr(permissions, "access_status", lambda: {"screen": None, "microphone": True})
     backend.requestAccess("screen")
     assert pump(qapp, lambda: asked == ["screen"])
     pump(qapp, lambda: False, timeout=0.3)
@@ -765,6 +765,42 @@ def test_allow_button_first_asks_then_opens_the_pane_on_the_next_click(backend, 
     assert opened == []
     backend.requestAccess("нет-такого")  # неизвестная служба игнорируется
     assert "нет-такого" not in asked
+
+
+def test_refused_screen_access_opens_the_pane_at_once(backend, qapp, monkeypatch):
+    # macOS показывает свой запрос записи экрана один раз: после отказа он не появится,
+    # поэтому первое же нажатие обязано открыть раздел настроек, иначе кнопка кажется сломанной
+    from conftest import pump
+
+    from govorilka import permissions
+    from govorilka.qt import backend as backend_module
+
+    asked, opened = [], []
+    monkeypatch.setattr(permissions, "request", asked.append)
+    monkeypatch.setattr(backend_module.QDesktopServices, "openUrl", staticmethod(lambda url: opened.append(url.toString())))
+    monkeypatch.setattr(permissions, "access_status", lambda: {"screen": False, "input": False, "microphone": None})
+    backend.requestAccess("screen")
+    assert pump(qapp, lambda: opened) and opened[0].endswith("Privacy_ScreenCapture")
+    assert asked == []  # запрос не показываем: macOS его уже не покажет
+    opened.clear()
+    backend.requestAccess("input")
+    assert pump(qapp, lambda: opened) and opened[0].endswith("Privacy_ListenEvent")
+
+
+def test_fresh_monitoring_request_is_asked_before_opening_the_pane(backend, qapp, monkeypatch):
+    from conftest import pump
+
+    from govorilka import permissions
+    from govorilka.qt import backend as backend_module
+
+    asked, opened = [], []
+    monkeypatch.setattr(permissions, "request", asked.append)
+    monkeypatch.setattr(backend_module.QDesktopServices, "openUrl", staticmethod(lambda url: opened.append(url.toString())))
+    monkeypatch.setattr(permissions, "access_status", lambda: {"input": None})
+    backend.requestAccess("input")
+    assert pump(qapp, lambda: asked == ["input"])
+    pump(qapp, lambda: False, timeout=0.3)
+    assert opened == []  # человек ещё не ответил — раздел не мешает системному запросу
 
 
 def test_denied_microphone_opens_the_pane_right_after_the_prompt_was_refused(backend, qapp, monkeypatch):

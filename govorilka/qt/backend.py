@@ -1420,12 +1420,18 @@ class Backend(QObject):
         self._access_busy.add(key)
         first = key not in self._access_asked
         self._access_asked.add(key)
+        # Запись экрана и мониторинг ввода macOS спрашивает один раз за всю жизнь программы: после отказа своего
+        # запроса уже не будет, и без раздела настроек кнопка «Разрешить» выглядела бы сломанной
+        refused_before = permissions.access_status().get(key) is False
 
-        token = key if first else f"open:{key}"
+        if refused_before and key in ("screen", "input"):
+            token = f"open:{key}"
+        else:
+            token = key if first else f"open:{key}"
         if key not in ("microphone", "automation"):
             # Запросы экрана, клавиатуры и универсального доступа — вызовы macOS внутри программы: только из главного
             # потока (из фонового они шли одновременно с опросом клавиш и роняли программу). Они не ждут ответа.
-            if first:
+            if first and not refused_before:
                 permissions.request(key)
             QTimer.singleShot(0, lambda: self._on_access_done(token))
             return
