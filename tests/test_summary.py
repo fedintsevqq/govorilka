@@ -508,3 +508,40 @@ def test_clean_answer_removes_truly_empty_sections():
     text = "### Пустой раздел\n\n### Полный\nтекст"
     assert summary.clean_answer(text) == "### Полный\nтекст"
     assert summary.clean_answer("### Решения\n\n### Кратко\nТекст") == "### Кратко\nТекст"
+
+
+def test_one_huge_phrase_is_cut_by_words_not_lost():
+    # монолог без точек длиннее куска раньше уходил модели целиком: llama-server обрезал промпт
+    # по размеру контекста, и конец разговора в итоги не попадал
+    from govorilka.summary import CHUNK_CHARS, split_transcript
+
+    monologue = "Да " * 20_000
+    chunks = split_transcript(monologue)
+    assert len(chunks) > 1
+    assert max(len(chunk) for chunk in chunks) <= CHUNK_CHARS
+    assert "".join(chunks).replace(" ", "") == monologue.replace(" ", "")  # ни слова не потеряно
+    assert all(not chunk.startswith(" ") for chunk in chunks)  # кусок не начинается с обрывка пробела
+
+
+def test_words_are_not_cut_in_half():
+    from govorilka.summary import split_transcript
+
+    text = "слово " * 200
+    chunks = split_transcript(text, limit=100)
+    assert all(word == "слово" for chunk in chunks for word in chunk.split())
+
+
+def test_a_word_longer_than_the_limit_is_still_split():
+    # вставленный адрес без пробелов: деваться некуда, режем по знаку
+    from govorilka.summary import split_transcript
+
+    chunks = split_transcript("а" * 250, limit=100)
+    assert [len(chunk) for chunk in chunks] == [100, 100, 50]
+
+
+def test_normal_lines_are_never_broken():
+    from govorilka.summary import split_transcript
+
+    lines = ["Реплика номер один", "Реплика номер два", "Реплика номер три"]
+    chunks = split_transcript("\n".join(lines), limit=25)
+    assert all(chunk in lines for chunk in chunks)
