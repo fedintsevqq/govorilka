@@ -2,12 +2,17 @@
 
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 dpkg = shutil.which("dpkg-deb")
 deb_only = pytest.mark.skipif(dpkg is None, reason="dpkg-deb есть только на Debian/Ubuntu")
+
+
+# AppImage и установщик .app собираются shell-скриптами для macOS и Linux: на Windows их не собирают
+posix_only = pytest.mark.skipif(sys.platform == "win32", reason="shell-сборка для macOS и Linux")
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -85,6 +90,7 @@ def fake_appimagetool(tmp_path: Path, seen: Path) -> Path:
     return tool
 
 
+@posix_only
 def test_make_appimage_assembles_a_valid_appdir(tmp_path: Path):
     # AppImage собирается из AppDir: AppRun, бинарник, ярлык и значок на своих местах
     binary = make_binary(tmp_path)
@@ -112,6 +118,7 @@ def test_make_appimage_assembles_a_valid_appdir(tmp_path: Path):
     assert binary_name == "govorilka"
 
 
+@posix_only
 def test_make_appimage_requires_arguments(tmp_path: Path):
     script = ROOT / "tools" / "make_appimage.sh"
     result = subprocess.run(["bash", str(script)], capture_output=True, text=True)
