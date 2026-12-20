@@ -32,8 +32,16 @@ jobs:
         with:
           path: ci-data/models
           key: ${{ env.MODEL_CACHE_KEY }}
-      - name: Tests
-        run: python -m pytest -q tests
+      # Qt-событийный цикл нестабилен между сьютами в одном процессе: интерфейс и ядро гоняем раздельно (как в tests.yml)
+      - name: Tests (UI)
+        run: python -m pytest -q tests/test_qt.py --no-header
+        env:
+          PYTHONIOENCODING: utf-8   # консоль Windows в CI не печатает кириллицу
+      - name: Tests (core)
+        run: python -m pytest -q tests --ignore=tests/test_qt.py --no-header
+        env:
+          PYTHONIOENCODING: utf-8
+          QT_QPA_PLATFORM: offscreen   # интерфейс тестируется без экрана
       - name: Version
         shell: bash
         run: echo "GOVORILKA_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
@@ -108,8 +116,16 @@ jobs:
         with:
           path: ci-data/models
           key: ${{ env.MODEL_CACHE_KEY }}-${{ runner.os }}-${{ matrix.arch }}
-      - name: Tests
-        run: python -m pytest -q tests
+      # Qt-событийный цикл нестабилен между сьютами в одном процессе: интерфейс и ядро гоняем раздельно (как в tests.yml)
+      - name: Tests (UI)
+        run: python -m pytest -q tests/test_qt.py --no-header
+        env:
+          PYTHONIOENCODING: utf-8   # консоль Windows в CI не печатает кириллицу
+      - name: Tests (core)
+        run: python -m pytest -q tests --ignore=tests/test_qt.py --no-header
+        env:
+          PYTHONIOENCODING: utf-8
+          QT_QPA_PLATFORM: offscreen   # интерфейс тестируется без экрана
       - name: Version
         run: echo "GOVORILKA_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
         if: startsWith(github.ref, 'refs/tags/v')

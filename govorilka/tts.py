@@ -104,11 +104,11 @@ _voices_lock = threading.Lock()
 def _load(key: str, on_status, cancelled) -> object:  # noqa: ANN001
     with _voices_lock:
         loaded = _voices.get(key)
-    if loaded is not None:
-        return loaded
-    onnx = ensure_voice(key, on_status, cancelled)
-    on_status("Загружаю голос…")
-    with _voices_lock:
+        if loaded is not None:
+            return loaded
+        # под замком: две озвучки сразу не должны качать и грузить голос одновременно
+        onnx = ensure_voice(key, on_status, cancelled)
+        on_status("Загружаю голос…")
         if key not in _voices:
             _voices[key] = _engine().load(str(onnx))
         return _voices[key]
@@ -126,7 +126,9 @@ def plain(text: str) -> str:
     text = re.sub(r"^#+\s*", "", text, flags=re.M)
     text = re.sub(r"[*_`>|]", "", text)
     text = re.sub(r"\s+", " ", text).strip()
-    return text[:1500]
+    if len(text) > 1500:  # обрезаем по словам: голос не должен замолкать на середине фразы
+        text = text[:1500].rsplit(" ", 1)[0]
+    return text
 
 
 def synthesize(text: str, key: str = "dmitri", on_status=lambda _: None, cancelled=lambda: False) -> Path:
@@ -161,7 +163,7 @@ def _play(wav: Path) -> None:
         raise TtsError("Не нашёлся проигрыватель звука (afplay, paplay или aplay)")
     try:
         subprocess.run([player, str(wav)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except OSError as exc:
+    except (OSError, subprocess.CalledProcessError) as exc:  # check=True: проигрыватель мог упасть с кодом != 0
         raise TtsError(f"Не получилось проиграть звук: {exc}") from exc
 
 

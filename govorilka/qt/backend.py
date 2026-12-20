@@ -114,7 +114,9 @@ def copy_mime(source: QMimeData | None) -> QMimeData | None:
     return copy
 
 
-CLEARABLE = {"claude_workdir", "participants"}  # пустое значение — осмысленное «по умолчанию» (папка транскриптов, без имён)
+CLEARABLE = {"claude_workdir", "participants", "assistant_profile", "assistant_api_url", "assistant_api_model"}
+# пустое значение — осмысленное «по умолчанию»: папка транскриптов, без имён, без сведений о себе,
+# адрес и модель провайдера — как у выбранного пресета
 
 
 def map_to_settings(current: Settings, data: dict[str, object]) -> Settings:
@@ -125,9 +127,17 @@ def map_to_settings(current: Settings, data: dict[str, object]) -> Settings:
             continue
         value, default = data[field.name], getattr(current, field.name)
         if isinstance(default, bool):
-            changes[field.name] = bool(value)
+            if isinstance(value, bool):
+                changes[field.name] = value
+            elif isinstance(value, int) and value in (0, 1):  # QML отдаёт чекбоксы числами 0/1, а не true/false
+                changes[field.name] = bool(value)
+            elif isinstance(value, str) and value.strip().lower() in ("true", "false", "1", "0"):
+                changes[field.name] = value.strip().lower() in ("true", "1")
         elif isinstance(default, int):
-            changes[field.name] = int(value)  # type: ignore[arg-type]
+            try:
+                changes[field.name] = int(str(value).strip())
+            except (TypeError, ValueError):
+                pass  # не число — поле пропускаем, остальные настройки всё равно применяются
         elif isinstance(default, str):
             text = str(value).strip()
             if text or field.name in CLEARABLE:
@@ -213,6 +223,7 @@ class Backend(QObject):
         self._listener = _Relay(self)
         self._controller_factory = controller_factory or Controller
         self._model = TranscriptModel(self)
+        self._word_fixes: dict[str, int] = {}  # сколько раз правили слово: пару в словарь пишем со второй правки
         self._transcript: Transcript | None = None
         self._partials: dict[str, TextEvent] = {}
         self._live_text = ""
@@ -687,7 +698,8 @@ class Backend(QObject):
 
     def _on_llm_done(self, key: str, error: str) -> None:
         self._llm_download = ""
-        title = summary.CATALOG_BY_KEY[key].title
+        entry = summary.CATALOG_BY_KEY.get(key)  # каталог мог обновиться из сети, пока модель качалась
+        title = entry.title if entry else "Модель итогов"
         if error == "Отменено":
             self.toast.emit(f"Загрузка {title} отменена. Скачанное сохранено: следующая продолжится с того же места", "info")
         elif error:
@@ -1300,16 +1312,26 @@ class Backend(QObject):
     @Slot(int, int, int, str)
     @safe_slot
     def fixWord(self, row: int, start: int, end: int, word: str) -> None:  # noqa: N802
-        """Заменить слово в реплике: правка уходит и в файл транскрипта."""
+        """Заменить слово в реплике: правка уходит и в файл транскрипта, а после второй правки
+        того же слова — и в словарь написаний («Свои пары Говорилка запоминает и сама — когда вы правите слово дважды»)."""
         rows = self._model.rows
         if not 0 <= row < len(rows) or rows[row].kind != "speech":
             return
         text = rows[row].text
         if not (0 <= start < end <= len(text)):
             return
+        old_word = text[start:end]
+        if old_word == word:
+            return
         if self.controller.edit_utterance(rows[row].key, text[:start] + word + text[end:]):
             self._refresh()
-            self.toast.emit(f"«{text[start:end]}» → «{word}»", "success")
+            key = old_word.casefold().replace("ё", "е")
+            self._word_fixes[key] = self._word_fixes.get(key, 0) + 1
+            if self._word_fixes[key] >= 2:
+                self.controller.glossary_add(old_word, word)  # правит дважды — пара осела в словаре
+                self.toast.emit(f"«{old_word}» → «{word}» — запомнил в словаре написаний", "success")
+            else:
+                self.toast.emit(f"«{old_word}» → «{word}»", "success")
 
     def _mark_at(self, row: int) -> object | None:
         rows = self._model.rows

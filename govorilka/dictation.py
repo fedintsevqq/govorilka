@@ -64,6 +64,8 @@ class SpeechGate:
                     return True
         finally:
             capture.stop()
+            if self._audio is None:
+                audio.close()  # свою систему звука закрываем: иначе держит устройства и течёт
 
 
 class Dictation:
@@ -84,6 +86,7 @@ class Dictation:
         self._max_s = max_s
         self._on_limit = on_limit
         self._preroll = preroll or []
+        self._owns_audio = audio is None
         self._queue: queue.Queue[AudioChunk] = queue.Queue(maxsize=QUEUE_LIMIT)
         self._capture: Capture | None = None
         self._segmenter = Segmenter(detector=engines.vad.detector())
@@ -95,7 +98,10 @@ class Dictation:
 
     def start(self) -> None:
         """Открывает микрофон. AudioError / PermissionDeniedError — микрофона нет или нет доступа."""
+        owns = self._audio is None
         audio = self._audio or AudioSystem()
+        self._audio = audio
+        self._owns_audio = owns
         self._capture = audio.open_capture(audio.default_mic(), self._queue)
         for chunk in self._preroll:  # звук, накопленный пока грузились модели, распознаём без потерь
             self._feed(chunk)
@@ -121,6 +127,8 @@ class Dictation:
     def _close(self) -> None:
         if self._capture is not None:
             self._capture.stop()
+        if self._owns_audio and self._audio is not None:
+            self._audio.close()  # освобождает устройства PortAudio/WASAPI
         self._stop.set()
         if self._reader.is_alive():
             self._reader.join(timeout=5)

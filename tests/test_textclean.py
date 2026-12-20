@@ -30,6 +30,20 @@ def test_separate_numbers_are_counted_separately():
     assert textclean.numbers("двадцать, три") == "20, 3"
 
 
+def test_fraction_phrases_become_one_number():
+    assert textclean.numbers("два с половиной миллиона") == "2500000"
+    assert textclean.numbers("два с половиной") == "2,5"
+    assert textclean.numbers("три с половиной дня") == "3,5 дня"
+    assert textclean.numbers("сто с половиной тысяч") == "100500"
+    assert textclean.numbers("разделить с половиной") == "разделить с половиной"
+
+
+def test_mixed_fractions_become_one_number():
+    assert textclean.numbers("две целых пять десятых") == "2,5"
+    assert textclean.numbers("две целых пять сотых") == "2,05"
+    assert textclean.numbers("два целых стакана") == "2 целых стакана"
+
+
 def test_dates_become_numeric():
     assert textclean.dates("встреча двадцать третье марта") == "встреча 23 марта"
     assert textclean.dates("созвон третье марта") == "созвон 3 марта"

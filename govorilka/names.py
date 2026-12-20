@@ -56,6 +56,39 @@ def known_name(word: str) -> str | None:
     return NAMES.get(word.lower().replace("ё", "е"))
 
 
+def assign_participants(utterances: Iterable[Utterance], sources: set[str], taken: dict[str, str],
+                        participants: Iterable[str]) -> dict[str, str]:
+    """Имена участников из настроек — голосам по порядку появления реплик.
+
+    Так реплики подписываются именами с самого начала, даже если никто не представлялся.
+    Голоса, которым имя уже дали (из речи, пользователь, память голосов), не трогаем; нумерованные
+    голоса берут имена по порядку, а одиночный «Собеседник» без разделения получает имя, только
+    когда участник один — иначе непонятно, кто из них это.
+    """
+    used = set(taken.values())
+    free: list[str] = []
+    for raw in participants:
+        name = raw.strip()
+        # одно имя — одному человеку: дубли в списке участников не должны подписать два голоса одинаково
+        if name and name not in used and name not in free:
+            free.append(name)
+    if not free:
+        return {}
+    order: list[str] = []
+    for u in utterances:
+        if not u.text or u.source not in sources:
+            continue
+        voice = u.voice_id or u.speaker
+        if voice and voice not in taken and voice not in order:
+            order.append(voice)
+    if not order:
+        return {}
+    numbered = any(v.rsplit(" ", 1)[-1].isdigit() for v in order)
+    if not numbered and len(free) > 1:
+        return {}  # голоса не разделены, а участников несколько: не угадываем
+    return {voice: free[i] for i, voice in enumerate(order) if i < len(free)}
+
+
 def suggest_names(utterances: Iterable[Utterance], sources: set[str], taken: dict[str, str]) -> dict[str, str]:
     """Ярлык голоса -> имя, которое прозвучало в разговоре. taken — уже подписанные (их не трогаем, их имена не раздаём)."""
     items = [u for u in utterances if u.text]

@@ -15,18 +15,33 @@ from dataclasses import dataclass, replace
 TASK_HEADINGS = ("задачи", "договорённости", "следующие шаги", "планы")
 
 _HEADING = re.compile(r"^#{2,4}\s+(.+?)\s*$")
-_BULLET = re.compile(r"^\s*[-*+]\s+(?:\[[ xX]\]\s*)?(.*\S)\s*$")
-_DONE_BOX = re.compile(r"^\s*[-*+]\s*\[[xX]\]\s*")
+_BULLET = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s*)?(.*\S)\s*$")
+_DONE_BOX = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s*\[[xX]\]\s*")
+_ANY_BOX = re.compile(r"^(\s*(?:[-*+]|\d+[.)])\s*)\[[ xX]\]\s*")  # любой маркер и любой чекбокс
 
 # часть строки похожа на срок: «до пятницы», «к 3 марта», «на следующей неделе», «к 20.05»
 _NUM = r"\d+(?:[.,:]\d+)*(?:\s*[а-яё]+)?"  # «3 марта», «20.05», «17:30»
 _WORD = r"[а-яё]+(?:\s+[а-яё]+){0,2}(?:\s+\d{4})?"  # «следующей неделе», «конце мая 2026»
 _DUE = re.compile(
-    rf"(?:^|\s)(?:до|к|на|к\s+концу)\s+(?:{_NUM}|{_WORD})(?=\s*$|\s*[,.—–]|\s+[—–-]\s+)",
+    # срок — в конце строки (можно перед точкой или запятой): иначе «до пятницы подготовить стенды»
+    # съедало бы весь хвост вместе с текстом задачи, и «что» осталось бы пустым
+    rf"(?:^|\s)(?:до|к|на|к\s+концу)\s+(?:{_NUM}|{_WORD})(?=\s*[,.—–]?\s*$|\s+[—–-]\s+)",
     re.IGNORECASE,
 )
-# часть строки похожа на имя исполнителя: «Я», «Иван», «Мария Петрова», «команда поддержки»
-_OWNER = re.compile(r"^[А-ЯЁA-Z][а-яёa-z]*(?:\s+[А-ЯЁA-Z][а-яёa-z]*){0,2}$|^(?:я|мы|он|она|они|кто-то)$")
+# срок без предлога в третьей части формата «Кто — что — срок»: «завтра», «в пятницу», «25 декабря», «в конце мая»
+_MONTHS = "января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря"
+_DAYS = "понедельник|вторник|сред[уа]|четверг|пятниц[уа]|суббот[уа]|воскресенье"
+_WHEN = re.compile(
+    rf"^(?:завтра|сегодня|послезавтра"
+    rf"|(?:в|во)\s+(?:(?:ближайш\w+|следующ\w+)\s+)?(?:{_DAYS}|конце|начале|середине)(?:\s+(?:{_MONTHS}|\d{{4}}))?"
+    rf"|\d{{1,2}}\s+(?:{_MONTHS})"
+    rf"|\d{{1,2}}[./-]\d{{1,2}}(?:[./-]\d{{2,4}})?)$",
+    re.IGNORECASE,
+)
+
+# часть строки похожа на имя исполнителя: «Я», «Иван», «Мария Петрова», «кто-то». Не больше двух слов:
+# три слова с заглавных — скорее всего начало фразы («Сдать Отчёт Ивану»), а не имя
+_OWNER = re.compile(r"^(?:[А-ЯЁA-Z][а-яёa-z]*(?:\s+[А-ЯЁA-Z][а-яёa-z]*)?|(?i:я|мы|он|она|они|кто-то))$")
 
 # разделители «кто — что — срок»
 _SEP = re.compile(r"\s+[—–-]\s+")
@@ -52,10 +67,17 @@ def _parse_line(text: str) -> tuple[str, str, str]:
     """«Кто — что — срок» → (кто, что, срок). Не разобралось — всё уходит в «что»."""
     parts = [p.strip(" .,:") for p in _SEP.split(text) if p.strip(" .,:")]
     if len(parts) >= 3 and _OWNER.match(parts[0]):
-        due = parts[-1] if _DUE.search(f" {parts[-1]}") else ""
+        # третья часть формата и есть срок: с предлогом («до пятницы») или сама по себе («завтра»)
+        due = parts[-1] if _DUE.search(f" {parts[-1]}") or _WHEN.match(parts[-1]) else ""
         body = " — ".join(parts[1:-1] if due else parts[1:])
         return parts[0], body, due
     if len(parts) == 2 and _OWNER.match(parts[0]):
+        match = _DUE.search(parts[1])
+        if match and not _DUE.search(parts[0]):
+            head = parts[1][: match.start()].strip(" ,—–-")
+            if head:
+                return parts[0], head, parts[1][match.start() :].strip(" ,.")  # «Иван — подготовить стенды до пятницы»
+            return parts[0], "", parts[1]  # «Иван — до пятницы»: срока без текста задачи не бывает
         return parts[0], parts[1], ""
     due = ""
     body = text.strip()
@@ -83,7 +105,7 @@ def extract(summary: str) -> list[ActionItem]:
             continue
         done = bool(_DONE_BOX.match(line))
         owner, body, due = _parse_line(bullet.group(1))
-        if body:
+        if body and body.strip("—–- \t"):  # «— —» — пустая строка, а не задача
             items.append(ActionItem(body, owner, due, done, number))
     return items
 
@@ -97,9 +119,13 @@ def toggle(summary: str, index: int) -> str:
     lines = summary.splitlines()
     line = lines[target.line]
     if _DONE_BOX.match(line):
-        lines[target.line] = re.sub(r"^(\s*[-*+]\s*)\[[xX]\]\s*", r"\1", line)
+        lines[target.line] = re.sub(r"^(\s*(?:[-*+]|\d+[.)])\s*)\[[xX]\]\s*", r"\1", line)
     else:
-        lines[target.line] = re.sub(r"^(\s*[-*+]\s*)", r"\1[x] ", line)
+        boxed = _ANY_BOX.match(line)  # «[ ]» уже стоит — только меняем крестик, не добавляя второй чекбокс
+        if boxed:
+            lines[target.line] = re.sub(r"^(\s*(?:[-*+]|\d+[.)])\s*)\[[ xX]\]\s*", r"\1[x] ", line)
+        else:
+            lines[target.line] = re.sub(r"^(\s*(?:[-*+]|\d+[.)])\s*)", r"\1[x] ", line)
     return "\n".join(lines)
 
 

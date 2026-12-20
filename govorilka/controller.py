@@ -157,6 +157,9 @@ class Controller:
 
     def _schedule_update_check(self, delay_s: float) -> None:
         """Автопроверка: через несколько секунд после запуска и дальше раз в сутки. Из исходников не проверяем."""
+        old_timer, self._update_timer = self._update_timer, None
+        if old_timer is not None:
+            old_timer.cancel()  # иначе цепочки проверок копились бы: каждая новая оставляла бы старую жить
         if self._closing or not self.settings.check_updates or not version.is_release():
             return
         timer = threading.Timer(delay_s, self._auto_check)

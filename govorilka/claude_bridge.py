@@ -12,11 +12,12 @@ import sys
 from pathlib import Path
 
 IS_MAC = sys.platform == "darwin"
+IS_LINUX = sys.platform.startswith("linux")
 INSTALL_COMMAND = (
-    "curl -fsSL https://claude.ai/install.sh | bash" if IS_MAC else "irm https://claude.ai/install.ps1 | iex"
+    "irm https://claude.ai/install.ps1 | iex" if sys.platform == "win32" else "curl -fsSL https://claude.ai/install.sh | bash"
 )
 INSTALL_HINT = (
-    f"Claude Code (CLI) не найден. Установите его одной командой в {'Терминале' if IS_MAC else 'PowerShell'}:\n"
+    f"Claude Code (CLI) не найден. Установите его одной командой в {'PowerShell' if sys.platform == 'win32' else 'Терминале'}:\n"
     f"{INSTALL_COMMAND}\n\n"
     "Запрос с путём к транскрипту я скопировал в буфер обмена — его можно вставить в Claude вручную."
 )
@@ -45,9 +46,11 @@ def find_claude() -> Path | None:
 
 
 def _find_standalone_windows() -> Path | None:
-    native = Path.home() / ".local" / "bin" / "claude.exe"
-    if native.is_file():
-        return native
+    # свой установщик кладёт «claude» или «claude.exe» в ~/.local/bin; из GUI PATH урезан — глядим туда сами
+    for name in ("claude.exe", "claude"):
+        native = Path.home() / ".local" / "bin" / name
+        if native.is_file():
+            return native
     for name in ("claude.exe", "claude.cmd", "claude.ps1", "claude"):
         found = shutil.which(name)
         if not found:
@@ -152,6 +155,19 @@ def open_in_claude(transcript_file: Path, workdir: Path, prompt: str) -> None:
     if claude is None:
         raise ClaudeNotFoundError(INSTALL_HINT)
     workdir.mkdir(parents=True, exist_ok=True)
+    if IS_LINUX:
+        # Claude Code — консольная программа: открываем терминал, как на Mac
+        shell_command = build_shell_command(claude, workdir, prompt)
+        for terminal, args in (
+            ("x-terminal-emulator", ["-e", "sh", "-c", shell_command]),
+            ("gnome-terminal", ["--", "bash", "-c", shell_command]),
+            ("konsole", ["-e", "sh", "-c", shell_command]),
+            ("xterm", ["-e", "sh", "-c", shell_command]),
+        ):
+            if shutil.which(terminal):
+                subprocess.Popen([terminal, *args])
+                return
+        raise OSError("Не нашёл терминал (gnome-terminal, konsole, xterm) — без него Claude Code не запустить")
     if IS_MAC:
         script = build_applescript(build_shell_command(claude, workdir, prompt))
         try:

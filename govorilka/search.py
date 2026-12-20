@@ -18,7 +18,7 @@ _NOTE = re.compile(r"^_\[(\d{1,2}:\d{2}(?::\d{2})?)\]\s+(.*?)_$")
 _DATE = re.compile(r"^Дата:\s*(.+)$", re.MULTILINE)
 _HEADING = re.compile(r"^#\s+(.+)$", re.MULTILINE)
 _WORD = re.compile(r"[0-9a-zа-яё]+", re.IGNORECASE)
-_MARKUP = re.compile(r"[*_`#>\-•]+")
+_MARKUP = re.compile(r"[*_`#>•]+")  # дефисы внутри слов («по-моему») — не разметка
 
 # Русские окончания от длинных к коротким: обрезаем до основы, чтобы «встреча», «встречу»
 # и «встречами» сходились. Основа короче четырёх букв не остаётся: короткие слова ищем точно.
@@ -92,6 +92,7 @@ def line_matches(query: str, line: str) -> bool:
 
 
 def _plain(line: str) -> str:
+    line = re.sub(r"^\s*[-–—]\s+", "", line)  # маркер списка, но не дефис внутри «по-моему»
     return _MARKUP.sub("", line).strip()
 
 
@@ -135,24 +136,44 @@ def search(folder: Path | str, query: str, limit: int = MAX_RESULTS, speaker: st
     if root is None or not root.is_dir():
         return []
     speaker = speaker.strip().lower()
-    deadline = (now or datetime.now()) - timedelta(days=days) if days else None
+    if days == 1:
+        # «сегодня» — календарный день: вчерашний вечерний созвон в 1 утра уже не сегодня
+        deadline = (now or datetime.now()).replace(hour=0, minute=0, second=0, microsecond=0)
+    elif days:
+        deadline = (now or datetime.now()) - timedelta(days=days)
+    else:
+        deadline = None
     out: list[Match] = []
     for path in sorted(root.glob("*.md"), reverse=True):  # имя начинается с даты: новые созвоны выше
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        for match in _search_file(path, text, query, limit - len(out)):
-            if speaker and speaker not in match.speaker.lower():
+        for match in _search_file(path, text, query, limit - len(out)):  # общий лимит, а не на каждый файл
+            if speaker and not _speaker_hit(speaker, match.speaker):
                 continue
             if deadline is not None:
                 when = _parse_when(match.when)
                 if when is None or when < deadline:
                     continue
             out.append(match)
+            if len(out) >= limit:
+                break
         if len(out) >= limit:
             break
     return out
+
+
+def _speaker_hit(wanted: str, speaker: str) -> bool:
+    """Фильтр по участнику: «я» не должен попадать в «Мария», а «Собеседник» — в «Собеседник 1»."""
+    low = speaker.lower()
+    if wanted == low:
+        return True
+    match = re.search(rf"(?<![а-яёa-z]){re.escape(wanted)}", low)
+    if not match:
+        return False
+    # «Собеседник 1» — другой участник, а не «Собеседник»: цифра после имени не считается его продолжением
+    return not re.fullmatch(r"\s*\d+", low[match.end():])
 
 
 def _parse_when(when: str) -> datetime | None:

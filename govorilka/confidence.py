@@ -60,7 +60,7 @@ def align_tokens(raw: str, tokens: list[str] | tuple[str, ...] | None,
     per_word: dict[int, list[float]] = {i: [] for i in range(len(spans))}
     lowered = raw.lower()
     for token, logprob in zip(tokens, logprobs):
-        piece = token.strip("▁_ ").lower()
+        piece = token.strip("▁_ ").strip(".,!?;:()…«»\"' ").lower()
         if not piece:
             continue
         at = lowered.find(piece, cursor)
@@ -74,7 +74,7 @@ def align_tokens(raw: str, tokens: list[str] | tuple[str, ...] | None,
     scores: dict[int, float] = {}
     for i, probs in per_word.items():
         if probs:
-            scores[i] = math.exp(sum(probs) / len(probs))  # logprob → вероятность
+            scores[i] = min(1.0, math.exp(sum(probs) / len(probs)))  # logprob → вероятность (и не выше 1)
     return scores
 
 

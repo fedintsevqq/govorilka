@@ -29,10 +29,10 @@ CI на Linux, Mac и Windows ([tests.yml](../.github/workflows/tests.yml)) — 
 
 Снимки интерфейса для проверки глазами: `python tools/shots.py <папка> [dark|light]`. Иконки пересобираются командой `python tools/make_icons.py` (нужен Pillow).
 
-Сборка `.exe` и `.dmg` идёт в GitHub Actions ([release.yml](../.github/workflows/release.yml)). Каждый push в `main` собирает обе версии и проверяет их на реальной модели. Тег `v*` дополнительно публикует релиз:
+Сборка `.exe` и `.dmg` идёт в GitHub Actions ([release.yml](../.github/workflows/release.yml)). Каждый pull request в `main` собирает обе версии и проверяет их на реальной модели (то же самое можно запустить вручную). Тег `v*` дополнительно публикует релиз:
 
 ```bash
-git tag v0.3.0 && git push origin v0.3.0
+git tag v0.7.0 && git push origin v0.7.0
 ```
 
 Структура `govorilka/`:

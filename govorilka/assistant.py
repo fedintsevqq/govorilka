@@ -56,6 +56,12 @@ def is_question(text: str) -> bool:
     if clean.rstrip("»\"').").endswith("?"):
         return True
     words = [w.lower() for w in _WORD.findall(clean)]
+    # «Ага, давай», «Ну расскажи» — короткое согласие послушать: это приглашение говорить, а не болтовня;
+    # одних «да» и «ага» недостаточно (молчим), и «Давай до пятницы» — про срок, а не про рассказ
+    if 2 <= len(words) <= 3 and words[0] in {"ага", "да", "ну", "угу", "окей", "давай", "давайте"} and words[-1] in {
+        "давай", "давайте", "рассказывай", "расскажи", "расскажите", "объясняй", "объясни", "объясните",
+    }:
+        return True
     if len(words) < 3:
         return False
     head = " ".join(words[:3])
@@ -178,12 +184,15 @@ def stream_chat(
                                  "Укажите в настройках точный адрес API") from exc
         raise AssistantError(f"Провайдер ответил ошибкой {exc.code}: {detail}") from exc
     except OSError as exc:
+        if parts:  # ответ уже начал приходить: обрыв связи не должен стирать готовые фразы
+            return strip_thinking("".join(parts))
         raise AssistantError(f"Нет связи с {'моделью' if endpoint.is_local else 'провайдером'}: {exc}") from exc
     return strip_thinking("".join(parts))
 
 
 def strip_thinking(text: str) -> str:
-    return re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
+    # закрывающий тег может не прийти (ответ оборвали на середине размышлений) — вырезаем и недописанное
+    return re.sub(r"<think>.*?(?:</think>|$)", "", text, flags=re.DOTALL).strip()
 
 
 # ---------- запрос ----------

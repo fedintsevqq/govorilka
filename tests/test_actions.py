@@ -67,6 +67,18 @@ def test_toggle_inplace_keeps_count():
     assert len(updated) == 3 and updated[1].done and not updated[0].done
 
 
+def test_due_without_preposition_in_three_part_format():
+    items = actions.extract("### Задачи\n- Аня — прислать смету — завтра\n- Борис — отчёт — 25 декабря\n- Витя — сдать отчёт — в конце мая\n")
+    assert [(i.owner, i.text, i.due) for i in items] == [
+        ("Аня", "прислать смету", "завтра"),
+        ("Борис", "отчёт", "25 декабря"),
+        ("Витя", "сдать отчёт", "в конце мая"),
+    ]
+    # продолжение задачи третьей частью — это не срок
+    (item,) = actions.extract("### Задачи\n- Аня — презентация — и показать Ивану\n")
+    assert item.due == "" and item.text == "презентация — и показать Ивану"
+
+
 def test_to_markdown_exports_checklist():
     items = actions.extract(actions.toggle(GENERAL, 0))
     text = actions.to_markdown(items)

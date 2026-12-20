@@ -45,11 +45,15 @@ def asset_suffix(system: str | None = None, machine: str | None = None) -> str:
     system = system or sys.platform
     if system == "win32":
         return "windows-x64.exe"
+    if system.startswith("linux"):
+        return ""  # для Linux файлов в релизе нет: обновлять нечего, и это не ошибка
     machine = (machine or platform.machine()).lower()
     return "macos-apple-silicon.dmg" if machine in ("arm64", "aarch64") else "macos-intel.dmg"
 
 
 def pick_asset(assets: list[dict], suffix: str) -> dict | None:
+    if not suffix:  # пустой суффикс endswith() угоден всему: без него файл не подбираем
+        return None
     return next((a for a in assets if str(a.get("name", "")).endswith(suffix)), None)
 
 

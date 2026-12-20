@@ -21,16 +21,18 @@ _FILLERS = (
 )
 
 _NOISE_RE = re.compile(rf"(?<![\w-])(?:{'|'.join(map(re.escape, _NOISE))})(?![\w-])", re.IGNORECASE)
-_FILLERS_RE = re.compile(
-    rf"(?<![\w-])(?:{'|'.join(map(re.escape, sorted(_FILLERS, key=len, reverse=True)))})(?![\w-])",
-    re.IGNORECASE,
-)
+_FILLER_PATTERNS = [
+    re.escape(phrase) + (r"(?!\s+то\s+ни\s+(?:было|стало))" if phrase == "как бы" else "")
+    # «как бы то ни было» — цельный оборот, а не запинка «как бы»: его не убираем
+    for phrase in sorted(_FILLERS, key=len, reverse=True)
+]
+_FILLERS_RE = re.compile(rf"(?<![\w-])(?:{'|'.join(_FILLER_PATTERNS)})(?![\w-])", re.IGNORECASE)
 
 _ONES = {
     "один": 1, "одна": 1, "одно": 1, "два": 2, "две": 2, "три": 3, "четыре": 4, "пять": 5,
     "шесть": 6, "семь": 7, "восемь": 8, "девять": 9, "десять": 10, "одиннадцать": 11,
     "двенадцать": 12, "тринадцать": 13, "четырнадцать": 14, "пятнадцать": 15, "шестнадцать": 16,
-    "семнадцать": 17, "восемнадцать": 18, "девятнадцать": 19,
+    "семнадцать": 17, "восемнадцать": 18, "девятнадцать": 19, "ноль": 0, "нуля": 0,
 }
 _TENS = {"двадцать": 20, "тридцать": 30, "сорок": 40, "пятьдесят": 50, "шестьдесят": 60,
          "семьдесят": 70, "восемьдесят": 80, "девяносто": 90}
@@ -39,6 +41,17 @@ _HUNDREDS = {"сто": 100, "двести": 200, "триста": 300, "четы�
 _SCALES = {"тысяча": 1000, "тысячи": 1000, "тысяч": 1000,
            "миллион": 10**6, "миллиона": 10**6, "миллионов": 10**6}
 _NUMBER_WORDS = {**_ONES, **_TENS, **_HUNDREDS, **_SCALES}
+# «один» бывает не числом, а местоимением («один на один», «я один дома»): рядом с этими словами цифру не ставим
+_NOT_A_COUNT = {"на", "дома", "был", "была", "было", "были", "есть", "сам", "сама", "само", "сами",
+                "же", "бы", "и", "или", "не", "нет", "вот", "здесь", "там", "из", "без", "при"}
+_HALF_WORDS = {"полтора": 1.5, "полторы": 1.5, "полтораста": 150}
+# «два с половиной миллиона»: дробная часть числа словами после «с» (прилипает к предыдущему числу)
+_FRACTIONS = {"половиной": 0.5, "четвертью": 0.25, "третью": 1 / 3}
+# «две целых пять десятых» — смешанная дробь: целая часть, потом числитель и знаменатель
+_WHOLE_PARTS = {"целых", "целая", "целую", "целое"}
+_DENOMINATORS = {"десятых": 10, "десятые": 10, "десятая": 10,
+                 "сотых": 100, "сотые": 100, "сотая": 100,
+                 "тысячных": 1000, "тысячные": 1000, "тысячная": 1000}
 
 # Порядковые числительные — признаки дат и лет («двадцать шестой год» не трогаем).
 _ORD_STEMS = {
@@ -47,7 +60,8 @@ _ORD_STEMS = {
     "пятнадцат": 15, "шестнадцат": 16, "семнадцат": 17, "восемнадцат": 18, "девятнадцат": 19,
 }
 _ORD_TENS = {"двадцат": 20, "тридцат": 30}
-_ORD_RE = re.compile(rf"^(?:{'|'.join(sorted([*_ORD_STEMS, *_ORD_TENS], key=len, reverse=True))})\w*$")
+# «ё» в стемах («четвёрт») сравнивается с текстом, где «ё» уже заменена на «е»: иначе «четвёртый» не опознаётся
+_ORD_RE = re.compile(rf"^(?:{'|'.join(sorted((s.replace('ё', 'е') for s in [*_ORD_STEMS, *_ORD_TENS]), key=len, reverse=True))})\w*$")
 
 _MONTHS = ("января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа",
            "сентября", "октября", "ноября", "декабря")
@@ -62,6 +76,7 @@ def _day_value(word: str, word2: str | None = None) -> int | None:
         if low.startswith("трет"):  # третье, третьего
             return 3
         for stem, value in {**_ORD_TENS, **_ORD_STEMS}.items():
+            stem = stem.replace("ё", "е")  # «четвёртое» → «четвертое» сопоставляется со стемом «четвёрт»
             if low.startswith(stem) and len(low) - len(stem) <= 4:
                 return value
         return None
@@ -71,7 +86,8 @@ def _day_value(word: str, word2: str | None = None) -> int | None:
         return value if value and value <= 31 else None
     first, second = unit(word), unit(word2)
     if first in (20, 30) and second and second <= 9:
-        return first + second
+        value = first + second
+        return value if value <= 31 else None  # «тридцать второе марта» — не бывает
     return None
 
 
@@ -87,6 +103,8 @@ def dates(text: str) -> str:
             day = _day_value(parts[-2], parts[-1])  # «двадцать третье» — оба слова это день
             if day is not None:
                 prefix = ""
+            elif _day_value(parts[-2]) is not None and _day_value(parts[-1]) is not None:
+                return match.group(0)  # «тридцать второе марта» — такого дня не бывает, слова не трогаем
             else:
                 day, prefix = _day_value(parts[-1]), " ".join(parts[:-1]) + " "
         if day is None:
@@ -96,6 +114,30 @@ def dates(text: str) -> str:
     return _DATE_RE.sub(fix, text)
 
 
+def _mixed_fraction(tokens: list[re.Match], text: str, start: int) -> tuple[int, float] | None:
+    """«пять десятых» после «целых»: (конец+1, доля). Не дробь — None, и число остаётся как было."""
+    total, end = 0.0, start
+    if text[tokens[start - 1].end(): tokens[start].start()].strip():
+        return None  # «целых, пять» — это не дробь
+    while end < len(tokens):
+        word = tokens[end].group(0).lower().replace("ё", "е")
+        value = _NUMBER_WORDS.get(word)
+        if value is None or value >= 1000:
+            break
+        if end > start and text[tokens[end - 1].end(): tokens[end].start()].strip():
+            break
+        total += value
+        end += 1
+    if end == start or end >= len(tokens):
+        return None
+    if text[tokens[end - 1].end(): tokens[end].start()].strip():
+        return None
+    denom = _DENOMINATORS.get(tokens[end].group(0).lower().replace("ё", "е"))
+    if denom is None:
+        return None
+    return end + 1, total / denom
+
+
 def numbers(text: str) -> str:
     """«пять процентов» → «5%», «сто двадцать три» → «123». Годы («двадцать шестой») остаются словами."""
     tokens = list(re.finditer(r"[а-яёa-z]+", text, re.IGNORECASE))
@@ -103,17 +145,29 @@ def numbers(text: str) -> str:
     index = 0
     while index < len(tokens):
         low = tokens[index].group(0).lower().replace("ё", "е")
-        if low not in _NUMBER_WORDS:
+        if low not in _NUMBER_WORDS and low not in _HALF_WORDS:
             index += 1
             continue
         end, total, current = index, 0, 0
         while end < len(tokens):
             word = tokens[end].group(0).lower().replace("ё", "е")
-            value = _NUMBER_WORDS.get(word)
-            if value is None:
-                break
+            value = _NUMBER_WORDS.get(word, _HALF_WORDS.get(word))
             if end > index and text[tokens[end - 1].end(): tokens[end].start()].strip():
                 break  # «двадцать, три» — два числа, а не одно
+            if word == "с" and end > index and end + 1 < len(tokens) and not text[tokens[end].end(): tokens[end + 1].start()].strip():
+                # «два с половиной», «три с четвертью миллиона»: дробная часть прилипает к числу
+                tail = tokens[end + 1].group(0).lower().replace("ё", "е")
+                if tail in _FRACTIONS:
+                    current += _FRACTIONS[tail]
+                    end += 2
+                    continue
+                if tail == "двумя" and end + 2 < len(tokens) and tokens[end + 2].group(0).lower().replace("ё", "е") == "третями" \
+                        and not text[tokens[end + 1].end(): tokens[end + 2].start()].strip():
+                    current += 2 / 3
+                    end += 3
+                    continue
+            if value is None or (value == 1.5 and end > index):
+                break
             if value >= 1000:
                 total += max(current, 1) * value
                 current = 0
@@ -124,11 +178,26 @@ def numbers(text: str) -> str:
         if next_word and _ORD_RE.match(next_word):  # «двадцать шестой год» — это год, не число
             index = end
             continue
-        runs.append((tokens[index].start(), tokens[end - 1].end(), total + current))
+        value = total + current
+        prev_word = tokens[index - 1].group(0).lower().replace("ё", "е") if index else ""
+        if value == 1 and low in {"один", "одна", "одно", "одни"} and (
+            prev_word in {"ни", "не"}  # «ни один человек», «не один день» — местоимение, а не счёт
+            or not next_word or next_word in _NOT_A_COUNT
+        ):
+            index = end  # «один на один», «я один дома» — это местоимение, а не счёт
+            continue
+        start_token = tokens[index].start()
+        if next_word in _WHOLE_PARTS and end + 1 < len(tokens):
+            mixed = _mixed_fraction(tokens, text, end + 1)
+            if mixed is not None:
+                tail_end, fraction = mixed
+                value, end = value + fraction, tail_end
+        runs.append((start_token, tokens[end - 1].end(), value))
         index = end
     result = text
     for start, end, value in reversed(runs):
-        result = result[:start] + str(value) + result[end:]
+        digit = str(int(value)) if float(value).is_integer() else str(value).replace(".", ",")
+        result = result[:start] + digit + result[end:]
     return re.sub(r"(\d+)\s+(?:процент[ао]в?|%)", r"\1%", result)
 
 

@@ -16,7 +16,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-from govorilka.names import suggest_names
+from govorilka.names import assign_participants, suggest_names
 from govorilka.speakers import Diarizer, Sample, cluster_centroids, cluster_samples
 from govorilka.transcript import Transcript, Utterance
 from govorilka.voices import VoiceBook
@@ -86,6 +86,8 @@ def refine_transcript(
     recognized = _recognize(centroids, voicebook, names)
     heard = suggest_names(relabeled, set(diarizers), names)  # безымянных называем по разговору
     names |= heard
+    # кто остался без имени — имена участников из настроек по порядку появления голосов
+    names |= assign_participants(relabeled, set(diarizers), names, transcript.names)
     final = [replace(u, speaker=names[u.voice_id]) if u.voice_id in names else u for u in relabeled]
     changed = sum(1 for a, b in zip(items, final) if (a.speaker, a.voice_id) != (b.speaker, b.voice_id))
 

@@ -223,7 +223,12 @@ def fit(model: LlmModel, ram_gb: float) -> tuple[str, str]:
 
 def engine_build() -> EngineBuild | None:
     machine = platform.machine().lower()
-    arch = "arm64" if machine in ("arm64", "aarch64") else "x64"
+    if machine in ("arm64", "aarch64"):
+        arch = "arm64"
+    elif machine in ("x86_64", "amd64", "x64"):
+        arch = "x64"
+    else:  # незнакомая архитектура (riscv64, ppc64le, i686…): x64-движок на ней не запустится
+        return None
     return ENGINES.get((sys.platform, arch))
 
 
@@ -469,6 +474,9 @@ def _install_engine(build: EngineBuild, on_status: Callable[[str], None], cancel
         staging = work / "unpacked"
         if build.asset.endswith(".zip"):
             with zipfile.ZipFile(archive) as bundle:
+                names = bundle.namelist()
+                if any(name.startswith("/") or "\\" in name or ".." in Path(name).parts for name in names):
+                    raise SummaryError("Подозрительный архив движка") from None
                 bundle.extractall(staging)
         else:
             with tarfile.open(archive) as bundle:
@@ -562,6 +570,20 @@ def stop_all() -> None:
 atexit.register(stop_all)
 
 
+def _kill_with_parent_posix() -> None:
+    """Linux: при смерти Говорилки ядро само пошлёт llama-server SIGTERM (PR_SET_PDEATHSIG).
+
+    Вызывается в дочернем процессе до exec: гигабайты модели не останутся висеть после падения приложения.
+    """
+    try:
+        import ctypes
+
+        libc = ctypes.CDLL("libc.so.6", use_errno=True)
+        libc.prctl(1, 15)  # PR_SET_PDEATHSIG=SIGTERM
+    except Exception:  # noqa: BLE001 — обычный выход всё равно гасит сервер через atexit
+        pass
+
+
 def _kill_with_parent(process: subprocess.Popen) -> None:
     """Windows: процесс в «задании», которое закрывается вместе с Говорилкой, даже если она упала. Иначе модель
     осталась бы в памяти, а файл модели — занят (не удалить)."""
@@ -628,6 +650,7 @@ class LlamaServer:
             "--no-webui", "--api-key", self.api_key, *gpu_layers,
         ]
         flags = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW: без чёрного окна консоли
+        preexec = _kill_with_parent_posix if sys.platform.startswith("linux") else None
         # журнал движка — в файл: канал, который никто не читает, переполнился бы, и движок встал бы
         self._log_path = LLM_DIR / "llama-server.log"
         self._log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -635,7 +658,7 @@ class LlamaServer:
         try:
             self._process = subprocess.Popen(  # noqa: S603 — программа и модель скачаны нами и сверены по SHA-256
                 command, stdin=subprocess.DEVNULL, stdout=log_file, stderr=subprocess.STDOUT,
-                creationflags=flags, cwd=str(engine.parent),
+                creationflags=flags, cwd=str(engine.parent), preexec_fn=preexec,
             )
         finally:
             log_file.close()  # у процесса своя копия
@@ -681,9 +704,12 @@ class LlamaServer:
         try:
             with net.local_opener().open(request, timeout=1800) as response:  # свой процесс на 127.0.0.1
                 data = json.loads(response.read().decode("utf-8"))
+            answer = str(data["choices"][0]["message"]["content"])
         except OSError as exc:
             raise SummaryError(f"Движок итогов не ответил: {exc}") from exc
-        return clean_answer(str(data["choices"][0]["message"]["content"]))
+        except (ValueError, KeyError, IndexError) as exc:
+            raise SummaryError("Движок итогов ответил непонятным ответом: попробуйте ещё раз") from exc
+        return clean_answer(answer)
 
     def stop(self) -> None:
         with _RUNNING_LOCK:
@@ -754,7 +780,7 @@ def template_format(template: str) -> str:
 
 def clean_answer(text: str) -> str:
     """Убирает рассуждения моделей (<think>…</think>) и лишние пустые строки."""
-    text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
+    text = re.sub(r"<think>.*?(?:</think>|$)", "", text, flags=re.DOTALL)  # недописанные размышления тоже вырезаем
     # раздел, в котором модель написала «Нет» или «—», не показываем: пустой раздел только мешает
     text = re.sub(r"(?m)^#{2,4} [^\n]+\n\s*(?:нет|—|-|не указано)\.?\s*(?=\n#|\Z)", "", text, flags=re.IGNORECASE)
     return re.sub(r"\n{3,}", "\n\n", text).strip()
