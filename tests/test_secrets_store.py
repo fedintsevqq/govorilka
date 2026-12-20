@@ -34,12 +34,14 @@ def test_windows_failure_names_the_code(monkeypatch):
 
 def test_linux_get_strips_trailing_newline(monkeypatch):
     # secret-tool печатает секрет с переводом строки; с ним ключ не годится в заголовок HTTP
+    monkeypatch.setattr(sys, "platform", "linux")  # путь хранилища не зависит от машины прогона
     monkeypatch.setattr(secrets_store, "_linux_tool", lambda args, value=None: subprocess.CompletedProcess(
         args, 0, stdout="sk-12345\n", stderr=""))
     assert secrets_store.get_secret("key") == "sk-12345"
 
 
 def test_linux_get_without_secret_is_empty(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(secrets_store, "_linux_tool", lambda args, value=None: subprocess.CompletedProcess(
         args, 1, stdout="", stderr="нет такого"))
     assert secrets_store.get_secret("key") == ""
@@ -61,6 +63,7 @@ def test_missing_store_is_not_an_error_with_traceback(monkeypatch, caplog):
     def missing(args, value=None):
         raise secrets_store.SecretError("Хранилище паролей: установите libsecret (команда secret-tool)")
 
+    monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(secrets_store, "_linux_tool", missing)
     with caplog.at_level("INFO"):
         assert secrets_store.get_secret("key") == ""
