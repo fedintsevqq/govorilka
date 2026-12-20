@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from govorilka.transcript import AutoSaver, Transcript, Utterance, format_offset, safe_filename
+from govorilka.transcript import SOURCE_MARK, AutoSaver, Transcript, Utterance, format_offset, safe_filename
 
 
 def make() -> Transcript:
@@ -43,3 +43,54 @@ def test_autosaver_writes_file(tmp_path):
     t.add(Utterance("Я", 0, "тест"))
     path = saver.save()
     assert path is not None and path.read_text(encoding="utf-8") == t.to_markdown()
+
+
+def test_aliases_follow_the_person_when_voices_are_recounted():
+    # после пересчёта голосов номер мог смениться: имя должно уехать за человеком, а не за номером
+    from govorilka.transcript import Transcript
+
+    transcript = Transcript(datetime(2026, 5, 1, 12, 0), "Созвон")
+    transcript.add(Utterance("Собеседник 1", 1.0, "привет", 2.0, "system", "Собеседник 1"))
+    transcript.add(Utterance("Собеседник 1", 5.0, "как дела", 6.0, "system", "Собеседник 1"))
+    assert transcript.rename_voice("Собеседник 1", "Марина") == 2
+    assert transcript.rename_voice("Собеседник 9", "Пётр") == 0  # голоса уже нет: чужое имя не заводим
+    assert {u.speaker for u in transcript.utterances} == {"Марина"}
+    moved = transcript.relabel("system", {1.0: "Собеседник 2", 5.0: "Собеседник 2"})
+    assert moved == 2
+    assert {u.speaker for u in transcript.utterances} == {"Марина"}  # имя перешло на новый номер
+
+
+def test_two_records_in_the_same_minute_get_different_files(tmp_path):
+    from govorilka.transcript import AutoSaver, Transcript
+
+    moment = datetime(2026, 5, 1, 12, 0)
+    first = AutoSaver(Transcript(moment, "Созвон"), tmp_path)
+    first.save()
+    second = AutoSaver(Transcript(moment, "Созвон"), tmp_path)
+    second.save()
+    assert first.path != second.path
+    assert second.path.name.endswith("_2.md")
+    assert len(list(tmp_path.glob("*.md"))) == 2
+
+
+def test_save_reports_a_problem_once_and_then_recovery(tmp_path, monkeypatch):
+    # диск переполнен: человек узнаёт об этом один раз, а не на каждой реплике
+    from govorilka.transcript import AutoSaver, Transcript
+
+    states = []
+    saver = AutoSaver(Transcript(datetime(2026, 5, 1, 12, 0), "Созвон"), tmp_path, states.append)
+    saver.transcript.add(Utterance("Я", 1.0, "фраза", 2.0, "mic", "Я"))
+    monkeypatch.setattr("govorilka.transcript.write_atomic", lambda path, text: (_ for _ in ()).throw(OSError("нет места")))
+    assert saver.save() is None and states and states[-1] == "нет места"
+    assert saver.save() is None and len(states) == 1  # второй раз не повторяем
+    monkeypatch.setattr("govorilka.transcript.write_atomic", lambda path, text: path.write_text(text, encoding="utf-8"))
+    assert saver.save() == saver.path and states[-1] is None  # сохранение снова работает
+
+
+def test_marks_are_written_into_the_file():
+    from govorilka.transcript import Transcript
+
+    transcript = Transcript(datetime(2026, 5, 1, 12, 0), "Созвон")
+    transcript.add(Utterance("", 5.0, "важное место", 5.0, SOURCE_MARK))
+    markdown = transcript.to_markdown()
+    assert "★" in markdown and "важное место" in markdown.lower()
