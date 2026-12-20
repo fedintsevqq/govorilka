@@ -853,15 +853,29 @@ def safe_markdown(text: str) -> str:
     return re.sub(r"(?i)\b(?:https?|file|ftp)://", "", text)  # голые адреса Markdown тоже делает ссылками
 
 
+def _split_long_line(line: str, limit: int) -> list[str]:
+    """Реплика длиннее куска (монолог без точек): режем по словам, а не посреди слова."""
+    pieces = []
+    while len(line) > limit:
+        cut = line.rfind(" ", 0, limit)
+        if cut <= 0:  # слов нет вовсе: режем по знаку
+            cut = limit
+        pieces.append(line[:cut])
+        line = line[cut:].lstrip()
+    pieces.append(line)
+    return pieces
+
+
 def split_transcript(text: str, limit: int = CHUNK_CHARS) -> list[str]:
-    """Длинный разговор — на куски по строкам: реплика не разрывается."""
+    """Длинный разговор — на куски по строкам: реплика не разрывается, если только она сама не длиннее куска."""
     chunks, current, size = [], [], 0
     for line in text.splitlines():
-        if size + len(line) > limit and current:
-            chunks.append("\n".join(current))
-            current, size = [], 0
-        current.append(line)
-        size += len(line) + 1
+        for piece in _split_long_line(line, limit):
+            if size + len(piece) > limit and current:
+                chunks.append("\n".join(current))
+                current, size = [], 0
+            current.append(piece)
+            size += len(piece) + 1
     if current:
         chunks.append("\n".join(current))
     return chunks
