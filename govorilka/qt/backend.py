@@ -1279,31 +1279,44 @@ class Backend(QObject):
     @Slot("QVariantMap", result=str)
     def saveEvent(self, data) -> str:  # noqa: N802
         """Сохранить встречу из окна редактора. Пустая строка — всё хорошо, иначе текст для человека."""
-        data = dict(data)
         try:
+            data = dict(data)
             event = parse_fields(data)
         except ValueError as exc:
             return str(exc)
+        except Exception:  # noqa: BLE001 — окно не должно молчать при странных данных
+            log.exception("Встречу не разобрали")
+            return "Не получилось прочитать встречу. Закройте окно и попробуйте ещё раз"
         old = self._calendar.get(event.uid) if data.get("uid") else None
         if old is not None and not str(data.get("source") or ""):
             # окно не спрашивает, откуда встреча: сохраняем её календарь и адрес на сервере
             event.source, event.calendar, event.href = old.source, old.calendar, old.href
         try:
             self._calendar.upsert(event)
-        except OSError as exc:
-            return f"Не получилось сохранить встречу: {exc}"
+        except OSError:
+            return "Не получилось сохранить встречу: проверьте место на диске и права на папку данных"
         self.calendarChanged.emit()
         if event.source.startswith("caldav") and event.href:
             self._caldav_send(event, "put")  # правка уходит на сервер фоном
         return ""
 
-    @Slot(str)
-    def removeEvent(self, uid: str) -> None:  # noqa: N802
+    @Slot(str, result=bool)
+    def removeEvent(self, uid: str) -> bool:  # noqa: N802
+        """True — встреча удалена. При сбое записи окно остаётся открытым и объясняет причину."""
         event = self._calendar.get(uid)
-        if event is not None and self._calendar.delete(uid):
-            self.calendarChanged.emit()
-            if event.source.startswith("caldav") and event.href:
-                self._caldav_send(event, "delete")
+        if event is None:
+            return False
+        try:
+            deleted = self._calendar.delete(uid)
+        except OSError:
+            self.toast.emit("Не получилось удалить встречу: проверьте место на диске и права на папку данных", "error")
+            return False
+        if not deleted:
+            return False
+        self.calendarChanged.emit()
+        if event.source.startswith("caldav") and event.href:
+            self._caldav_send(event, "delete")
+        return True
 
     feedsChanged = Signal()
 
@@ -1321,7 +1334,11 @@ class Backend(QObject):
         if url in self._feed_urls:
             return "Эта ссылка уже подключена"
         self._feed_urls.append(url)
-        icalfeed.save_feeds(self._feeds_path, self._feed_urls)
+        try:
+            icalfeed.save_feeds(self._feeds_path, self._feed_urls)
+        except OSError:  # ссылка в памяти без записи на диск — откатываем, иначе после перезапуска она «пропадёт»
+            self._feed_urls.remove(url)
+            return "Не получилось сохранить ссылку: проверьте место на диске и права на папку данных"
         self.feedsChanged.emit()
         self._feed_first.add(url)
         self._load_feed(url)
@@ -1332,13 +1349,19 @@ class Backend(QObject):
         if url not in self._feed_urls:
             return
         self._feed_urls.remove(url)
-        icalfeed.save_feeds(self._feeds_path, self._feed_urls)
+        try:
+            icalfeed.save_feeds(self._feeds_path, self._feed_urls)
+        except OSError:  # не записалось — возвращаем ссылку на место и честно говорим об этом
+            self._feed_urls.append(url)
+            self.toast.emit("Не получилось отключить календарь: проверьте место на диске и права на папку данных", "error")
+            return
         self._feed_first.discard(url)
         self._calendar.replace_calendar(url, [])  # его встречи больше не наши
         self.feedsChanged.emit()
         self.calendarChanged.emit()
 
     @Slot()
+    @safe_slot
     def refreshFeeds(self) -> None:  # noqa: N802
         self._refresh_feeds()
 
@@ -1375,7 +1398,10 @@ class Backend(QObject):
             if error:
                 # первая загрузка не вышла — ссылку убираем, человек видит причину
                 self._feed_urls.remove(url)
-                icalfeed.save_feeds(self._feeds_path, self._feed_urls)
+                try:
+                    icalfeed.save_feeds(self._feeds_path, self._feed_urls)
+                except OSError:
+                    log.warning("Ссылку %s не удалось убрать из файла после сбоя загрузки", url)
                 self.feedsChanged.emit()
                 self.toast.emit(error, "error")
             else:
@@ -1400,8 +1426,10 @@ class Backend(QObject):
         return [entry for entry in raw if isinstance(entry, dict) and isinstance(entry.get("url"), str)]
 
     def _save_caldav_entries(self) -> None:
+        # снимок — под замком: список мог измениться из главного потока, пока фоновый поток писал
         with self._caldav_lock:
-            write_atomic(self._caldav_path, json.dumps(self._caldav, ensure_ascii=False, indent=1))
+            text = json.dumps(list(self._caldav), ensure_ascii=False, indent=1)
+        write_atomic(self._caldav_path, text)
 
     @Slot(str, str, str, result=str)
     def addCaldav(self, url: str, user: str, password: str) -> str:  # noqa: N802
@@ -1420,8 +1448,15 @@ class Backend(QObject):
         except Exception as exc:  # noqa: BLE001 — хранилище может быть недоступно, говорим об этом по-человечески
             return f"Не получилось сохранить пароль в хранилище системы: {exc}"
         entry = {"url": url, "user": user.strip(), "collections": []}
-        self._caldav.append(entry)
-        self._save_caldav_entries()
+        with self._caldav_lock:
+            self._caldav.append(entry)
+        try:
+            self._save_caldav_entries()
+        except OSError:  # не записалось на диск — откатываем всё, включая пароль
+            with self._caldav_lock:
+                self._caldav.remove(entry)
+            secrets_store.delete_secret(f"caldav:{url}")
+            return "Не получилось сохранить подключение: проверьте место на диске и права на папку данных"
         self.caldavChanged.emit()
         self._caldav_first.add(url)
         self._load_caldav(entry)
@@ -1429,14 +1464,29 @@ class Backend(QObject):
 
     @Slot(str)
     def removeCaldav(self, url: str) -> None:  # noqa: N802
-        entry = next((item for item in self._caldav if item["url"] == url), None)
-        if entry is None:
+        with self._caldav_lock:
+            index = next((i for i, item in enumerate(self._caldav) if item["url"] == url), None)
+            if index is None:
+                return
+            entry = self._caldav.pop(index)
+        try:
+            self._save_caldav_entries()
+        except OSError:  # файл не записался — возвращаем подключение на место
+            with self._caldav_lock:
+                self._caldav.insert(index, entry)
+            self.toast.emit("Не получилось отключить календарь: проверьте место на диске и права на папку данных", "error")
             return
-        self._caldav.remove(entry)
-        self._save_caldav_entries()
         secrets_store.delete_secret(f"caldav:{url}")
-        for collection in entry.get("collections", []):
-            self._calendar.replace_calendar(f"caldav:{collection.get('url', '')}", [])
+        # убираем встречи этого подключения: по известным коллекциям и вообще по его адресам —
+        # коллекции могли не успеть записаться, и тогда встречи остались бы призраками
+        base = url.rstrip("/")
+        calendars = {f"caldav:{item.get('url', '')}" for item in entry.get("collections", [])}
+        for event in self._calendar.events():
+            collection = event.calendar.removeprefix("caldav:")
+            if event.calendar.startswith("caldav:") and (collection == base or collection.startswith(base + "/")):
+                calendars.add(event.calendar)
+        for calendar in calendars:
+            self._calendar.replace_calendar(calendar, [])
         self.caldavChanged.emit()
         self.calendarChanged.emit()
 
@@ -1503,10 +1553,12 @@ class Backend(QObject):
                 else:
                     caldav.delete_event(event, entry["user"], password)
             except ValueError as exc:
-                self._caldav_note_in.emit(f"Правка не ушла в календарь: {exc}")
+                self._caldav_note_in.emit("Правка не ушла в календарь: " + str(exc) if method == "put"
+                                          else "Удаление не ушло в календарь: " + str(exc))
             except Exception as exc:  # noqa: BLE001
                 log.warning("CalDAV отправка не удалась: %s", exc)
-                self._caldav_note_in.emit("Правка не ушла в календарь: сервер не ответил")
+                self._caldav_note_in.emit("Правка не ушла в календарь: сервер не ответил" if method == "put"
+                                          else "Удаление не ушло в календарь: сервер не ответил")
 
         threading.Thread(target=work, name="caldav-send", daemon=True).start()
 
@@ -1549,7 +1601,13 @@ class Backend(QObject):
     @safe_slot
     def openCallFile(self, file: str) -> None:  # noqa: N802
         """Клик по строке поиска: открыть файл этого созвона."""
-        if not self.controller.open_call(file):
+        try:
+            found = self.controller.open_call(file)
+        except Exception:  # noqa: BLE001 — программа по умолчанию могла не запуститься (нет xdg-open и т.п.)
+            log.exception("Файл созвона не открылся")
+            self.toast.emit("Не получилось открыть файл созвона", "error")
+            return
+        if not found:
             self.toast.emit("Файл созвона не нашёлся", "error")
 
     @Slot(int, int, int, int)

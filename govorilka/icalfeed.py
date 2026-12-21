@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 from govorilka import net
 from govorilka.eventcal import CalEvent
+from govorilka.transcript import write_atomic
 
 log = logging.getLogger(__name__)
 
@@ -53,7 +54,8 @@ def load_feeds(path: Path) -> list[str]:
 
 
 def save_feeds(path: Path, urls: list[str]) -> None:
-    path.write_text(json.dumps(urls, ensure_ascii=False, indent=1), encoding="utf-8")
+    """Через временный файл и с созданием папки: обычная запись могла оставить половину при сбое."""
+    write_atomic(path, json.dumps(urls, ensure_ascii=False, indent=1))
 
 
 def _unfold(text: str) -> list[str]:

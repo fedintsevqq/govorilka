@@ -62,6 +62,7 @@ Popup {
     anchors.centerIn: parent
     width: 460
     modal: true
+    closePolicy: Popup.CloseOnEscape   // клик мимо окна не должен терять только что введённое
     focus: true
     padding: 0
     Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, Theme.dark ? 0.5 : 0.22) }
@@ -228,9 +229,8 @@ Popup {
                     anchors.fill: parent
                     cursorShape: Qt.PointingHandCursor
                     onClicked: {
-                        if (ev)
-                            backend.removeEvent(ev.uid)
-                        sheet.close()
+                        if (ev && backend.removeEvent(ev.uid))   // не вышло — окно остаётся и показывает причину
+                            sheet.close()
                     }
                 }
             }

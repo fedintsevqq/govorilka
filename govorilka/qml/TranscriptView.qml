@@ -83,7 +83,7 @@ Item {
     Connections {   // лента начата заново (новая запись, другой файл): старое выделение не к чему привязать
         target: root.model
         ignoreUnknownSignals: true
-        function onModelReset() { root.clearSelection() }
+        function onModelReset() { root.clearSelection(); suggestPopup.visible = false }   // подсказка про старое слово иначе применится не туда
     }
 
     function initials(name) {

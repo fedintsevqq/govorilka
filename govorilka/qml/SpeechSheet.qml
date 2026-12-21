@@ -21,6 +21,7 @@ Popup {
     anchors.centerIn: parent
     width: 520
     modal: true
+    closePolicy: Popup.CloseOnEscape   // клик мимо окна не должен терять только что введённое
     focus: true
     padding: 0
     Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, Theme.dark ? 0.5 : 0.22) }

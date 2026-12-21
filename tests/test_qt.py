@@ -111,6 +111,106 @@ def test_calendar_feed_first_failure_removes_the_link_and_says_why(backend, qapp
     assert toasts and "нет сети" in toasts[-1][0]
 
 
+def test_calendar_feed_link_rolls_back_when_saving_fails(backend, monkeypatch):
+    # диск отказал при записи списка ссылок: обещание «подключено» нельзя оставлять только в памяти —
+    # после перезапуска ссылка «потерялась» бы молча
+    from govorilka import icalfeed
+
+    def no_space(path, urls):
+        raise OSError("нет места")
+
+    monkeypatch.setattr(icalfeed, "save_feeds", no_space)
+    error = backend.addCalendarFeed("https://cal.example/feed.ics")
+    assert "Не получилось сохранить ссылку" in error
+    assert backend.calendarFeeds == []
+
+
+def test_remove_calendar_feed_keeps_link_when_saving_fails(backend, qapp, monkeypatch):
+    from govorilka import icalfeed
+
+    monkeypatch.setattr(icalfeed, "fetch", lambda url, timeout=0, opener=None: "BEGIN:VCALENDAR\nEND:VCALENDAR")
+    assert backend.addCalendarFeed("https://cal.example/feed.ics") == ""
+    assert pump(qapp, lambda: backend.calendarFeeds == ["https://cal.example/feed.ics"])
+    toasts: list[tuple[str, str]] = []
+    backend.toast.connect(lambda text, kind: toasts.append((text, kind)))
+
+    def no_space(path, urls):
+        raise OSError("нет места")
+
+    monkeypatch.setattr(icalfeed, "save_feeds", no_space)
+    backend.removeCalendarFeed("https://cal.example/feed.ics")
+    assert backend.calendarFeeds == ["https://cal.example/feed.ics"]  # отключение не записалось — ссылка на месте
+    assert toasts and "Не получилось отключить" in toasts[-1][0]
+
+
+def test_remove_event_says_so_when_saving_fails(backend, monkeypatch):
+    assert backend.saveEvent({"title": "Планёрка", "date": "21.12.2026", "startTime": "15:00", "endTime": "16:00"}) == ""
+    uid = backend.calendarEvents[0]["uid"]
+    toasts: list[tuple[str, str]] = []
+    backend.toast.connect(lambda text, kind: toasts.append((text, kind)))
+
+    def no_space(uid):
+        raise OSError("нет места")
+
+    monkeypatch.setattr(backend._calendar, "delete", no_space)
+    assert backend.removeEvent(uid) is False  # окно редактора по False останется открытым
+    assert [event["uid"] for event in backend.calendarEvents] == [uid]
+    assert toasts and "Не получилось удалить встречу" in toasts[-1][0]
+
+
+def test_add_caldav_rolls_back_when_saving_connection_fails(backend, monkeypatch):
+    from govorilka import secrets_store
+
+    monkeypatch.setattr(secrets_store, "set_secret", lambda name, value: None)
+    deleted: list[str] = []
+    monkeypatch.setattr(secrets_store, "delete_secret", lambda name: deleted.append(name))
+
+    def no_space():
+        raise OSError("нет места")
+
+    monkeypatch.setattr(backend, "_save_caldav_entries", no_space)
+    error = backend.addCaldav("https://dav.example", "u@example.com", "pw")
+    assert "Не получилось сохранить подключение" in error
+    assert backend.caldavList == []
+    assert deleted == ["caldav:https://dav.example"]  # пароль тоже откатили
+
+
+def test_remove_caldav_cleans_events_even_without_saved_collections(backend, monkeypatch):
+    # коллекции не успели записаться (сбой после загрузки) — при отключении встречи не должны остаться призраками
+    from govorilka import secrets_store
+    from govorilka.eventcal import CalEvent
+
+    monkeypatch.setattr(secrets_store, "delete_secret", lambda name: None)
+    with backend._caldav_lock:
+        backend._caldav.append({"url": "https://dav.example", "user": "u", "collections": []})
+    backend._save_caldav_entries()
+    backend._calendar.replace_calendar(
+        "caldav:https://dav.example/cal/",
+        [CalEvent(uid="ghost", title="Призрак", start="2026-12-21T15:00:00+03:00",
+                  end="2026-12-21T16:00:00+03:00", source="caldav", calendar="caldav:https://dav.example/cal/")],
+    )
+    assert len(backend.calendarEvents) == 1
+    backend.removeCaldav("https://dav.example")
+    assert backend.caldavList == [] and backend.calendarEvents == []
+
+
+def test_opening_a_call_file_failure_is_reported(backend, tmp_path, monkeypatch):
+    # программа по умолчанию не запустилась (нет xdg-open): раньше слот умирал молча
+    from govorilka import controller as controller_module
+
+    call = tmp_path / "созвон.md"
+    call.write_text("текст", encoding="utf-8")
+
+    def no_opener(path):
+        raise FileNotFoundError("нет xdg-open")
+
+    monkeypatch.setattr(controller_module, "open_path", no_opener)
+    toasts: list[tuple[str, str]] = []
+    backend.toast.connect(lambda text, kind: toasts.append((text, kind)))
+    backend.openCallFile(str(call))
+    assert toasts and toasts[-1][1] == "error" and "открыть файл" in toasts[-1][0]
+
+
 def test_caldav_connects_edits_and_disconnects(backend, qapp, monkeypatch):
     from govorilka import caldav as caldav_mod, secrets_store
     from govorilka.eventcal import CalEvent
