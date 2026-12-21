@@ -237,9 +237,20 @@ _activity: int | None = None  # токен «не засыпать» на Mac: �
 def keep_awake() -> None:
     """macOS: пока окно не на виду (другое приложение на весь экран), система замедляет таймеры программы (App Nap) —
     опрос клавиш пропускает короткое зажатие, и диктовка не стартует. Просим систему считать эту работу
-    пользовательской: таймеры идут как обычно, а спать компьютеру по-прежнему можно."""
-    global _activity
+    пользовательской: таймеры идут как обычно, а спать компьютеру по-прежнему можно.
+
+    Вызов идёт в отдельном потоке с запасом по времени: обращение к системе — только удобство, запуск
+    программы не должен ждать его дольше нескольких секунд."""
     if not IS_MAC or _activity is not None:
+        return
+    worker = threading.Thread(target=_begin_activity, name="app-nap", daemon=True)
+    worker.start()
+    worker.join(5.0)  # система не отвечает — работаем без «activity», как до этого исправления
+
+
+def _begin_activity() -> None:
+    global _activity
+    if _activity is not None:
         return
     try:
         from govorilka import objc_bridge
