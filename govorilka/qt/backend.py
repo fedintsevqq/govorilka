@@ -78,6 +78,11 @@ def safe_slot(func):  # noqa: ANN001, ANN201
     def wrapper(self, *args):  # noqa: ANN001, ANN202
         try:
             return func(self, *args)
+        except OSError:  # noqa: BLE001 — английский errno человек не поймёт: только в журнал
+            log.exception("Ошибка в действии %s", func.__name__)
+            self.toast.emit("Не получилось выполнить действие: проверьте место на диске и права на папку. "
+                            "Подробности — в журнале govorilka.log", "error")
+            return False if func.__annotations__.get("return") is bool else None
         except Exception as exc:  # noqa: BLE001
             log.exception("Ошибка в действии %s", func.__name__)
             self.toast.emit(f"Не получилось: {exc}", "error")
@@ -129,6 +134,8 @@ CLEARABLE = {
 
 def map_to_settings(current: Settings, data: dict[str, object]) -> Settings:
     """Из словаря QML — в настройки. Неизвестные поля и значения не того типа пропускаем."""
+    if not isinstance(data, dict):
+        return current  # не словарь — нечего применять (None ронял проверку `in` на `field.name not in data`)
     changes = {}
     for field in fields(Settings):
         if field.name not in data:
@@ -147,7 +154,9 @@ def map_to_settings(current: Settings, data: dict[str, object]) -> Settings:
             except (TypeError, ValueError):
                 pass  # не число — поле пропускаем, остальные настройки всё равно применяются
         elif isinstance(default, str):
-            text = str(value).strip()
+            if not isinstance(value, str):
+                continue  # число/None/список в строковое поле: str(None) рождал папку «None» в папке с транскриптами, а 42 — модель «42»
+            text = value.strip()
             if field.name in CHOICES and text not in CHOICES[field.name]:
                 continue  # мусор вместо «dark»/«record»: прежнее значение целее пустого списка в окне
             if text or field.name in CLEARABLE:
@@ -200,7 +209,9 @@ def sector_for(dx: float, dy: float, count: int, dead_zone: float) -> int:
     Сектор 0 смотрит строго вверх, дальше по часовой стрелке. Выбор идёт по направлению, а не по попаданию
     в значок: достаточно повести мышь в сторону нужного действия.
     """
-    if count <= 0 or math.hypot(dx, dy) < dead_zone:
+    if count <= 0 or not (math.isfinite(dx) and math.isfinite(dy) and math.isfinite(dead_zone)):
+        return -1  # битое смещение (NaN/Inf от мыши окна): сектор не угадываем, меню просто не откроется
+    if math.hypot(dx, dy) < dead_zone:
         return -1
     step = 360.0 / count
     angle = (math.degrees(math.atan2(dy, dx)) + 90.0 + step / 2) % 360.0  # 0° — вверх, по часовой
@@ -1061,9 +1072,9 @@ class Backend(QObject):
             except installer.InstallError as exc:
                 log.warning("Обновление не установлено: %s", exc)
                 self._install_in.emit(False, str(exc))
-            except Exception as exc:  # noqa: BLE001 — любая причина должна дойти до человека
+            except Exception:  # noqa: BLE001 — любая причина должна дойти до человека
                 log.exception("Сбой установки обновления")
-                self._install_in.emit(False, f"Не получилось установить: {exc}")
+                self._install_in.emit(False, "Не получилось установить обновление: подробности в журнале govorilka.log")
 
         threading.Thread(target=work, name="install-update", daemon=True).start()
 
@@ -1235,9 +1246,9 @@ class Backend(QObject):
         def work() -> None:
             try:
                 result = self.controller.send_to_ai()
-            except Exception as exc:  # noqa: BLE001 — сбой не должен оставить кнопку «занятой» навсегда
+            except Exception:  # noqa: BLE001 — сбой не должен оставить кнопку «занятой» навсегда
                 log.exception("Не отправил разговор нейросети")
-                result = ClaudeResult(False, f"Не получилось отправить: {exc}")
+                result = ClaudeResult(False, "Не получилось отправить разговор: подробности в журнале govorilka.log")
             self._ai_in.emit(result)
 
         threading.Thread(target=work, name="send-to-ai", daemon=True).start()
@@ -1466,10 +1477,23 @@ class Backend(QObject):
 
     def _load_caldav_entries(self) -> list[dict]:
         try:
-            raw = json.loads(self._caldav_path.read_text(encoding="utf-8"))
+            raw = json.loads(self._caldav_path.read_text(encoding="utf-8-sig"))  # utf-8-sig: Блокнот добавляет BOM
         except (OSError, ValueError):
             return []
-        return [entry for entry in raw if isinstance(entry, dict) and isinstance(entry.get("url"), str)]
+        if not isinstance(raw, list):
+            return []  # битый файл (число, объект) не должен ронять запуск программы
+        entries = []
+        for entry in raw:
+            if not isinstance(entry, dict) or not isinstance(entry.get("url"), str):
+                continue
+            collections = entry.get("collections")
+            entries.append({
+                "url": entry["url"],
+                "user": entry["user"] if isinstance(entry.get("user"), str) else "",
+                "collections": [c for c in collections if isinstance(c, dict) and isinstance(c.get("url"), str)]
+                if isinstance(collections, list) else [],
+            })
+        return entries
 
     def _save_caldav_entries(self) -> None:
         # снимок — под замком: список мог измениться из главного потока, пока фоновый поток писал
@@ -1491,8 +1515,13 @@ class Backend(QObject):
             return "Этот календарь уже подключён"
         try:
             secrets_store.set_secret(f"caldav:{url}", password)
-        except Exception as exc:  # noqa: BLE001 — хранилище может быть недоступно, говорим об этом по-человечески
+        except secrets_store.SecretError as exc:  # у хранилища текст по-русски, с ним и показываем
+            log.warning("Не сохранил пароль календаря %s в хранилище: %s", url, exc)
             return f"Не получилось сохранить пароль в хранилище системы: {exc}"
+        except Exception as exc:  # noqa: BLE001 — хранилище может быть недоступно, говорим об этом по-человечески
+            log.warning("Не сохранил пароль календаря %s в хранилище: %s", url, exc)
+            return "Не получилось сохранить пароль в хранилище системы: оно недоступно или закрыто"
+
         entry = {"url": url, "user": user.strip(), "collections": []}
         with self._caldav_lock:
             self._caldav.append(entry)
@@ -1501,7 +1530,10 @@ class Backend(QObject):
         except OSError:  # не записалось на диск — откатываем всё, включая пароль
             with self._caldav_lock:
                 self._caldav.remove(entry)
-            secrets_store.delete_secret(f"caldav:{url}")
+            try:
+                secrets_store.delete_secret(f"caldav:{url}")
+            except Exception:  # noqa: BLE001 — откат пароля не должен маскировать объяснение человеку
+                log.warning("Не удалось убрать пароль оборвавшегося подключения %s", url)
             return "Не получилось сохранить подключение: проверьте место на диске и права на папку данных"
         self.caldavChanged.emit()
         self._caldav_first.add(url)
@@ -1509,6 +1541,7 @@ class Backend(QObject):
         return ""
 
     @Slot(str)
+    @safe_slot
     def removeCaldav(self, url: str) -> None:  # noqa: N802
         with self._caldav_lock:
             index = next((i for i, item in enumerate(self._caldav) if item["url"] == url), None)
@@ -1522,7 +1555,10 @@ class Backend(QObject):
                 self._caldav.insert(index, entry)
             self.toast.emit("Не получилось отключить календарь: проверьте место на диске и права на папку данных", "error")
             return
-        secrets_store.delete_secret(f"caldav:{url}")
+        try:
+            secrets_store.delete_secret(f"caldav:{url}")
+        except Exception:  # noqa: BLE001 — уборка встреч подключения важнее осиротевшего пароля в хранилище
+            log.warning("Не удалось убрать пароль календаря %s", url)
         # убираем встречи этого подключения: по известным коллекциям и вообще по его адресам —
         # коллекции могли не успеть записаться, и тогда встречи остались бы призраками
         base = url.rstrip("/")
@@ -1679,9 +1715,9 @@ class Backend(QObject):
                         query.strip(), speaker=speaker.strip(), days=days)
                 ]
                 self._search_in.emit(generation, results, "")
-            except Exception as exc:  # noqa: BLE001 — человек должен узнать, что поиск не случился
+            except Exception:  # noqa: BLE001 — человек должен узнать, что поиск не случился
                 log.exception("Поиск не выполнился")
-                self._search_in.emit(generation, [], f"Не получилось выполнить поиск: {exc}")
+                self._search_in.emit(generation, [], "Не получилось выполнить поиск: подробности в журнале govorilka.log")
 
         threading.Thread(target=work, name="search-calls", daemon=True).start()
 
@@ -1746,8 +1782,11 @@ class Backend(QObject):
             if path.suffix.lower() != suffix:  # выбран формат — расширение ему и следует, даже если диалог дописал другое
                 path = path.with_suffix(suffix)
             self.toast.emit(self.controller.save_as(path), "success")
-        except (OSError, ValueError) as exc:
+        except ValueError as exc:  # наши тексты по-русски («Пока нечего сохранять»)
             self.toast.emit(f"Не сохранил: {exc}", "error")
+        except OSError as exc:  # английский errno ОС — только в журнал
+            log.warning("Не сохранил файл %s: %s", path, exc)
+            self.toast.emit("Не сохранил: проверьте место на диске и что папка доступна для записи", "error")
 
     @Slot("QVariantMap", bool)
     @safe_slot
@@ -2180,7 +2219,9 @@ class Backend(QObject):
         try:
             self._get_keyboard().snapshot()
         except Exception as exc:  # noqa: BLE001
-            self.toast.emit(f"Не получилось читать клавиши: {exc}", "error")
+            log.warning("Не получилось читать клавиши: %s", exc)
+            self.toast.emit("Не получилось читать клавиши: система не дала доступ к клавиатуре. "
+                            "Проверьте разрешения Говорилки в настройках системы", "error")
             return
         self.controller.hotkeys.pause()  # старая комбинация не должна срабатывать, пока задают новую
         self._recorder = ChordRecorder()

@@ -60,9 +60,10 @@ def _desktop_quote(arg: str) -> str:
     """Аргумент строки Exec в .desktop: формат XDG понимает двойные кавычки, а не shell-одинарные,
     и требует удваивать процент («%%») везде, включая кавычки."""
     arg = arg.replace("%", "%%")
-    if any(char in _DESKTOP_RESERVED or char == "%" for char in arg):
-        escaped = arg.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$").replace("`", "\\`")
-        return f'"{escaped}"'
+    if any(char in _DESKTOP_RESERVED or char == "%" or char == "\r" for char in arg):
+        escaped = (arg.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$")
+                   .replace("`", "\\`").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t"))
+        return f'"{escaped}"'  # перевод строки внутри кавычек всё равно рвёт файл .desktop на строки
     return arg
 
 
@@ -115,9 +116,12 @@ def registered_command(run_key: str = WINDOWS_RUN_KEY, agent_path: Path | None =
     if sys.platform == "darwin":
         path = agent_path or launch_agent_path()
         try:
-            arguments = plistlib.loads(path.read_bytes()).get("ProgramArguments", [])
+            plist = plistlib.loads(path.read_bytes())
+            arguments = plist.get("ProgramArguments", []) if isinstance(plist, dict) else []
         except (OSError, plistlib.InvalidFileException):
             return None
+        if not isinstance(arguments, list) or not arguments:
+            return None  # руками правленный LaunchAgent: строка вместо списка давала «/ b i n /…» в настройках
         return subprocess.list2cmdline([str(a) for a in arguments])
     if sys.platform.startswith("linux"):
         try:

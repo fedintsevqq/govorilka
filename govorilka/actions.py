@@ -126,11 +126,27 @@ def _parse_line(text: str) -> tuple[str, str, str]:
     return "", body, ""
 
 
+def _fence_marker(line: str) -> str | None:
+    """Маркер ограды ```-блока («```» или «~~~» в начале строки), если строка его открывает/закрывает."""
+    stripped = line.strip()
+    for marker in ("```", "~~~"):
+        if stripped.startswith(marker):
+            return marker
+    return None
+
+
 def extract(summary: str) -> list[ActionItem]:
     """Пункты-действия из Markdown итогов: строки разделов с задачами."""
     items: list[ActionItem] = []
     in_tasks = False
+    fence: str | None = None
     for number, line in enumerate(summary.splitlines()):
+        marker = _fence_marker(line)
+        if marker:
+            fence = None if fence == marker else marker
+            continue  # внутри ```-блока «- [ ]» — пример кода, а не задача рабочего созвона
+        if fence:
+            continue
         heading = _HEADING.match(line)
         if heading:
             in_tasks = _is_task_heading(heading.group(1))

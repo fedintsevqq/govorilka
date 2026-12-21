@@ -66,9 +66,9 @@ def _call(
             raise ValueError("Адрес календаря не найден: проверьте ссылку") from None
         raise ValueError(f"Сервер календаря ответил с ошибкой ({exc.code})") from None
     except urllib.error.URLError as exc:
-        raise ValueError(f"Календарь не отвечает: {getattr(exc, 'reason', exc)}") from None
+        raise ValueError(f"Календарь не отвечает: {net.unreachable_text(getattr(exc, 'reason', exc))}") from None
     except OSError as exc:
-        raise ValueError(f"Календарь не отвечает: {exc}") from None
+        raise ValueError(f"Календарь не отвечает: {net.unreachable_text(exc)}") from None
 
 
 def _text(tag: str) -> str:

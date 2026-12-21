@@ -37,7 +37,7 @@ def _read_pairs(path: Path) -> list[tuple[str, list[str]]]:
     """Строки файла словаря: «Написание<TAB>вариант, вариант». Пустые строки и комментарии — мимо."""
     pairs: list[tuple[str, list[str]]] = []
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = path.read_text(encoding="utf-8-sig").splitlines()  # BOM в начале испортила бы первую пару словаря
     except OSError:
         return pairs
     for raw in lines:

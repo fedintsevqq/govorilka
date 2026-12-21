@@ -65,3 +65,15 @@ def test_redirect_is_not_followed_with_api_key():
     assert "evil.example" in caught.value.reason or "evil" in caught.value.reason
     assert caught.value.code == 302
     assert body.closed  # соединение не держим открытым до таймаута
+
+
+def test_unreachable_text_is_russian_and_specific():
+    # человеку — коротко по-русски, что не так; английский errno остаётся в журнале
+    import socket
+    import ssl
+
+    assert "отказал" in net.unreachable_text(ConnectionRefusedError())
+    assert "не находится адрес" in net.unreachable_text(socket.gaierror("Name or service not known"))
+    assert "не отвечает вовремя" in net.unreachable_text(TimeoutError())
+    assert "сертификат" in net.unreachable_text(ssl.SSLCertVerificationError("certificate verify failed"))
+    assert net.unreachable_text(OSError("Connection reset by peer")) == "нет соединения с сервером"

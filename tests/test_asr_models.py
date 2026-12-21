@@ -133,3 +133,15 @@ def test_a_folder_of_the_wrong_type_is_reported_with_the_missing_file():
     wrong = asr_models.dir_key("nemo-conformer-ctc", models.local_dir(DEFAULT_MODEL))
     with pytest.raises(RecognizerError, match="model.onnx"):
         Recognizer(wrong)
+
+
+def test_read_model_type_tolerates_bom_and_explains_broken_config(tmp_path):
+    # config.json с BOM (Блокнот) раньше не читался, а битый — показывал английский текст разбора
+    folder = tmp_path / "model"
+    folder.mkdir()
+    (folder / "config.json").write_bytes(b'\xef\xbb\xbf{"model_type": "whisper"}')
+    assert asr_models.read_model_type(folder) == "whisper"
+    (folder / "config.json").write_text("{битый json", encoding="utf-8")
+    with pytest.raises(asr_models.ModelError) as caught:
+        asr_models.read_model_type(folder)
+    assert "Expecting" not in str(caught.value)

@@ -171,6 +171,8 @@ def candidates(word: str, limit: int = 3) -> list[str]:
     поэтому в подсказку идут и «почти подходит» (имена и звуковые пары — первыми).
     """
     morph = _analyzer()
+    if limit <= 0:
+        return []  # «покажи минус один вариант» срезом [:limit] отдавал почти весь список вместо пустого
     if morph is None or not MIN_LEN <= len(word) <= MAX_LEN or not all(c in _ALPHABET for c in word):
         return []
     low = word.lower()

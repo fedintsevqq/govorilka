@@ -98,3 +98,18 @@ def test_the_real_github_answers_in_the_format_we_expect():
     assert info is not None and version.parse(info.version) is not None
     assert info.asset_name.endswith("windows-x64.exe") and info.asset_url.startswith("https://github.com/")
     assert len(info.sha256) == 64 and info.size > 1_000_000
+
+
+def test_fetch_latest_outage_is_explained_without_english(monkeypatch):
+    # «нет связи с GitHub ([Errno 111] Connection refused)» в окне обновлений человек не поймёт
+    import urllib.error
+    import urllib.request
+
+    def refused(*_args, **_kwargs):
+        raise urllib.error.URLError(ConnectionRefusedError("Connection refused"))
+
+    monkeypatch.setattr(urllib.request, "urlopen", refused)
+    with pytest.raises(updates.UpdateError) as caught:
+        updates.fetch_latest()
+    assert "Connection refused" not in str(caught.value)
+    assert "нет связи с GitHub" in str(caught.value)

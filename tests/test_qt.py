@@ -2122,3 +2122,103 @@ def test_caldav_edit_for_a_disconnected_calendar_is_reported(backend, qapp):
     backend._caldav_send(event, "put")
     assert pump(qapp, lambda: bool(toasts))
     assert any("не ушла в календарь" in text for text, _ in toasts)
+
+
+def _backend_with_caldav_file(qapp, tmp_path, monkeypatch, content: bytes):
+    # Backend вручную: файл подключений должен лежать до создания, сеть первого запуска глушим
+    from govorilka.qt import backend as backend_module
+
+    monkeypatch.setattr(backend_module, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(Backend, "_load_caldav", lambda self, entry: None)
+    (tmp_path / "caldav.json").write_bytes(content)
+    settings = Settings(transcripts_dir=str(tmp_path))
+    created = Backend(lambda listener: Controller(listener, settings, hotkeys=NoHotkeys()))
+    created.shutdown()
+    return created
+
+
+def test_broken_caldav_file_does_not_stop_the_app(qapp, tmp_path, monkeypatch):
+    # «42» вместо списка подключений: раньше TypeError при старте приложения
+    for content in (b"42", b"null", b'{"url": "https://dav.example"}', b"not json"):
+        created = _backend_with_caldav_file(qapp, tmp_path, monkeypatch, content)
+        assert created.caldavList == []
+
+
+def test_caldav_entry_without_user_is_tolerated(qapp, tmp_path, monkeypatch):
+    # запись без логина роняла свойство caldavList: KeyError на ровном месте в окне настроек
+    created = _backend_with_caldav_file(qapp, tmp_path, monkeypatch, b'[{"url": "https://dav.example"}]')
+    assert created.caldavList == [{"url": "https://dav.example", "user": ""}]
+
+
+def test_caldav_entry_with_junk_field_types_is_normalized(qapp, tmp_path, monkeypatch):
+    content = b'[{"url": "https://dav.example", "user": 5, "collections": "junk"}]'
+    created = _backend_with_caldav_file(qapp, tmp_path, monkeypatch, content)
+    assert created.caldavList == [{"url": "https://dav.example", "user": ""}]
+
+
+def test_bom_in_caldav_file_keeps_connections(qapp, tmp_path, monkeypatch):
+    # Блокнот добавляет BOM: раньше все подключения молча терялись
+    content = b'\xef\xbb\xbf[{"url": "https://dav.example", "user": "u@example.com", "collections": []}]'
+    created = _backend_with_caldav_file(qapp, tmp_path, monkeypatch, content)
+    assert created.caldavList == [{"url": "https://dav.example", "user": "u@example.com"}]
+
+
+def test_sector_for_non_finite_is_no_sector():
+    # NaN/Inf в смещении роняли слот ValueError — круговое меню молча не открывалось
+    nan, inf = float("nan"), float("inf")
+    assert sector_for(nan, 0.0, 8, 10.0) == -1
+    assert sector_for(0.0, nan, 8, 10.0) == -1
+    assert sector_for(inf, 0.0, 8, 10.0) == -1
+    assert sector_for(100.0, 0.0, 8, nan) == -1
+    assert sector_for(100.0, 0.0, 8, 10.0) == 2  # нормальная работа не сломана
+
+
+def test_map_to_settings_ignores_wrong_types():
+    # None в строковое поле превращался в папку «None», а модель становилась «42» — и это сохранялось на диск
+    current = Settings()
+    assert map_to_settings(current, None) == current
+    result = map_to_settings(current, {"transcripts_dir": None, "model": 42, "participants": ["Аня"], "hotkey": 7})
+    assert result.transcripts_dir == current.transcripts_dir
+    assert result.model == current.model
+    assert result.participants == current.participants
+    assert result.hotkey == current.hotkey
+
+
+def test_save_as_os_error_is_explained_in_russian(backend, tmp_path, monkeypatch):
+    # английский errno в плашке «Не сохранил: [Errno 13]…» человек не поймёт
+    import errno
+
+    def denied(path):
+        raise OSError(errno.EACCES, "Permission denied")
+
+    monkeypatch.setattr(backend.controller, "save_as", denied)
+    errors = []
+    backend.toast.connect(lambda text, kind: errors.append(text) if kind == "error" else None)
+    backend.saveAs((tmp_path / "разговор.md").as_uri(), "*.md")
+    assert errors and "Permission denied" not in errors[-1] and "место на диске" in errors[-1]
+
+
+def test_add_caldav_secret_failure_is_explained_in_russian(backend, monkeypatch):
+    from govorilka import secrets_store
+
+    def exploded(name, value):
+        raise RuntimeError("keyring backend exploded")
+
+    monkeypatch.setattr(secrets_store, "set_secret", exploded)
+    error = backend.addCaldav("https://dav.example", "user@example.com", "pw")
+    assert "keyring backend exploded" not in error
+    assert "хранилище" in error
+
+
+def test_safe_slot_os_error_toast_is_russian(backend, monkeypatch):
+    # общий механизм слотов: OSError показываем по-человечески, английский текст ОС — только в журнал
+    import errno
+
+    def denied(settings, autostart_on=None):
+        raise OSError(errno.EACCES, "Permission denied")
+
+    monkeypatch.setattr(backend.controller, "update_settings", denied)
+    errors = []
+    backend.toast.connect(lambda text, kind: errors.append(text) if kind == "error" else None)
+    backend.applySettings({}, False)
+    assert errors and "Permission denied" not in errors[-1]

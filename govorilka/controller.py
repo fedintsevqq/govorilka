@@ -199,9 +199,9 @@ class Controller:
             except updates.UpdateError as exc:
                 error = str(exc)
                 log.info("Проверка обновлений не удалась: %s", exc)
-            except Exception as exc:  # noqa: BLE001 — проверка обновлений не должна ничего ронять
+            except Exception:  # noqa: BLE001 — проверка обновлений не должна ничего ронять
                 log.exception("Сбой проверки обновлений")
-                error = str(exc)
+                error = "Не получилось проверить обновления"
             log.info("Проверка обновлений (%s): у вас %s, новее: %s", "вручную" if manual else "сама", version.VERSION,
                      info.version if info else error or "нет")
             if info is not None and not manual and info.version == self.settings.skipped_update:
@@ -432,10 +432,11 @@ class Controller:
             self._set_state(AppState.IDLE)
             self.listener.on_error(str(exc))
             return
-        except Exception as exc:
+        except Exception:
             log.exception("Не удалось начать запись")
             self._set_state(AppState.IDLE)
-            self.listener.on_error(f"Не удалось начать запись: {exc}")
+            self.listener.on_error("Не удалось начать запись: подробности в журнале govorilka.log. "
+                                   "Проверьте микрофон и папку с транскриптами")
             return
         self.session = session
         self.transcript = session.transcript
@@ -464,9 +465,9 @@ class Controller:
             try:
                 saved = session.stop()
                 self._after_recording(session)
-            except Exception as exc:  # что бы ни случилось, приложение не должно остаться в «Сохраняю…» с мёртвыми кнопками
+            except Exception:  # что бы ни случилось, приложение не должно остаться в «Сохраняю…» с мёртвыми кнопками
                 log.exception("Ошибка при остановке записи")
-                failure = f"Запись остановилась с ошибкой: {exc}. Проверьте папку с транскриптами."
+                failure = "Запись остановилась с ошибкой, подробности в журнале govorilka.log. Проверьте папку с транскриптами."
             finally:
                 self._set_state(AppState.IDLE)
             if failure:
@@ -649,7 +650,8 @@ class Controller:
         except Exception as exc:
             log.exception("Не удалось начать расшифровку")
             self._set_state(AppState.IDLE)
-            self.listener.on_error(str(exc) if isinstance(exc, RecognizerError) else f"Не удалось начать расшифровку: {exc}")
+            self.listener.on_error(str(exc) if isinstance(exc, RecognizerError)
+                                   else "Не удалось начать расшифровку: файл недоступен или повреждён, подробности в журнале govorilka.log")
             return
         self.file_job = job
         self.transcript = job.transcript
@@ -1039,7 +1041,9 @@ class Controller:
         except ClaudeNotFoundError as exc:
             return ClaudeResult(False, str(exc), clipboard=prompt)
         except OSError as exc:
-            return ClaudeResult(False, f"Не запустил Claude Code: {exc}")
+            log.warning("Не запустил Claude Code: %s", exc)
+            return ClaudeResult(False, "Не запустил Claude Code: не удалось открыть программу в рабочей папке. "
+                                       "Проверьте папку в настройках и что Claude Code установлен")
         return ClaudeResult(True, f"Открыл Claude Code с файлом {self.last_file.name}")
 
     # ---------- настройки ----------
@@ -1067,9 +1071,9 @@ class Controller:
             try:
                 if autostart_on != autostart.is_enabled():
                     autostart.set_enabled(autostart_on)
-            except OSError as exc:
+            except OSError:
                 log.exception("Не удалось изменить автозапуск")
-                problems.append(f"Не получилось изменить автозапуск: {exc}")
+                problems.append("Не получилось изменить автозапуск: система не дала записать его. Подробности в журнале govorilka.log")
         return problems
 
     def change_settings(self, **changes: object) -> None:
@@ -1154,7 +1158,8 @@ class Controller:
         except Exception as exc:  # noqa: BLE001 — нет микрофона, модели не скачались: человек должен узнать
             log.exception("Диктовка не началась")
             self._end_dictation(run)
-            self.listener.on_error(f"Диктовка не началась: {exc}")
+            self.listener.on_error(str(exc) if isinstance(exc, RecognizerError)
+                                   else "Диктовка не началась: проверьте микрофон, подробности в журнале govorilka.log")
             return
         with self._dictation_lock:
             run.dictation = dictation
@@ -1179,7 +1184,8 @@ class Controller:
         except Exception as exc:  # noqa: BLE001
             log.exception("Диктовка не распознана")
             self._end_dictation(run)
-            self.listener.on_error(f"Не получилось распознать диктовку: {exc}")
+            self.listener.on_error(str(exc) if isinstance(exc, RecognizerError)
+                                   else "Не получилось распознать диктовку: подробности в журнале govorilka.log")
             return
         wait_released = getattr(self.hotkeys, "wait_released", None)
         if wait_released is not None:

@@ -160,6 +160,46 @@ def test_old_version_on_the_legacy_port_is_noticed():
         assert single_instance.legacy_instance_suspected(old_version.getsockname()[1]) is True
 
 
+def test_corrupt_port_file_does_not_crash_the_second_launch(tmp_path):
+    # мусор вместо номера порта: OverflowError из create_connection раньше ронял второй запуск
+    from govorilka import single_instance
+
+    (tmp_path / single_instance.PORT_NAME).write_text("99999999999999999999999999", encoding="ascii")
+    single_instance._ask_to_show(tmp_path)  # молча соглашаемся: окно не покажем, но и не падаем
+    (tmp_path / single_instance.PORT_NAME).write_text("-5", encoding="ascii")
+    single_instance._ask_to_show(tmp_path)
+
+
+def test_show_request_survives_a_failing_callback(tmp_path):
+    # on_show упал (окна ещё нет): поток приёма раньше умирал, и «покажись» не работало никогда
+    import socket
+
+    from govorilka import single_instance
+
+    calls = []
+
+    def flaky_show():
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("окна ещё нет")
+
+    lock = single_instance.acquire(flaky_show, folder=tmp_path, notify_existing=False)
+    assert lock is not None
+    try:
+        port = int((tmp_path / single_instance.PORT_NAME).read_text(encoding="ascii"))
+        for _ in range(2):
+            with socket.create_connection(("127.0.0.1", port), timeout=2) as conn:
+                conn.sendall(b"show\n")
+        import time
+
+        deadline = time.monotonic() + 3
+        while len(calls) < 2 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert len(calls) == 2
+    finally:
+        lock.close()
+
+
 def test_ui_selftest_passes_on_the_source_tree(tmp_path, monkeypatch, qapp):
     """Та же проверка, что CI гоняет в собранном приложении, — здесь на исходниках."""
     from govorilka import selftest

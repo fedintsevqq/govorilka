@@ -248,6 +248,17 @@ def test_voicebook_stores_only_numbers_not_audio(tmp_path):
     assert set(data["voices"][0]) == {"name", "count", "vector"} and len(data["voices"][0]["vector"]) == 256
 
 
+def test_voicebook_with_bom_keeps_voices(tmp_path):
+    # BOM в начале voices.json (правили Блокнотом): раньше файл уезжал в карантин, память голосов терялась
+    book = VoiceBook(tmp_path / "v.json")
+    book.remember("Аня", base_voices(1)[0])
+    book.save()
+    path = tmp_path / "v.json"
+    path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes())
+    again = VoiceBook(path)
+    assert again.load_error is None and again.names == ["Аня"]
+
+
 def test_broken_voicebook_does_not_stop_the_app(tmp_path):
     path = tmp_path / "v.json"
     path.write_text("{битый", encoding="utf-8")

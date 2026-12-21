@@ -172,3 +172,27 @@ def test_thinking_is_removed_from_the_answer():
 def test_broken_stream_lines_are_skipped(opener):
     opener(_Opener(_Response([b"data: not-json\n", b": keepalive\n"] + lines("ок"))))
     assert assistant.stream_chat(endpoint(), [], lambda _t: None) == "ок"
+
+
+def test_malformed_frames_do_not_kill_the_stream(opener):
+    # провайдер прислал JSON не той формы: choices[0] — строка, delta — строка, content — список.
+    # Раньше поток подсказок умирал TypeError/AttributeError, а окно оставалось «думает» навсегда
+    junk = [
+        'data: {"choices": ["не объект"]}\n'.encode(),
+        'data: {"choices": [{"delta": "не объект"}]}\n'.encode(),
+        b'data: {"choices": [{"delta": {"content": ["a"]}}]}\n',
+        b'data: {"choices": [{"delta": {"content": {"x": 1}}}]}\n',
+        b'data: [1, 2, 3]\n',
+        b'data: {"choices": 42}\n',
+    ]
+    opener(_Opener(_Response(junk + lines("готово"))))
+    assert assistant.stream_chat(endpoint(), [], lambda _t: None) == "готово"
+
+
+def test_connection_failure_english_is_not_shown_to_the_user(opener):
+    # "[Errno 111] Connection refused" в подсказках человек не поймёт: причина — по-русски
+    opener(_Opener(error=ConnectionRefusedError("Connection refused")))
+    with pytest.raises(assistant.AssistantError) as caught:
+        assistant.stream_chat(endpoint(), [], lambda _t: None)
+    assert "Connection refused" not in str(caught.value)
+    assert "Нет связи" in str(caught.value)

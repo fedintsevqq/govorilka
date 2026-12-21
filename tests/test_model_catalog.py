@@ -89,6 +89,15 @@ def test_cached_catalog_is_used_at_start_and_a_broken_one_is_ignored(tmp_path):
     model_catalog.load_cached()  # не падает
 
 
+def test_cached_catalog_with_bom_is_applied():
+    # кеш каталога с BOM (файл правили Блокнотом): раньше кеш молча игнорировался
+    data = document()
+    data["llm"][0]["title"] = "Из кеша с BOM"
+    model_catalog.cache_path().write_bytes(b"\xef\xbb\xbf" + json.dumps(data).encode("utf-8"))
+    model_catalog.load_cached()
+    assert summary.CATALOG[0].title == "Из кеша с BOM"
+
+
 # ---------- сеть ----------
 
 

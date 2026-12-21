@@ -95,8 +95,10 @@ def fetch_latest(url: str = API_URL, timeout: float = TIMEOUT_S) -> dict:
             return json.loads(response.read(2_000_000).decode("utf-8"))
     except urllib.error.HTTPError as exc:
         raise UpdateError(f"GitHub ответил ошибкой {exc.code}") from exc
-    except (OSError, ValueError) as exc:
-        raise UpdateError(f"нет связи с GitHub ({exc})") from exc
+    except ValueError as exc:  # ответ пришёл, но не JSON: английский текст парсера человеку не нужен
+        raise UpdateError("GitHub прислал непонятный ответ") from exc
+    except OSError as exc:
+        raise UpdateError(f"нет связи с GitHub: {net.unreachable_text(exc)}") from exc
 
 
 def check(

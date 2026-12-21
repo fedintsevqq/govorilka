@@ -82,8 +82,11 @@ def test_save_reports_a_problem_once_and_then_recovery(tmp_path, monkeypatch):
     states = []
     saver = AutoSaver(Transcript(datetime(2026, 5, 1, 12, 0), "Созвон"), tmp_path, states.append)
     saver.transcript.add(Utterance("Я", 1.0, "фраза", 2.0, "mic", "Я"))
-    monkeypatch.setattr("govorilka.transcript.write_atomic", lambda path, text: (_ for _ in ()).throw(OSError("нет места")))
-    assert saver.save() is None and states and states[-1] == "нет места"
+    import errno
+
+    monkeypatch.setattr("govorilka.transcript.write_atomic",
+                        lambda path, text: (_ for _ in ()).throw(OSError(errno.ENOSPC, "No space left on device")))
+    assert saver.save() is None and states and states[-1] == "нет места на диске"
     assert saver.save() is None and len(states) == 1  # второй раз не повторяем
     monkeypatch.setattr("govorilka.transcript.write_atomic", lambda path, text: path.write_text(text, encoding="utf-8"))
     assert saver.save() == saver.path and states[-1] is None  # сохранение снова работает
@@ -136,3 +139,22 @@ def test_speaker_and_title_with_newlines_stay_one_line():
     assert lines[0] == "# Созвон # Подделка"
     assert sum(1 for line in lines if "Подделка" in line and line.startswith("**")) == 1
     assert "**[00:01] Зло **Подделка**:** Привет" in markdown
+
+
+def test_write_atomic_survives_lone_surrogates(tmp_path):
+    # lone surrogate из JSON-модели («\ud800»): запись падала UnicodeEncodeError,
+    # и автосохранение транскрипта умирало вместе с файлом
+    from govorilka.transcript import write_atomic
+
+    path = tmp_path / "файл.md"
+    write_atomic(path, "текст с \ud800 суррогатом")
+    saved = path.read_text(encoding="utf-8")  # файл читается обычным UTF-8
+    assert saved.startswith("текст с ") and saved.endswith(" суррогатом")
+
+
+def test_docx_write_survives_lone_surrogates(tmp_path):
+    from govorilka import docx_export
+
+    path = tmp_path / "итоги.docx"
+    docx_export.write(path, "# Итоги\n\nтекст с \ud800 суррогатом")
+    assert path.exists() and path.stat().st_size > 0

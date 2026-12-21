@@ -85,8 +85,17 @@ def test_fetch_checks_the_scheme_and_reports_network_trouble():
     def broken(req, timeout=0):
         raise urllib.error.URLError("нет сети")
 
-    with pytest.raises(ValueError, match="нет сети"):
+    with pytest.raises(ValueError, match="нет соединения с сервером"):
         icalfeed.fetch("https://example.com/cal.ics", opener=broken)
+
+
+def test_feeds_file_with_bom_keeps_the_links(tmp_path):
+    # BOM в файле ссылок (Блокнот): раньше список подключённых календарей молча оказывался пустым
+    import json
+
+    path = tmp_path / "feeds.json"
+    path.write_bytes(b"\xef\xbb\xbf" + json.dumps(["https://cal.example/feed.ics"]).encode())
+    assert icalfeed.load_feeds(path) == ["https://cal.example/feed.ics"]
 
 
 def test_feed_list_rejects_non_list_json_top_level(tmp_path: Path):

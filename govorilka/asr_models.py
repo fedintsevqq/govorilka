@@ -148,9 +148,10 @@ def read_model_type(folder: Path) -> str:
             f"В папке нет файла config.json, по нему определяется тип модели. Выберите тип вручную: {folder}"
         )
     try:
-        raw = json.loads(config.read_text(encoding="utf-8"))
+        raw = json.loads(config.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as exc:
-        raise ModelError(f"Не прочитал config.json: {exc}") from exc
+        raise ModelError("Не прочитал config.json в папке модели: файл повреждён или недоступен. "
+                         "Выберите тип модели в списке вручную") from exc
     if not isinstance(raw, dict):
         raise ModelError("Не прочитал config.json: в файле не объект с описанием модели")
     model_type = str(raw.get("model_type", ""))

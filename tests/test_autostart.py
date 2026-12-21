@@ -118,3 +118,22 @@ def test_unknown_platform_is_refused(monkeypatch):
         autostart.set_enabled(True, ["/usr/local/bin/govorilka"])
     assert autostart.is_enabled() is False
     assert autostart.registered_command() is None
+
+
+def test_registered_command_tolerates_a_broken_launch_agent(tmp_path, monkeypatch):
+    # руками правленный LaunchAgent: корень plist — массив, а ProgramArguments — строка.
+    # Раньше: AttributeError (ронял проверку автозапуска), а строка превращалась в «/ b i n /…»
+    import plistlib
+
+    monkeypatch.setattr(autostart.sys, "platform", "darwin")
+    broken = tmp_path / "broken.plist"
+    broken.write_bytes(plistlib.dumps(["Не словарь"]))
+    assert autostart.registered_command(agent_path=broken) is None
+    broken.write_bytes(plistlib.dumps({"ProgramArguments": "/bin/echo"}))
+    assert autostart.registered_command(agent_path=broken) is None
+
+
+def test_exec_line_escapes_newline_inside_argument():
+    # перевод строки в аргументе рвал файл .desktop на две строки: вторая могла стать своей директивой
+    line = autostart._linux_exec_line(["govorilka", "первая\nExec=чужая программа"])
+    assert "\n" not in line and "\\n" in line

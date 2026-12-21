@@ -106,3 +106,29 @@ def test_written_file_is_valid_json(tmp_path):
     store.upsert(parse_fields({"title": "Дело", "date": "21.12.2026", "startTime": "10:00", "endTime": "11:00"}))
     raw = json.loads((tmp_path / "calendar.json").read_text(encoding="utf-8"))
     assert raw[0]["title"] == "Дело"
+
+
+def test_events_sort_by_moment_across_timezones(tmp_path):
+    # 12:00 в +03:00 — это 09:00Z: раньше встречи в 10:00Z, хотя по строке «12:00+03:00» позже «10:00Z»
+    store = CalendarStore(tmp_path / "calendar.json")
+    store.upsert(CalEvent(uid="z", title="10Z", start="2026-12-20T10:00:00+00:00", end="2026-12-20T11:00:00+00:00"))
+    store.upsert(CalEvent(uid="p", title="12+03", start="2026-12-20T12:00:00+03:00", end="2026-12-20T13:00:00+03:00"))
+    assert [event.uid for event in store.events()] == ["p", "z"]
+
+
+def test_events_sort_puts_unreadable_start_last(tmp_path):
+    # битая строка начала (файл правили руками) не должна ронять сортировку
+    store = CalendarStore(tmp_path / "calendar.json")
+    store.upsert(CalEvent(uid="ok", title="Норма", start="2026-12-20T10:00:00+00:00", end="2026-12-20T11:00:00+00:00"))
+    store.upsert(CalEvent(uid="bad", title="Битая", start="0000-не дата", end="тоже"))  # по строке сортировалась первой
+    assert [event.uid for event in store.events()] == ["ok", "bad"]
+
+
+def test_calendar_file_with_bom_is_read(tmp_path):
+    # Блокнот добавляет BOM: раньше календарь молча оказывался пустым
+    path = tmp_path / "calendar.json"
+    raw = json.dumps([{"uid": "1", "title": "Встреча", "start": "2026-12-20T10:00:00+00:00",
+                       "end": "2026-12-20T11:00:00+00:00"}], ensure_ascii=False).encode("utf-8")
+    path.write_bytes(b"\xef\xbb\xbf" + raw)
+    store = CalendarStore(path)
+    assert [event.title for event in store.events()] == ["Встреча"]

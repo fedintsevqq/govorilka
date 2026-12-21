@@ -11,7 +11,7 @@ import json
 import threading
 import uuid
 from dataclasses import asdict, dataclass, fields
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from govorilka.transcript import write_atomic
@@ -28,6 +28,21 @@ class CalEvent:
     source: str = "local"  # откуда встреча: local / ics:… / caldav:… / google:… / eventkit:…
     calendar: str = "local"  # календарь, которому она принадлежит
     href: str = ""  # адрес события на сервере CalDAV: по нему правки уходят обратно
+
+
+def _start_moment(start: str) -> float:
+    """Начало встречи одним числом для сортировки: «12:00+03:00» — это 09:00Z, а не позже «10:00Z».
+
+    Сортировка по строке ISO ставила встречи из разных поясов не по порядку. Время без пояса считаем
+    местным (свои встречи так и создаются), нечитаемое — в конец списка, а не падением.
+    """
+    try:
+        moment = datetime.fromisoformat(start)
+    except (TypeError, ValueError):
+        return float("inf")
+    if moment.tzinfo is None:
+        moment = moment.astimezone()  # местное время компьютера → тот же момент с поясом
+    return moment.astimezone(timezone.utc).timestamp()
 
 
 def _moment(date_text: str, time_text: str, what: str) -> datetime:
@@ -77,7 +92,7 @@ class CalendarStore:
         if self._events is None:
             events: list[CalEvent] = []
             try:
-                raw = json.loads(self._path.read_text(encoding="utf-8"))
+                raw = json.loads(self._path.read_text(encoding="utf-8-sig"))  # BOM после ручной правки не должен терять календарь
             except (OSError, ValueError):
                 raw = []
             names = {f.name for f in fields(CalEvent)}
@@ -100,7 +115,7 @@ class CalendarStore:
     def events(self) -> list[CalEvent]:
         """Все встречи по порядку — от самой ранней."""
         with self._lock:
-            return sorted(self._load(), key=lambda event: event.start)
+            return sorted(self._load(), key=lambda event: _start_moment(event.start))
 
     def get(self, uid: str) -> CalEvent | None:
         with self._lock:

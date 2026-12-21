@@ -117,6 +117,16 @@ def test_wrong_password_is_explained_in_russian():
         caldav.discover("https://dav.example", "user", "wrong", open_url=server)
 
 
+def test_unreachable_caldav_is_explained_without_english():
+    # «Календарь не отвечает: [Errno 111] Connection refused» — английский в окне подключения
+    error = urllib.error.URLError(ConnectionRefusedError("Connection refused"))
+    server = FakeServer({("PROPFIND", "https://dav.example/"): error})
+    with pytest.raises(ValueError) as caught:
+        caldav.discover("https://dav.example", "user", "pass", open_url=server)
+    assert "Connection refused" not in str(caught.value)
+    assert "не отвечает" in str(caught.value)
+
+
 def test_event_to_ics_round_trips_through_the_parser():
     event = CalEvent(
         uid="uid-1",

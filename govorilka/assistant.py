@@ -212,9 +212,14 @@ def stream_chat(
                     break
                 try:
                     choice = json.loads(data)["choices"][0]
-                except (ValueError, KeyError, IndexError):
-                    continue
-                delta = (choice.get("delta") or {}).get("content") or ""
+                except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+                    continue  # провайдер прислал не тот JSON — кадр пропускаем, а не умираем
+                if not isinstance(choice, dict):
+                    continue  # choices[0] пришёл не объектом (строка/список): .get на нём ронял поток подсказок
+                raw_delta = choice.get("delta")
+                delta = (raw_delta.get("content") if isinstance(raw_delta, dict) else None) or ""
+                if not isinstance(delta, str):
+                    continue  # content пришёл не строкой (список/объект): склейка упала бы на типах
                 if delta:
                     parts.append(delta)
                     on_delta("".join(parts))
@@ -238,7 +243,9 @@ def stream_chat(
     except OSError as exc:
         if parts:  # ответ уже начал приходить: обрыв связи не должен стирать готовые фразы
             return strip_thinking("".join(parts))
-        raise AssistantError(f"Нет связи с {'моделью' if endpoint.is_local else 'провайдером'}: {exc}") from exc
+        log.info("Нет связи с провайдером подсказок: %s", exc)  # английский текст ОС — только в журнал
+        raise AssistantError(f"Нет связи с {'моделью' if endpoint.is_local else 'провайдером'}: "
+                             "проверьте интернет и адрес в настройках") from exc
     return strip_thinking("".join(parts))
 
 

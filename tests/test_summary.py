@@ -576,6 +576,56 @@ def test_wait_ready_says_port_is_busy_not_engine_is_broken(tmp_path):
         server.wait_ready(timeout=1)
 
 
+def _chat_server(monkeypatch, payload, error=None):
+    """LlamaServer без процесса: chat() ходит в подменённый opener."""
+    import io
+    import json as _json
+
+    class _Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    class _Opener:
+        def open(self, request, timeout=None):  # noqa: ARG002
+            if error is not None:
+                raise error
+            return _Resp(_json.dumps(payload).encode("utf-8"))
+
+    server = summary.LlamaServer.__new__(summary.LlamaServer)
+    server._url = "http://127.0.0.1:9999"
+    server.api_key = "key"
+    monkeypatch.setattr(summary.net, "local_opener", lambda: _Opener())
+    return server
+
+
+def test_chat_malformed_answer_is_a_summary_error_not_a_crash(monkeypatch):
+    # движок ответил JSON не той формы: раньше из chat() вылетал TypeError мимо SummaryError
+    for payload in ({"choices": "строка"}, {"choices": [{"message": {"content": None}}]},
+                    [1, 2], {"error": "boom"}):
+        server = _chat_server(monkeypatch, payload)
+        with pytest.raises(summary.SummaryError):
+            server.chat("система", "пользователь")
+
+
+def test_chat_null_content_is_not_the_word_none(monkeypatch):
+    # content=None раньше превращался в текст «None» в итогах созвона
+    server = _chat_server(monkeypatch, {"choices": [{"message": {"content": None}}]})
+    with pytest.raises(summary.SummaryError, match="пустой ответ"):
+        server.chat("система", "пользователь")
+
+
+def test_chat_outage_is_explained_without_english(monkeypatch):
+    import errno
+
+    server = _chat_server(monkeypatch, None, error=OSError(errno.ECONNREFUSED, "Connection refused"))
+    with pytest.raises(summary.SummaryError) as caught:
+        server.chat("система", "пользователь")
+    assert "Connection refused" not in str(caught.value)
+
+
 def test_start_server_takes_another_port_when_the_free_one_was_seized(monkeypatch, tmp_path):
     """Между выбором свободного порта и запуском движка порт может занять любая программа.
 

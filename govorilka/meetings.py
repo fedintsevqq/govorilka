@@ -84,26 +84,70 @@ def _find_date(prepared: str, today: date) -> tuple[str, list[tuple[int, int]]] 
     return None
 
 
-def _find_time(prepared: str) -> str | None:
-    """Время в строке: «15:00», «в 15.30» или «в 15 часов». Неверные значения — не время.
+_DAYPART_HOURS_RE = re.compile(r"(?:^|[\s,])в\s+(\d{1,2})\s+(утра|дня|вечера|ночи)\b", re.IGNORECASE)
+# «без пятнадцати час» — пятнадцать минут до часа: цифрами или словом в родительном падеже
+_BEFORE_WORD_MINUTES = {
+    "пяти": 5, "десяти": 10, "пятнадцати": 15, "двадцати": 20, "двадцати пяти": 25,
+    "тридцати": 30, "тридцати пяти": 35, "сорока": 40, "сорока пяти": 45,
+    "пятидесяти": 50, "пятидесяти пяти": 55,
+}
+_BEFORE_HOUR_RE = re.compile(
+    r"\bбез\s+(\d{1,2}|" + "|".join(sorted(_BEFORE_WORD_MINUTES, key=len, reverse=True)) + r")\s+час(?:а|ов)?\b",
+    re.IGNORECASE,
+)
 
-    Неверное время («25:00») не перегораживает дорогу верному дальше по фразе: ищем первое возможное."""
-    for match in _TIME_RE.finditer(prepared):
+
+def _with_daypart(hour: int, part: str) -> int:
+    if part in ("вечера", "дня") and 1 <= hour < 12:
+        return hour + 12  # «5 часов вечера» — это 17:00, а «3 часа дня» — 15:00
+    if part == "ночи" and hour == 12:
+        return 0  # «12 часов ночи» — полночь
+    return hour
+
+
+def _numeric_time(text: str) -> str | None:
+    """Время цифрами в строке: «15:00», «в 15.30», «в 15 часов», «в семь вечера» (уже цифрами)."""
+    for match in _TIME_RE.finditer(text):
         if int(match.group(1)) <= 23 and int(match.group(2)) <= 59:
             return f"{int(match.group(1)):02d}:{int(match.group(2)):02d}"
-    for match in _DOT_TIME_RE.finditer(prepared):
+    for match in _DOT_TIME_RE.finditer(text):
         if int(match.group(1)) <= 23 and int(match.group(2)) <= 59:
             return f"{int(match.group(1)):02d}:{int(match.group(2)):02d}"
-    for match in _HOURS_RE.finditer(prepared):
+    for match in _HOURS_RE.finditer(text):
         hour = int(match.group(1))
         if hour > 23:
             continue
-        part = (match.group(2) or "").lower()
-        if part in ("вечера", "дня") and 1 <= hour < 12:
-            hour += 12  # «5 часов вечера» — это 17:00, а «3 часа дня» — 15:00
-        elif part == "ночи" and hour == 12:
-            hour = 0  # «12 часов ночи» — полночь
-        return f"{hour:02d}:00"
+        return f"{_with_daypart(hour, (match.group(2) or '').lower()):02d}:00"
+    for match in _DAYPART_HOURS_RE.finditer(text):
+        hour = int(match.group(1))
+        if hour > 23:
+            continue
+        return f"{_with_daypart(hour, match.group(2).lower()):02d}:00"
+    return None
+
+
+def _find_time(prepared: str) -> str | None:
+    """Время в строке: «15:00», «в 15.30», «в 15 часов» или словами — «в пять часов вечера», «в полдень».
+
+    Неверное время («25:00») не перегораживает дорогу верному дальше по фразе: ищем первое возможное."""
+    found = _numeric_time(prepared) or _numeric_time(textclean.numbers(prepared))
+    if found:
+        return found
+    low = prepared.lower()
+    if re.search(r"полдень", low):
+        return "12:00"
+    if re.search(r"полночь", low):
+        return "00:00"
+    if re.search(r"\bчас\s+дня\b", low):
+        return "13:00"  # «в час дня» — не «час» как единица, а 13:00
+    if re.search(r"\bчас\s+ночи\b", low):
+        return "01:00"
+    before = _BEFORE_HOUR_RE.search(textclean.numbers(prepared))
+    if before:
+        token = before.group(1).lower()
+        minutes = int(token) if token.isdigit() else _BEFORE_WORD_MINUTES.get(token, 0)
+        if 1 <= minutes <= 59:
+            return f"12:{60 - minutes:02d}"  # «без пятнадцати час» — 12:45 следующего часа
     return None
 
 

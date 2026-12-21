@@ -124,3 +124,11 @@ def test_lexicon_does_not_touch_links():
     from govorilka import lexicon
 
     assert lexicon.correct("https://марына.рф и Марына", ["Марина"]) == "https://марына.рф и Марина"
+
+
+def test_personal_glossary_with_bom_keeps_the_first_pair(tmp_path, monkeypatch):
+    # BOM в начале файла (Блокнот): первая пара раньше записывалась как «\ufeffКанон» и не срабатывала
+    personal = tmp_path / "glossary.txt"
+    personal.write_bytes(b"\xef\xbb\xbf\xd0\x9a\xd1\x83\xd0\xb1\xd0\xb5\xd1\x80\t\xd0\xba\xd1\x83\xd0\xb1\xd0\xb5\xd1\x80\xd0\xbd\xd0\xb5\xd1\x82\xd0\xb5\xd1\x81\n")
+    monkeypatch.setattr(glossary, "PERSONAL_FILE", personal)
+    assert glossary.correct("в кубернетесе упал") == "в Кубер упал"

@@ -43,7 +43,7 @@ class VoiceBook:
 
     def _load(self) -> None:
         try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
+            data = json.loads(self.path.read_text(encoding="utf-8-sig"))  # BOM не должен уводить память голосов в карантин
             entries = data.get("voices", [])
             if not isinstance(entries, list):
                 raise ValueError("voices должен быть списком")

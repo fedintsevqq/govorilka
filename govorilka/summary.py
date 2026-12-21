@@ -344,7 +344,8 @@ def download_resumable(url: str, target: Path, size: int, label: str, allowed: t
         nonlocal failures
         failures += 1
         if failures > RETRIES:
-            raise SummaryError(f"Не удалось скачать {label}: {exc}. Скачанное сохранено, нажмите ещё раз — продолжится") from exc
+            raise SummaryError(f"Не удалось скачать {label}: {message.lower()}. "
+                               "Скачанное сохранено, нажмите ещё раз — продолжится") from exc
         log.info("Загрузка %s: %s (%s), попытка %d", label, message, exc, failures)
         on_status(f"{message}, продолжаю {label}… (попытка {failures} из {RETRIES})")
         _pause(failures, cancelled)
@@ -406,7 +407,8 @@ def download_resumable(url: str, target: Path, size: int, label: str, allowed: t
             fail(exc, f"Сервер ответил {exc.code}")
         except OSError as exc:
             if _is_disk_error(exc):
-                raise DiskProblem(f"Не получается записать {label} на диск: {exc}. Освободите место или проверьте права на папку") from exc
+                log.info("Не записал %s на диск: %s", label, exc)  # английский errno — только в журнал
+                raise DiskProblem(f"Не получается записать {label} на диск. Освободите место или проверьте права на папку") from exc
             fail(exc, "Связь оборвалась")
         except installer.InstallError as exc:
             fail(exc, "Связь оборвалась")
@@ -722,10 +724,14 @@ class LlamaServer:
         try:
             with net.local_opener().open(request, timeout=1800) as response:  # свой процесс на 127.0.0.1
                 data = json.loads(response.read().decode("utf-8"))
-            answer = str(data["choices"][0]["message"]["content"])
+            content = data["choices"][0]["message"]["content"]
+            if not isinstance(content, str) or not content.strip():
+                raise SummaryError("Движок итогов вернул пустой ответ: попробуйте ещё раз")  # «None» в итогах — не ответ
+            answer = content
         except OSError as exc:
-            raise SummaryError(f"Движок итогов не ответил: {exc}") from exc
-        except (ValueError, KeyError, IndexError) as exc:
+            log.info("Движок итогов не ответил: %s", exc)  # английский текст ОС — только в журнал
+            raise SummaryError("Движок итогов не ответил: он мог упасть или ещё запускается. Попробуйте ещё раз") from exc
+        except (ValueError, KeyError, IndexError, TypeError) as exc:
             raise SummaryError("Движок итогов ответил непонятным ответом: попробуйте ещё раз") from exc
         return clean_answer(answer)
 

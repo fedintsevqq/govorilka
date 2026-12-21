@@ -149,7 +149,7 @@ def _state() -> tuple:
 def load_cached() -> None:
     """При запуске: последний каталог из сети, если он есть и цел."""
     try:
-        apply(json.loads(cache_path().read_text(encoding="utf-8")))
+        apply(json.loads(cache_path().read_text(encoding="utf-8-sig")))
     except FileNotFoundError:
         return
     except (OSError, ValueError) as exc:

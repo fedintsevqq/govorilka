@@ -357,6 +357,37 @@ def test_hotkey_follows_settings(app):
     assert c.hotkeys.chord.key == "r"
 
 
+def test_autostart_failure_is_explained_without_english(app, monkeypatch):
+    # «Не получилось изменить автозапуск: [Errno 13] Permission denied» в настройках — не объяснение
+    import errno
+
+    from govorilka import autostart
+
+    c, _ = app
+    monkeypatch.setattr(autostart, "is_enabled", lambda *a, **k: False)
+
+    def denied(enabled):
+        raise OSError(errno.EACCES, "Permission denied")
+
+    monkeypatch.setattr(autostart, "set_enabled", denied)
+    problems = c.update_settings(c.settings, autostart_on=True)
+    assert any("автозапуск" in p and "Permission denied" not in p for p in problems)
+
+
+def test_claude_launch_failure_is_explained_without_english(app, tmp_path, monkeypatch):
+    c, _ = app
+    c.last_file = tmp_path / "call.md"
+    c.last_file.write_text("# Созвон", encoding="utf-8")
+
+    def denied(*a, **k):
+        raise PermissionError("Permission denied")
+
+    monkeypatch.setattr(controller_module, "open_in_claude", denied)
+    result = c.send_to_claude()
+    assert not result.ok and "Permission denied" not in result.message
+    assert "Claude Code" in result.message
+
+
 def test_shutdown_waits_for_the_tail_of_the_recording(app):
     c, _ = app
     c.start_recording()

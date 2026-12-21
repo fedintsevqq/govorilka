@@ -102,3 +102,18 @@ def test_relative_days():
 def test_past_date_in_line_does_not_hide_a_future_one():
     hint = hint_from_line("Сначала было 5 мая 2025 в 15:00, а потом решили собраться 24 декабря в 12:00", TODAY)
     assert hint is not None and hint.date == "24.12.2026" and hint.time == "12:00"
+
+
+def test_hours_spoken_as_words():
+    # «в пять часов вечера» произносят словами — раньше такие встречи не предлагались
+    assert hint_from_line("24 декабря в пять часов вечера", TODAY).time == "17:00"
+    assert hint_from_line("24 декабря в семь вечера", TODAY).time == "19:00"
+    assert hint_from_line("24 декабря в девять утра", TODAY).time == "09:00"
+
+
+def test_noon_midnight_and_hour_of_day():
+    assert hint_from_line("24 декабря в полдень", TODAY).time == "12:00"
+    assert hint_from_line("24 декабря в полночь", TODAY).time == "00:00"
+    assert hint_from_line("24 декабря в час дня", TODAY).time == "13:00"
+    assert hint_from_line("24 декабря в час ночи", TODAY).time == "01:00"
+    assert hint_from_line("24 декабря без пятнадцати час", TODAY).time == "12:45"

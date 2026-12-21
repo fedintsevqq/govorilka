@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import logging
 import math
 import os
@@ -282,6 +283,7 @@ def write_atomic(path: Path, text: str) -> None:
 
     Временный файл у каждой записи свой, и данные сбрасываются на диск до переименования: после внезапного
     выключения компьютера на месте файла не окажется пустышки. Одновременные записи одного файла идут по очереди."""
+    text = text.encode("utf-8", "replace").decode("utf-8")  # lone surrogate из JSON провайдера («\ud800») ронял запись целиком
     path.parent.mkdir(parents=True, exist_ok=True)
     with _WRITE_GUARD:
         lock = _WRITE_LOCKS.setdefault(path.resolve(), threading.Lock())
@@ -316,6 +318,15 @@ def unique_path(path: Path) -> Path:
     return path
 
 
+def _disk_error_text(exc: OSError) -> str:
+    """По-русски, почему не записалось: английский strerror ОС виден только в журнале."""
+    if exc.errno == errno.ENOSPC:
+        return "нет места на диске"
+    if exc.errno in (errno.EACCES, errno.EPERM):
+        return "нет прав на папку с транскриптами"
+    return "не получилось записать файл транскрипта"
+
+
 class AutoSaver:
     """Переписывает файл транскрипта после каждой новой реплики.
 
@@ -343,7 +354,7 @@ class AutoSaver:
             log.error("Автосохранение в %s не удалось: %s", self.path, exc)
             if not self._failed:
                 self._failed = True
-                self._on_state(f"{exc.strerror or exc}")
+                self._on_state(_disk_error_text(exc))  # английский strerror человек не поймёт: только в журнал
             return None
         if self._failed:
             self._failed = False

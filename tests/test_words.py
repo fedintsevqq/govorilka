@@ -128,3 +128,9 @@ def test_words_are_not_fixed_inside_links_and_addresses():
     assert words.correct("пишите на марына@mail.ru") == "пишите на марына@mail.ru"
     assert words.correct("смотри https://марына.рф") == "смотри https://марына.рф"
     assert words.correct("марына пришла") == "марина пришла"  # обычное слово по-прежнему правится
+
+
+def test_candidates_non_positive_limit_is_empty():
+    # limit=-1 срезом [:limit] раньше отдавал почти весь список вместо пустого
+    assert words.candidates("марына", 0) == []
+    assert words.candidates("марына", -1) == []

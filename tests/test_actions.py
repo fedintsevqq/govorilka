@@ -163,3 +163,15 @@ def test_colon_after_owner_is_a_separator():
     assert (item.owner, item.text, item.due) == ("Собеседник 1", "позвонить клиенту", "завтра")
     # время с двоеточием — не исполнитель
     assert actions.extract("### Задачи\n- 10:30 созвон с командой\n")[0].owner == ""
+
+
+def test_tasks_inside_code_fences_are_examples_not_tasks():
+    # «- [ ]» внутри ```-блока итогов — пример кода: как задача он попадал в чек-лист,
+    # а переключение отметки правило код вместо задачи
+    md = "## Задачи\n- [ ] настоящая задача\n```\n- [ ] это код\n```\n- [ ] вторая задача\n"
+    items = actions.extract(md)
+    assert [item.text for item in items] == ["настоящая задача", "вторая задача"]
+    toggled = actions.toggle(md, 1)
+    assert "- [ ] настоящая задача" in toggled
+    assert "- [x] вторая задача" in toggled
+    assert "- [ ] это код" in toggled  # код не тронут

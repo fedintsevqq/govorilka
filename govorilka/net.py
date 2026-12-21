@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import socket
 import ssl
 import urllib.error
 import urllib.request
@@ -40,6 +41,20 @@ def use_system_certificates() -> None:
         truststore.inject_into_ssl()
     except Exception:  # noqa: BLE001 — без truststore работают сертификаты certifi
         log.info("Системные сертификаты не подключены, работают встроенные")
+
+
+def unreachable_text(exc: BaseException) -> str:
+    """Человеческая причина, почему сервер недоступен: английский текст ОС и библиотеки — только в журнал,
+    а человеку — коротко и по-русски, что именно не так."""
+    if isinstance(exc, ssl.SSLCertVerificationError):
+        return "сертификат сервера не проверяется, возможно, это поддельный адрес"
+    if isinstance(exc, socket.gaierror):
+        return "не находится адрес сервера"
+    if isinstance(exc, (TimeoutError, socket.timeout)):
+        return "сервер не отвечает вовремя"
+    if isinstance(exc, ConnectionRefusedError):
+        return "сервер отказал в соединении"
+    return "нет соединения с сервером"
 
 
 def is_loopback(url: str) -> bool:

@@ -114,9 +114,11 @@ def acquire(
 def _ask_to_show(folder: Path) -> None:
     try:
         port = int((folder / PORT_NAME).read_text(encoding="ascii").strip())
+        if not 0 < port < 65536:
+            raise ValueError(f"порт вне диапазона: {port}")  # мусор в файле: OverflowError ронял второй запуск
         with socket.create_connection(("127.0.0.1", port), timeout=1.0) as conn:
             conn.sendall(SHOW)
-    except (OSError, ValueError):
+    except (OSError, ValueError, OverflowError):
         log.info("Другая копия запущена, но не ответила на просьбу показать окно")
 
 
@@ -132,7 +134,10 @@ def _serve(server: socket.socket, on_show: Callable[[], None], stop: threading.E
             try:
                 conn.settimeout(1.0)
                 if conn.recv(16).startswith(b"show"):
-                    on_show()
+                    try:
+                        on_show()
+                    except Exception:  # noqa: BLE001 — окно не поднялось: канал «покажись» не должен умирать
+                        log.exception("Не показал окно по просьбе второй копии")
             except (OSError, TimeoutError):
                 continue
 

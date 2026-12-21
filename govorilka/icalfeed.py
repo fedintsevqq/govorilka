@@ -37,9 +37,9 @@ def fetch(url: str, timeout: float = TIMEOUT_S, opener: Callable | None = None) 
             raw = response.read(MAX_BYTES)
     except urllib.error.URLError as exc:
         reason = getattr(exc, "reason", exc)
-        raise ValueError(f"Не получилось загрузить календарь: {reason}") from None
+        raise ValueError(f"Не получилось загрузить календарь: {net.unreachable_text(reason)}") from None
     except OSError as exc:
-        raise ValueError(f"Не получилось загрузить календарь: {exc}") from None
+        raise ValueError(f"Не получилось загрузить календарь: {net.unreachable_text(exc)}") from None
     for encoding in ("utf-8", "cp1251"):  # ICS обычно utf-8, старые серверы отдают cp1251
         try:
             return raw.decode(encoding)
@@ -51,7 +51,7 @@ def fetch(url: str, timeout: float = TIMEOUT_S, opener: Callable | None = None) 
 def load_feeds(path: Path) -> list[str]:
     """Список подключённых ссылок. Битый файл — пусто, а не падение."""
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(path.read_text(encoding="utf-8-sig"))  # utf-8-sig: Блокнот добавляет BOM — список ссылок не должен теряться
     except (OSError, ValueError):
         return []
     if not isinstance(raw, list):
