@@ -34,7 +34,10 @@ class NoHotkeys:
 
 
 @pytest.fixture
-def backend(qapp, tmp_path):
+def backend(qapp, tmp_path, monkeypatch):
+    from govorilka.qt import backend as backend_module
+
+    monkeypatch.setattr(backend_module, "DATA_DIR", tmp_path)  # календарь и журнал — только во временном каталоге
     settings = Settings(transcripts_dir=str(tmp_path))
     created = Backend(lambda listener: Controller(listener, settings, hotkeys=NoHotkeys()))
     yield created
@@ -60,6 +63,27 @@ def test_summary_ready_reaches_the_tray_when_the_window_is_hidden(backend):
     backend.setTrayMode(True)
     backend._on_summary_done("ok", "")
     assert notices and notices[0][0] == "Итоги готовы"
+
+
+def test_calendar_slot_saves_edits_and_deletes(backend):
+    assert backend.saveEvent({"title": "Планёрка", "date": "21.12.2026", "startTime": "15:00", "endTime": "16:00"}) == ""
+    events = backend.calendarEvents
+    assert [event["title"] for event in events] == ["Планёрка"]
+    uid = events[0]["uid"]
+    assert backend.saveEvent({"uid": uid, "title": "Планёрка перенесена", "date": "22.12.2026",
+                              "startTime": "15:00", "endTime": "16:00"}) == ""
+    assert [event["title"] for event in backend.calendarEvents] == ["Планёрка перенесена"]
+    backend.removeEvent(uid)
+    assert backend.calendarEvents == []
+
+
+def test_calendar_slot_explains_mistakes_in_russian(backend):
+    assert "Не разобрал дату" in backend.saveEvent(
+        {"title": "x", "date": "послезавтра", "startTime": "10:00", "endTime": "11:00"}
+    )
+    assert "позже начала" in backend.saveEvent(
+        {"title": "x", "date": "21.12.2026", "startTime": "12:00", "endTime": "11:00"}
+    )
 
 
 def test_save_as_extension_follows_the_chosen_filter(backend, tmp_path, monkeypatch):
@@ -728,11 +752,13 @@ def test_claude_workdir_can_be_cleared_but_other_texts_keep_their_value():
     assert result.claude_workdir == "" and result.transcripts_dir == "C:/t"
 
 
-def test_window_action_brings_back_a_minimized_window(qapp, tmp_path):
+def test_window_action_brings_back_a_minimized_window(qapp, tmp_path, monkeypatch):
     from PySide6.QtGui import QWindow
 
+    from govorilka.qt import backend as backend_module
     from govorilka.qt.app import create_engine
 
+    monkeypatch.setattr(backend_module, "DATA_DIR", tmp_path)
     settings = Settings(transcripts_dir=str(tmp_path), tour_done=True)
     backend = Backend(lambda listener: Controller(listener, settings, hotkeys=NoHotkeys()))
     engine = create_engine(backend, strict=True)

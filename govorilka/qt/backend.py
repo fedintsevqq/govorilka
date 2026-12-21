@@ -46,6 +46,7 @@ from govorilka.pipeline import TextEvent
 from govorilka import ai, asr_models, assistant, features, installer, model_catalog, permissions, secrets_store, updates, version
 from govorilka import models as model_files  # имя models занято свойством со списком моделей
 from govorilka import summary
+from govorilka.eventcal import CalendarStore, parse_fields
 from govorilka.qt import autopaste, capture_guard, mac_overlay
 from govorilka.qt.foreground import allow_foreground_handoff, bring_to_front
 from govorilka.qt.models import TranscriptModel
@@ -327,6 +328,7 @@ class Backend(QObject):
         self._install_error = ""
         self._reminder_fired = ""  # слот напоминания, о котором уже напомнили: «2026-12-21 10:00»
         self._window_hidden = False  # окно спрятано в трей: плашки в нём никто не видит
+        self._calendar = CalendarStore(DATA_DIR / "calendar.json")
 
         for signal, slot in (
             (self._state_in, self._on_state),
@@ -1225,6 +1227,30 @@ class Backend(QObject):
     def openTranscript(self) -> None:  # noqa: N802
         if not self.controller.open_transcript():
             self.toast.emit("Транскрипта пока нет", "info")
+
+    calendarChanged = Signal()
+
+    @Property("QVariantList", notify=calendarChanged)
+    def calendarEvents(self) -> list:  # noqa: N802
+        """Все встречи календаря: свои и подключённые, от самой ранней."""
+        return [asdict(event) for event in self._calendar.events()]
+
+    @Slot("QVariantMap", result=str)
+    def saveEvent(self, data) -> str:  # noqa: N802
+        """Сохранить встречу из окна редактора. Пустая строка — всё хорошо, иначе текст для человека."""
+        try:
+            self._calendar.upsert(parse_fields(dict(data)))
+        except ValueError as exc:
+            return str(exc)
+        except OSError as exc:
+            return f"Не получилось сохранить встречу: {exc}"
+        self.calendarChanged.emit()
+        return ""
+
+    @Slot(str)
+    def removeEvent(self, uid: str) -> None:  # noqa: N802
+        if self._calendar.delete(uid):
+            self.calendarChanged.emit()
 
     @Slot(result="QVariantList")
     @safe_slot

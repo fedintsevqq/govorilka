@@ -1,0 +1,78 @@
+"""Свой календарь: файл встреч переживает перезапуск, правки и чужие календари."""
+
+import json
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from govorilka.eventcal import CalendarStore, CalEvent, parse_fields
+
+
+def test_fields_round_trip_through_a_store(tmp_path):
+    store = CalendarStore(tmp_path / "calendar.json")
+    event = parse_fields({"title": "Планёрка", "date": "21.12.2026", "startTime": "15:00", "endTime": "16:00"})
+    store.upsert(event)
+
+    fresh = CalendarStore(tmp_path / "calendar.json")
+    loaded = fresh.events()
+    assert len(loaded) == 1
+    assert loaded[0].title == "Планёрка"
+    assert loaded[0].start.startswith("2026-12-21T15:00")
+    assert "+0" in loaded[0].start or loaded[0].start.endswith("Z")  # пояс компьютера сохранён
+
+
+def test_upsert_updates_by_uid_and_delete_removes(tmp_path):
+    store = CalendarStore(tmp_path / "calendar.json")
+    event = parse_fields({"title": "Встреча", "date": "21.12.2026", "startTime": "10:00", "endTime": "11:00"})
+    store.upsert(event)
+    store.upsert(parse_fields({**{"title": "Встреча перенесена", "date": "22.12.2026",
+                                 "startTime": "10:00", "endTime": "11:00"}, "uid": event.uid}))
+    assert [e.title for e in store.events()] == ["Встреча перенесена"]
+    assert store.delete(event.uid) is True
+    assert store.events() == []
+    assert store.delete("нет-такого") is False
+
+
+def test_replace_calendar_leaves_other_calendars_alone(tmp_path):
+    store = CalendarStore(tmp_path / "calendar.json")
+    store.upsert(CalEvent(uid="mine", title="Своя", start="2026-12-21T10:00:00+03:00", end="2026-12-21T11:00:00+03:00"))
+    store.replace_calendar("ics:Яндекс", [CalEvent(uid="y1", title="Из Яндекса", start="2026-12-22T10:00:00+03:00",
+                                                   end="2026-12-22T11:00:00+03:00", source="ics:Яндекс",
+                                                   calendar="ics:Яндекс")])
+    store.replace_calendar("ics:Яндекс", [CalEvent(uid="y2", title="Из Яндекса снова",
+                                                   start="2026-12-23T10:00:00+03:00", end="2026-12-23T11:00:00+03:00",
+                                                   source="ics:Яндекс", calendar="ics:Яндекс")])
+    titles = {event.uid for event in store.events()}
+    assert titles == {"mine", "y2"}  # своя встреча цела, старая чужая заменена новой
+
+
+def test_broken_file_does_not_break_the_store(tmp_path):
+    path = tmp_path / "calendar.json"
+    path.write_text("{ это не json", encoding="utf-8")
+    assert CalendarStore(path).events() == []
+
+
+def test_parse_fields_explains_mistakes_in_russian():
+    with pytest.raises(ValueError, match="Не разобрал дату"):
+        parse_fields({"title": "x", "date": "завтра", "startTime": "10:00", "endTime": "11:00"})
+    with pytest.raises(ValueError, match="Не разобрал время"):
+        parse_fields({"title": "x", "date": "21.12.2026", "startTime": "пол второго", "endTime": "11:00"})
+    with pytest.raises(ValueError, match="позже начала"):
+        parse_fields({"title": "x", "date": "21.12.2026", "startTime": "11:00", "endTime": "10:00"})
+
+
+def test_parse_fields_keeps_local_time_and_fills_defaults():
+    event = parse_fields({"title": "", "date": "21.12.2026", "startTime": "9:5", "endTime": "10:00"})
+    start = datetime.fromisoformat(event.start)
+    assert (start.hour, start.minute) == (9, 5)
+    assert start.tzinfo is not None
+    assert event.title == "Встреча"
+    assert event.uid and event.source == "local"
+
+
+def test_written_file_is_valid_json(tmp_path):
+    store = CalendarStore(tmp_path / "calendar.json")
+    store.upsert(parse_fields({"title": "Дело", "date": "21.12.2026", "startTime": "10:00", "endTime": "11:00"}))
+    raw = json.loads((tmp_path / "calendar.json").read_text(encoding="utf-8"))
+    assert raw[0]["title"] == "Дело"

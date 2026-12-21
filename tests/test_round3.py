@@ -52,12 +52,12 @@ def test_features_after_an_update_are_only_what_came_since_then():
     assert all(f.since == "0.3.3" for f in new if f.key not in {"search", "summary-api", "lexicon", "glossary", "clean-text", "hints-topic", "participants",
                                                                 "voice-hints", "edit-utterance", "glossary-editor", "search-filters", "summary-templates", "dictation-clean",
                                                                 "action-items", "confidence-marks", "live-transcript", "linux-recording", "window-participants",
-                                                                "recording-reminder"})
-    assert [f.key for f in features.new_since("0.4.0")] == ["recording-reminder", "window-participants",
+                                                                "recording-reminder", "calendar"})
+    assert [f.key for f in features.new_since("0.4.0")] == ["calendar", "recording-reminder", "window-participants",
                                                              "action-items", "confidence-marks", "live-transcript", "linux-recording",
                                                              "voice-hints", "edit-utterance", "glossary-editor", "search-filters", "summary-templates", "dictation-clean",
                                                              "lexicon", "glossary", "clean-text", "hints-topic", "participants"]  # новое в 0.5.0–0.7.0
-    assert [f.key for f in features.new_since("0.3.3")] == ["recording-reminder", "window-participants",
+    assert [f.key for f in features.new_since("0.3.3")] == ["calendar", "recording-reminder", "window-participants",
                                                              "action-items", "confidence-marks", "live-transcript", "linux-recording",
                                                              "voice-hints", "edit-utterance", "glossary-editor", "search-filters", "summary-templates", "dictation-clean",
                                                              "lexicon", "glossary", "clean-text", "hints-topic", "participants", "summary-api", "search"]  # новое в 0.4.0–0.7.0

@@ -605,6 +605,7 @@ ApplicationWindow {
                             ChipToggle { exclusive: true; text: "Разговор"; iconName: "people"; checked: window.panel === "feed"; onClicked: window.panel = "feed"; tip: "Реплики созвона" }
                             ChipToggle { exclusive: true; text: "Итоги"; iconName: "sparkle"; checked: window.panel === "summary"; onClicked: window.panel = "summary"; tip: "Кратко, решения, задачи и открытые вопросы: считает модель на этом компьютере" }
                             ChipToggle { exclusive: true; text: "Поиск"; iconName: "search"; checked: window.panel === "search"; onClicked: window.panel = "search"; tip: "Поиск по прошлым созвонам, запрос можно надиктовать" }
+                            ChipToggle { exclusive: true; text: "Календарь"; iconName: "calendar"; checked: window.panel === "calendar"; onClicked: window.panel = "calendar"; tip: "Встречи рядом с разговором: хранятся на этом компьютере" }
                         }
                         Text {
                             Layout.fillWidth: true
@@ -675,6 +676,11 @@ ApplicationWindow {
                 }
                 SearchPanel {
                     visible: window.panel === "search"
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                }
+                CalendarPanel {
+                    visible: window.panel === "calendar"
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                 }
