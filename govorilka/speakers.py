@@ -28,7 +28,7 @@ class SpeakerModel:
     """Модель отпечатков голоса (26 МБ). Одна на приложение."""
 
     def __init__(self, on_status: models.StatusCallback = lambda _: None) -> None:
-        from onnx_asr.loader import Manager
+        from onnx_asr.loader import Manager  # type: ignore[attr-defined]  # библиотека не помечает Manager экспортом
         from onnx_asr.model_specs import create_se_resolver
 
         models.ensure_downloaded("se", models.SPEAKER_REPO, "модель голосов", on_status)
@@ -38,8 +38,11 @@ class SpeakerModel:
 
     def embed(self, audio: np.ndarray) -> np.ndarray:
         with self._lock:
-            vector = np.asarray(self._model.embedding(audio, sample_rate=SAMPLE_RATE), dtype=np.float32).reshape(-1)
-        return vector / (np.linalg.norm(vector) or 1.0)
+            vector: np.ndarray = np.asarray(
+                self._model.embedding(audio, sample_rate=SAMPLE_RATE),  # type: ignore[arg-type]
+                dtype=np.float32,
+            ).reshape(-1)
+        return np.asarray(vector / (np.linalg.norm(vector) or 1.0), dtype=np.float32)
 
 
 @dataclass
@@ -49,7 +52,7 @@ class _Voice:
 
     @property
     def centroid(self) -> np.ndarray:
-        return self.total / (np.linalg.norm(self.total) or 1.0)
+        return np.asarray(self.total / (np.linalg.norm(self.total) or 1.0), dtype=np.float32)
 
 
 @dataclass(frozen=True)
@@ -109,7 +112,7 @@ class Diarizer:
         clusters = cluster_samples(vectors, [s.seconds for s in self.history])
         numbers = stable_numbers(clusters, [s.label for s in self.history])
         regrouped = []
-        for sample, number in zip(self.history, numbers):
+        for sample, number in zip(self.history, numbers, strict=True):
             if sample.label and sample.label != number:
                 self._changes[sample.key] = number
             regrouped.append(replace(sample, label=number) if sample.label != number else sample)
@@ -120,7 +123,7 @@ class Diarizer:
             number = self._nearest(sample.vector) or sample.label
             if number != sample.label:
                 self._changes[sample.key] = number
-                sample = replace(sample, label=number)
+                sample = replace(sample, label=number)  # noqa: PLW2901 — дальше фраза идёт в новый список
             shorts.append(sample)
         self.short = shorts
 
@@ -146,7 +149,7 @@ class Diarizer:
 def stable_numbers(clusters: list[int], previous: list[int]) -> list[int]:
     """Номера групп для показа. Группа получает номер, который носило больше всего её фраз: «Собеседник 2» остаётся
     «Собеседником 2», даже если пересчёт перетасовал группы. Новой группе — наименьший свободный номер с 1."""
-    overlap = Counter((c, p) for c, p in zip(clusters, previous) if p >= 1)
+    overlap = Counter((c, p) for c, p in zip(clusters, previous, strict=True) if p >= 1)
     numbers: dict[int, int] = {}
     used: set[int] = set()
     for (cluster, number), _count in sorted(overlap.items(), key=lambda kv: (-kv[1], kv[0][1], kv[0][0])):

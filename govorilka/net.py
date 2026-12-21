@@ -20,7 +20,7 @@ def ssl_context() -> ssl.SSLContext | None:
         import truststore
 
         return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001, S110 — нет truststore, идём на certifi
         pass
     try:
         import certifi

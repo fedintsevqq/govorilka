@@ -309,3 +309,37 @@ def test_download_survives_garbage_content_length(tmp_path, monkeypatch):
     installer.download("https://github.com/a/b", target, 100, status.append, allowed=("github.com",))
     assert target.exists()
     assert status
+
+
+def test_broken_connection_mid_download_is_a_clear_error_without_leftovers(tmp_path, monkeypatch):
+    """Обрыв посреди скачивания — это не ошибка сети в виде OSError.
+
+    http.client.IncompleteRead и RemoteDisconnected наследуются от HTTPException, а не от OSError:
+    без своей ветки человек видел бы английский текст исключения («IncompleteRead…»), а половинка
+    файла `.part` оставалась бы рядом с программой до следующей попытки.
+    """
+    import http.client
+
+    from govorilka import installer
+
+    class Broken:
+        headers = {"Content-Length": "1000"}
+
+        def geturl(self):
+            return "https://github.com/a/b"
+
+        def read(self, _n):
+            raise http.client.IncompleteRead(b"half", 500)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: Broken())
+    target = tmp_path / "Govorilka.new.exe"
+    with pytest.raises(installer.InstallError, match="Скачивание оборвалось"):
+        installer.download("https://github.com/a/b", target, 1000, lambda _: None, allowed=("github.com",))
+    assert not target.exists()
+    assert list(tmp_path.glob("*.part")) == []  # половинка файла не осталась

@@ -65,7 +65,8 @@ def _mac_path(app: DesktopApp) -> str | None:
             return str(candidate)
     try:  # внешний диск, другая папка, переименованный .app: система знает приложение по идентификатору
         lines = subprocess.run(
-            ["mdfind", f"kMDItemCFBundleIdentifier == '{app.mac_id}'"], capture_output=True, text=True, timeout=8
+            ["mdfind", f"kMDItemCFBundleIdentifier == '{app.mac_id}'"], capture_output=True, text=True, timeout=8,
+            check=False,
         ).stdout.splitlines()
     except (OSError, subprocess.SubprocessError):
         lines = []
@@ -73,7 +74,7 @@ def _mac_path(app: DesktopApp) -> str | None:
         if line.endswith(".app") and Path(line).exists():
             return line
     try:  # последняя проверка: Launch Services по имени (код возврата 0 — приложение нашлось)
-        if subprocess.run(["open", "-Ra", app.mac_bundle], capture_output=True, timeout=8).returncode == 0:
+        if subprocess.run(["open", "-Ra", app.mac_bundle], capture_output=True, timeout=8, check=False).returncode == 0:
             return app.mac_bundle
     except (OSError, subprocess.SubprocessError):
         pass
@@ -101,7 +102,7 @@ def _windows_app_id(app: DesktopApp) -> str | None:
     try:
         result = subprocess.run(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
-            capture_output=True, text=True, encoding="utf-8", timeout=10,
+            capture_output=True, text=True, encoding="utf-8", timeout=10, check=False,
             creationflags=subprocess.CREATE_NO_WINDOW,  # type: ignore[attr-defined]  # только Windows
         )
     except (OSError, subprocess.SubprocessError) as exc:

@@ -215,10 +215,10 @@ class WindowsKeyboard:
 _MAC_FLAGS = {"shift": 0x20000, "ctrl": 0x40000, "alt": 0x80000, "cmd": 0x100000}
 _MAC_MOD_CODES = {54, 55, 56, 57, 58, 59, 60, 61, 62, 63}  # модификаторы, caps lock, fn
 _MAC_CODES = {
-    **dict(zip("asdfhgzxcvbqweryt", (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17))),
-    **dict(zip("123465", (18, 19, 20, 21, 22, 23))),
-    **dict(zip("9780", (25, 26, 28, 29))),
-    **dict(zip("ouiplkjnm", (31, 32, 34, 35, 37, 40, 38, 45, 46))),
+    **dict(zip("asdfhgzxcvbqweryt", (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17), strict=True)),
+    **dict(zip("123465", (18, 19, 20, 21, 22, 23), strict=True)),
+    **dict(zip("9780", (25, 26, 28, 29), strict=True)),
+    **dict(zip("ouiplkjnm", (31, 32, 34, 35, 37, 40, 38, 45, 46), strict=True)),
     "space": 49,
     **{"f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100, "f9": 101},
     **{"f10": 109, "f11": 103, "f12": 111, "f13": 105, "f14": 107, "f15": 113, "f16": 106, "f17": 64},
@@ -335,10 +335,11 @@ def windows_language_switch() -> frozenset[str] | None:
 
     value = None
     try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Keyboard Layout\Toggle") as key:
+        # типы winreg есть только под Windows: на других системах mypy видит голый модуль
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Keyboard Layout\Toggle") as key:  # type: ignore[attr-defined]
             for name in ("Language Hotkey", "Hotkey"):
                 try:
-                    value = str(winreg.QueryValueEx(key, name)[0])
+                    value = str(winreg.QueryValueEx(key, name)[0])  # type: ignore[attr-defined]
                     break
                 except FileNotFoundError:
                     continue
@@ -405,7 +406,8 @@ class LinuxKeyboard:
         with LinuxKeyboard._lock:
             self._x11.XQueryKeymap(LinuxKeyboard._display, buffer)
         bits = buffer.raw
-        mods, keys = set(), set()
+        mods: set[str] = set()
+        keys: set[str] = set()
         for code, name in LinuxKeyboard._map.items():
             if bits[code >> 3] & (1 << (code & 7)):
                 (mods if name in MODIFIERS else keys).add(name)

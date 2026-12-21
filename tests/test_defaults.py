@@ -85,3 +85,43 @@ def test_garbage_values_for_enums_fall_back_to_defaults(tmp_path):
     assert settings.hotkey_action == "menu"
     assert settings.ai_open_in == "auto"
     assert settings.assistant_source == "local"
+
+
+def test_startup_is_never_silent_when_the_program_cannot_start(monkeypatch):
+    """Собранное приложение запускается без консоли: без верхнего перехвата сбой выглядел бы как «не открывается».
+
+    Самая частая причина — недоступная папка данных (нет прав, кончилось место): журнал в файл не пишется,
+    и человек не узнаёт вообще ничего загадочнее, чем «иконка не реагирует».
+    """
+    from govorilka import app
+
+    shown = []
+    monkeypatch.setattr(app, "show_startup_failure", lambda text: shown.append(text))
+    monkeypatch.setattr(app, "setup_logging", lambda: (_ for _ in ()).throw(OSError("нет места на диске")))
+
+    with pytest.raises(SystemExit) as exit_info:
+        app.main()
+
+    assert exit_info.value.code == 1
+    assert shown and "нет места на диске" in shown[0]
+    assert "GOVORILKA_DATA_DIR" in shown[0]  # подсказка, что делать
+
+
+def test_logging_falls_back_to_console_when_the_data_folder_is_unavailable(monkeypatch, tmp_path):
+    """Папка данных недоступна — программа обязана запуститься без файла журнала, а не умереть на первой строке."""
+    from govorilka import app
+
+    fake_file = tmp_path / "не-папка"
+    fake_file.write_text("x", encoding="utf-8")
+    monkeypatch.setattr(app, "FROZEN", True)
+    monkeypatch.setattr(app, "DATA_DIR", fake_file / "govorilka")  # mkdir внутри файла даёт OSError
+    monkeypatch.setattr(app, "enable_crash_trace", lambda: None)
+
+    app.setup_logging()  # не должно бросить
+
+
+def test_startup_failure_text_names_the_cause():
+    from govorilka import app
+
+    text = app.startup_failure_text(PermissionError(13, "Permission denied"))
+    assert "PermissionError" in text and "GOVORILKA_DATA_DIR" in text

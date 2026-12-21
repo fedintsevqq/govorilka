@@ -11,6 +11,7 @@ from pathlib import Path
 from govorilka.config import DATA_DIR, FROZEN
 
 BACKGROUND_FLAG = "--background"
+_KEEP_ALIVE: list[object] = []  # ссылки на объекты, которые обязаны пережить функцию
 
 
 def setup_logging() -> None:
@@ -23,13 +24,21 @@ def setup_logging() -> None:
     if FROZEN:
         os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
         # у собранного приложения нет консоли — пишем лог в файл, чтобы было что прислать при сбое
-        DATA_DIR.mkdir(parents=True, exist_ok=True)
         from logging.handlers import RotatingFileHandler
 
-        # лог не растёт бесконечно: 3 файла по 2 МБ хватает, чтобы разобрать любую проблему
-        handler = RotatingFileHandler(DATA_DIR / "govorilka.log", maxBytes=2_000_000, backupCount=3, encoding="utf-8")
-        logging.basicConfig(level=logging.INFO, format=log_format, handlers=[handler])
-        enable_crash_trace()
+        try:
+            DATA_DIR.mkdir(parents=True, exist_ok=True)
+            # лог не растёт бесконечно: 3 файла по 2 МБ хватает, чтобы разобрать любую проблему
+            handler = RotatingFileHandler(DATA_DIR / "govorilka.log", maxBytes=2_000_000, backupCount=3,
+                                          encoding="utf-8")
+        except OSError as exc:
+            # папка данных недоступна (нет прав, кончилось место): работаем без файла журнала,
+            # иначе собранное приложение умирало бы до того, как успело что-то сказать
+            logging.basicConfig(level=logging.INFO, format=log_format)
+            logging.getLogger(__name__).warning("Журнал в файл не пишется, папка данных недоступна: %s", exc)
+        else:
+            logging.basicConfig(level=logging.INFO, format=log_format, handlers=[handler])
+            enable_crash_trace()
     else:
         logging.basicConfig(level=logging.INFO, format=log_format)
     # исключение в фоновом потоке не должно пропасть молча: пишем его в журнал с полным стеком
@@ -57,7 +66,38 @@ def enable_crash_trace() -> None:
         logging.getLogger(__name__).exception("Не включил запись сбоев")
 
 
+def startup_failure_text(exc: BaseException) -> str:
+    """Что показать человеку, если программа не смогла запуститься."""
+    return ("Говорилка не смогла запуститься.\n\n"
+            f"{type(exc).__name__}: {exc}\n\n"
+            "Чаще всего это занятое или недоступное место для данных: проверьте свободное место на диске, "
+            "права на папку данных и переменную GOVORILKA_DATA_DIR.")
+
+
+def show_startup_failure(text: str) -> None:
+    """Системное окно с причиной: у оконного .exe нет консоли, и без него сбой выглядит как «не открывается»."""
+    try:
+        from PySide6.QtWidgets import QApplication, QMessageBox
+
+        # приложение нельзя создавать «на время»: без живой ссылки окно исчезло бы вместе с объектом
+        _KEEP_ALIVE.append(QApplication.instance() or QApplication([]))
+        QMessageBox.critical(None, "Говорилка не запустилась", text)
+    except Exception:  # noqa: BLE001 — окна может не быть вовсе (сломанная установка Qt, нет экрана)
+        print(text, file=sys.stderr or sys.stdout)
+
+
 def main() -> None:
+    try:
+        _start()
+    except SystemExit:
+        raise
+    except Exception as exc:  # noqa: BLE001 — любая причина обязана дойти до человека, а не умереть в пустоту
+        logging.getLogger(__name__).exception("Говорилка не запустилась")
+        show_startup_failure(startup_failure_text(exc))
+        sys.exit(1)
+
+
+def _start() -> None:
     setup_logging()
     from govorilka import net
 

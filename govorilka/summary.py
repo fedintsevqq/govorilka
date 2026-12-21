@@ -477,7 +477,7 @@ def _install_engine(build: EngineBuild, on_status: Callable[[str], None], cancel
                 names = bundle.namelist()
                 if any(name.startswith("/") or "\\" in name or ".." in Path(name).parts for name in names):
                     raise SummaryError("Подозрительный архив движка") from None
-                bundle.extractall(staging)
+                bundle.extractall(staging)  # noqa: S202 — имена сверены строкой выше
         else:
             with tarfile.open(archive) as bundle:
                 try:
@@ -486,7 +486,7 @@ def _install_engine(build: EngineBuild, on_status: Callable[[str], None], cancel
                     names = bundle.getnames()
                     if any(name.startswith("/") or ".." in Path(name).parts for name in names):
                         raise SummaryError("Подозрительный архив движка") from None
-                    bundle.extractall(staging)
+                    bundle.extractall(staging)  # noqa: S202 — имена сверены строкой выше
         binary = staging / build.binary
         if not binary.is_file():
             raise SummaryError("В архиве движка не нашлось llama-server")
@@ -580,7 +580,7 @@ def _kill_with_parent_posix() -> None:
 
         libc = ctypes.CDLL("libc.so.6", use_errno=True)
         libc.prctl(1, 15)  # PR_SET_PDEATHSIG=SIGTERM
-    except Exception:  # noqa: BLE001 — обычный выход всё равно гасит сервер через atexit
+    except Exception:  # noqa: BLE001, S110 — обычный выход всё равно гасит сервер через atexit
         pass
 
 
@@ -658,7 +658,7 @@ class LlamaServer:
         try:
             self._process = subprocess.Popen(  # noqa: S603 — программа и модель скачаны нами и сверены по SHA-256
                 command, stdin=subprocess.DEVNULL, stdout=log_file, stderr=subprocess.STDOUT,
-                creationflags=flags, cwd=str(engine.parent), preexec_fn=preexec,
+                creationflags=flags, cwd=str(engine.parent), preexec_fn=preexec,  # noqa: PLW1509 — нужен PR_SET_PDEATHSIG
             )
         finally:
             log_file.close()  # у процесса своя копия

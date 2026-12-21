@@ -46,7 +46,7 @@ def make_call(speakers: int, rng: np.random.Generator) -> tuple[list[Sample], li
 def score(pred: list[int], truth: list[int], seconds: list[float]) -> float:
     """Доля веса (секунд или реплик), подписанного верно, при лучшем сопоставлении кластеров людям (жадно)."""
     pairs: dict[tuple[int, int], float] = {}
-    for p, t, s in zip(pred, truth, seconds):
+    for p, t, s in zip(pred, truth, seconds, strict=True):
         pairs[(p, t)] = pairs.get((p, t), 0.0) + s
     used_p, used_t, good = set(), set(), 0.0
     for (p, t), s in sorted(pairs.items(), key=lambda kv: -kv[1]):

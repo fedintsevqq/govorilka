@@ -496,3 +496,29 @@ def test_phrase_processor_passes_regrouped_labels_to_the_transcript():
     processor.handle(SegmentEvent("final", np.zeros(SR * 3, np.float32), 5.0))
     assert relabels == [("system", {0.0: "Собеседник 1", 2.0: "Собеседник 3"})]
     assert texts[0].speaker == "Собеседник 1"
+
+
+def test_stable_numbers_refuse_mismatched_history():
+    """Длины обязаны совпадать: раньше zip молча обрезал список, и часть реплик теряла подпись.
+
+    Теперь несовпадение — это ValueError сразу, а не тихо испорченные подписи в готовом транскрипте.
+    """
+    import pytest
+
+    from govorilka.speakers import stable_numbers
+
+    with pytest.raises(ValueError):
+        stable_numbers([0, 0, 1], [1, 1])
+
+
+def test_refine_result_heard_is_never_shared():
+    """«heard» по умолчанию — свой список, а не один на все результаты.
+
+    Раньше в аннотации стоял list, а значением по умолчанию был кортеж: код, дописывающий имена,
+    падал бы на нём с AttributeError, а общий список на все результаты подмешивал бы чужие имена.
+    """
+    from govorilka.refine import RefineResult
+
+    first, second = RefineResult(0, 0, []), RefineResult(0, 0, [])
+    first.heard.append("Аня")
+    assert second.heard == []

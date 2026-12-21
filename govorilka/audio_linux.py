@@ -17,7 +17,7 @@ import subprocess
 import threading
 import time
 
-from govorilka.audio_base import CHUNK_SECONDS, AudioChunk, AudioError, Capture, DeviceInfo, int16_to_mono
+from govorilka.audio_base import CHUNK_SECONDS, AudioChunk, AudioError, DeviceInfo, int16_to_mono
 from govorilka.config import SAMPLE_RATE
 
 log = logging.getLogger(__name__)
@@ -57,7 +57,8 @@ def _pactl(*args: str) -> str:
     try:
         # окружение наследуем целиком: pactl находит сокет звуковой системы по XDG_RUNTIME_DIR / PULSE_SERVER,
         # и затирание окружения оставило бы программу без устройств; LC_ALL=C — чтобы разбор не зависел от языка
-        result = subprocess.run(["pactl", *args], capture_output=True, text=True, timeout=5, env=dict(os.environ, LC_ALL="C"))
+        result = subprocess.run(["pactl", *args], capture_output=True, text=True, timeout=5, check=False,
+                                env=dict(os.environ, LC_ALL="C"))
     except FileNotFoundError as exc:  # pactl может быть не установлен — это не падение, а понятная ошибка
         raise AudioError(f"{NO_PULSE}: утилита pactl не найдена") from exc
     except subprocess.TimeoutExpired as exc:

@@ -52,8 +52,6 @@ def ensure_voice(key: str, on_status=lambda _: None, cancelled=lambda: False) ->
     config = folder / f"{name}.onnx.json"
     if onnx.exists() and config.exists():
         return onnx
-    import requests
-
     for target, ext in ((onnx, "onnx"), (config, "onnx.json")):
         if target.exists():
             continue

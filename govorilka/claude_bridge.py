@@ -172,7 +172,7 @@ def open_in_claude(transcript_file: Path, workdir: Path, prompt: str) -> None:
         script = build_applescript(build_shell_command(claude, workdir, prompt))
         try:
             result = subprocess.run(
-                ["osascript", "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=30
+                ["osascript", "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=30, check=False
             )
         except subprocess.TimeoutExpired as exc:
             # первый запуск: macOS спрашивает, можно ли Говорилке управлять Терминалом, и ждёт ответа

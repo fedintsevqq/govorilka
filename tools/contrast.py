@@ -42,7 +42,7 @@ def load_palette(path: Path = THEME) -> dict[str, dict[str, str]]:
         palette["light"].setdefault(name, value)
     others = re.search(r"readonly property var others: dark\s*\?\s*\[(.*?)\]\s*:\s*\[(.*?)\]", text, re.S)
     if others:
-        for mode, group in zip(("dark", "light"), others.groups()):
+        for mode, group in zip(("dark", "light"), others.groups(), strict=True):
             for i, color in enumerate(re.findall(r"#[0-9A-Fa-f]{6}", group)):
                 palette[mode][f"others{i}"] = color
     return palette

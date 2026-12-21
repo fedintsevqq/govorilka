@@ -99,3 +99,54 @@ def test_nothing_is_compared_with_none_by_equality():
 def test_every_module_compiles(path):
     # файл с синтаксической ошибкой не заметен, пока до него не дойдёт запуск
     compile(path.read_text(encoding="utf-8"), str(path), "exec")
+
+
+# --- Ворота качества не должны слабеть молча ---------------------------------------------------
+# ruff и mypy запускаются в CI отдельными шагами, но конфиг может «потерять» правило во время
+# правки, и тогда ошибки снова начнут копиться до следующего аудита. Эти проверки читают сами
+# конфиги: набор правил обязан остаться прежним, а шаги проверки — на месте.
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def lint_config() -> dict:
+    import tomllib
+
+    with (ROOT / "ruff.toml").open("rb") as file:
+        return tomllib.load(file)["lint"]
+
+
+def test_ruff_keeps_bug_prone_rules():
+    lint = lint_config()
+    for rule in ("E4", "E7", "E9", "F", "B", "PLW", "S"):
+        assert rule in lint["select"], f"правило {rule} пропало из select — ошибки этого класса снова не ловятся"
+
+
+def test_ruff_does_not_ignore_bug_prone_rules():
+    # игнорировать можно только то, что проверено вручную при аудите; F/B/E9 глушить нельзя —
+    # это как раз неопределённые имена, битые вызовы и синтаксис
+    for rule in ("E4", "E7", "E9", "F", "B"):
+        assert rule not in lint_config()["ignore"], f"правило {rule} заглушено — эти ошибки обязаны валить проверку"
+
+
+def test_mypy_gate_is_strict_and_has_files():
+    config = (ROOT / "mypy.ini").read_text(encoding="utf-8")
+    assert "strict = True" in config, "строгая проверка типов выключена"
+    checked = config.split("files =", 1)[1].split("show_error_codes", 1)[0]
+    modules = [line.strip().rstrip(",") for line in checked.splitlines() if line.strip().startswith("govorilka/")]
+    assert len(modules) >= 5, "список проверяемых модулей сузился почти до нуля"
+    for module in modules:
+        assert (ROOT / module).is_file(), f"в mypy.ini указан несуществующий файл: {module}"
+
+
+def test_ci_runs_the_quality_gates():
+    workflow = (ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
+    assert "ruff check" in workflow, "ruff не запускается в CI"
+    assert "python -m mypy" in workflow, "mypy не запускается в CI"
+
+
+def test_quality_tools_are_pinned():
+    dev = (ROOT / "requirements-dev.txt").read_text(encoding="utf-8")
+    for tool in ("ruff", "mypy"):
+        pinned = [line for line in dev.splitlines() if line.startswith(tool + "==")]
+        assert pinned, f"{tool} не закреплён в requirements-dev.txt: новая версия правил внезапно уронит CI"

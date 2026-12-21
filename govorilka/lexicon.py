@@ -32,7 +32,7 @@ def distance_one(left: str, right: str) -> bool:
     if left == right or abs(len(left) - len(right)) > 1:
         return False
     if len(left) == len(right):
-        return sum(1 for a, b in zip(left, right) if a != b) == 1
+        return sum(1 for a, b in zip(left, right, strict=True) if a != b) == 1
     short, long = (left, right) if len(left) < len(right) else (right, left)
     i = j = skipped = 0
     while i < len(short) and j < len(long):

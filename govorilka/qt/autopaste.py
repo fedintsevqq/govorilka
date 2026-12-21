@@ -155,7 +155,7 @@ def _linux_title() -> str:
     try:
         result = subprocess.run(
             ["xdotool", "getactivewindow", "getwindowname"],  # noqa: S603 — известная утилита
-            capture_output=True, text=True, timeout=2,
+            capture_output=True, text=True, timeout=2, check=False,
         )
         return result.stdout.strip() if result.returncode == 0 else ""
     except (OSError, subprocess.SubprocessError):

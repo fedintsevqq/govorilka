@@ -82,8 +82,8 @@ def _day_value(word: str, word2: str | None = None) -> int | None:
         low = token.lower().replace("ё", "е")
         if low.startswith("трет"):  # третье, третьего
             return 3
-        for stem, value in {**_ORD_TENS, **_ORD_STEMS}.items():
-            stem = stem.replace("ё", "е")  # «четвёртое» → «четвертое» сопоставляется со стемом «четвёрт»
+        for raw_stem, value in {**_ORD_TENS, **_ORD_STEMS}.items():
+            stem = raw_stem.replace("ё", "е")  # «четвёртое» → «четвертое» сопоставляется со стемом «четвёрт»
             if low.startswith(stem) and len(low) - len(stem) <= 4:
                 return value
         return None
@@ -121,7 +121,7 @@ def dates(text: str) -> str:
     return _DATE_RE.sub(fix, text)
 
 
-def _mixed_fraction(tokens: list[re.Match], text: str, start: int) -> tuple[int, float] | None:
+def _mixed_fraction(tokens: list[re.Match[str]], text: str, start: int) -> tuple[int, float] | None:
     """«пять десятых» после «целых»: (конец+1, доля). Не дробь — None, и число остаётся как было."""
     total, end = 0.0, start
     if text[tokens[start - 1].end(): tokens[start].start()].strip():
@@ -161,14 +161,14 @@ def _fits_after(current: float, value: float) -> bool:
 def numbers(text: str) -> str:
     """«пять процентов» → «5%», «сто двадцать три» → «123». Годы («двадцать шестой») остаются словами."""
     tokens = list(re.finditer(r"[а-яёa-z]+", text, re.IGNORECASE))
-    runs: list[tuple[int, int, int]] = []  # (начало, конец, значение)
+    runs: list[tuple[int, int, float]] = []  # (начало, конец, значение)
     index = 0
     while index < len(tokens):
         low = tokens[index].group(0).lower().replace("ё", "е")
         if low not in _NUMBER_WORDS and low not in _HALF_WORDS:
             index += 1
             continue
-        end, total, current = index, 0, 0
+        end, total, current = index, 0.0, 0.0  # дробные части («полтора») делают значение нецелым
         while end < len(tokens):
             word = tokens[end].group(0).lower().replace("ё", "е")
             value = _NUMBER_WORDS.get(word, _HALF_WORDS.get(word))
