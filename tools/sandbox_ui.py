@@ -14,6 +14,7 @@ import os
 import queue
 import sys
 import threading
+import time
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -31,6 +32,7 @@ DATA.mkdir(exist_ok=True)
 _commands: queue.Queue[dict] = queue.Queue()
 _state: dict = {"frame": b"", "root": None}
 _PROBE_THRESHOLD = 900  # сумма отклонений серой копии160×106: пульсация кольца (~600 пикселей) не проходит
+_frame_ready = threading.Condition()  # будит long-poll /poll и ответ на клик, когда кадр свежий
 
 INDEX = """<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><title>Говорилка — песочница</title>
@@ -65,30 +67,40 @@ INDEX = """<!doctype html>
 </div>
 <script>
 const img = document.getElementById('screen');
-// опрос кадра: пока экран не менялся, сервер отвечает304 без байт — быстро и почти бесплатно
-let etag = '', busy = false, pending = null;
-async function pull() {
-  if (busy) { pending = true; return; }
-  busy = true;
-  try {
-    const r = await fetch('/frame.jpg', {cache:'no-store', headers: etag ? {'If-None-Match': etag} : {}});
-    if (r.status === 200) {
-      etag = r.headers.get('ETag') || '';
-      const url = URL.createObjectURL(await r.blob());
-      const old = pending ? null : img.src.startsWith('blob:') ? img.src : null;
-      img.onload = () => { if (old) URL.revokeObjectURL(old); };
-      img.src = url;
-    }
-  } catch (e) { /* сеть мигнула — попробуем в следующем такте */ }
-  busy = false;
-  if (pending) { pending = false; pull(); }
+// long-poll: один запрос висит, пока экран не изменится, — кадр приходит сразу, без опроса
+let since = 0;
+function show(blob, id) {
+  const url = URL.createObjectURL(blob);
+  const prev = img.src.startsWith('blob:') ? img.src : null;
+  img.onload = () => { if (prev) URL.revokeObjectURL(prev); };
+  img.src = url;
+  if (id) since = id;
 }
-setInterval(pull, 100);
-pull();
+async function pump() {
+  for (;;) {
+    try {
+      const r = await fetch('/poll?since=' + since, {cache: 'no-store'});
+      if (r.status === 200) {
+        const id = Number(r.headers.get('X-Frame-Id') || 0);
+        const blob = await r.blob();
+        if (id > since || !img.src) show(blob, id);
+        else since = id;
+      }
+    } catch (e) { await new Promise(res => setTimeout(res, 400)); }
+  }
+}
+pump();
 
 function post(path, body) {
-  fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)})
-    .then(() => setTimeout(pull, 40));   // ответ сервера — сразу перехватываем новый кадр
+  fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)})
+    .then(async r => {
+      // сервер в ответ прислал свежий кадр — показываем сразу, не дожидаясь опроса
+      if ((r.headers.get('Content-Type') || '').startsWith('image/jpeg')) {
+        const id = Number(r.headers.get('X-Frame-Id') || 0);
+        show(await r.blob(), id || since + 1);
+      }
+    })
+    .catch(() => {});
 }
 function toFrame(ev) {
   const r = img.getBoundingClientRect();
@@ -167,7 +179,7 @@ KEYMAP = {
 
 def apply_command(cmd: dict) -> None:
     """Одна команда из браузера — одно событие Qt (в главном потоке, через очередь)."""
-    from PySide6.QtCore import QCoreApplication, QEvent, QPointF, Qt
+    from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt
     from PySide6.QtGui import QKeyEvent, QMouseEvent, QWheelEvent
 
     root = _state["root"]
@@ -186,7 +198,7 @@ def apply_command(cmd: dict) -> None:
         pos = QPointF(float(cmd["x"]), float(cmd["y"]))
         QCoreApplication.postEvent(
             root,
-            QWheelEvent(pos, pos, QPointF(), QPointF(0, int(cmd.get("delta", -120))),
+            QWheelEvent(pos, pos, QPoint(), QPoint(0, int(cmd.get("delta", -120))),
                         Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
                         Qt.ScrollPhase.NoScrollPhase, False),
         )
@@ -241,9 +253,11 @@ def render_loop() -> None:
         buffer = QByteArray()
         writer = QBuffer(buffer)
         writer.open(QIODevice.OpenModeFlag.WriteOnly)
-        image.save(writer, "JPG", 60)
+        image.save(writer, "JPG", 50)
         _state["frame"] = bytes(buffer)
         _state["frame_id"] = int(_state.get("frame_id", 0)) + 1
+        with _frame_ready:
+            _frame_ready.notify_all()  # разбудить ожидающие /poll и ответ на клик
 
     timer = QTimer()  # без ссылки сборщик мусора убьёт таймер — держим в состоянии
     timer.timeout.connect(tick)
@@ -267,7 +281,21 @@ def serve() -> None:
             self.wfile.write(body)
 
         def do_GET(self) -> None:  # noqa: N802
-            if self.path.startswith("/frame.jpg"):
+            if self.path.startswith("/poll"):
+                # long-poll: держим запрос, пока кадр не станет новее, чем видел браузер
+                try:
+                    since = int(self.path.split("since=")[1])
+                except (IndexError, ValueError):
+                    since = 0
+                with _frame_ready:
+                    deadline = time.monotonic() + 5.0
+                    while _state.get("frame_id", 0) <= since:
+                        left = deadline - time.monotonic()
+                        if left <= 0:
+                            break
+                        _frame_ready.wait(timeout=left)
+                self._send_frame()
+            elif self.path.startswith("/frame.jpg"):
                 frame = _state["frame"] or b"\xff\xd8\xff\xd9"
                 tag = f'"{_state.get("frame_id", 0)}"'
                 if self.headers.get("If-None-Match") == tag:
@@ -286,6 +314,17 @@ def serve() -> None:
                 self._stream()  # запасной путь: поток для тех, кто идёт мимо прокси
             else:
                 self._send(200, "text/html; charset=utf-8", INDEX.encode("utf-8"))
+
+        def _send_frame(self) -> None:
+            """Свежий кадр с номером версии — браузер сразу видит изменение."""
+            frame = _state["frame"] or b"\xff\xd8\xff\xd9"
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(frame)))
+            self.send_header("X-Frame-Id", str(_state.get("frame_id", 0)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(frame)
 
         def _stream(self) -> None:
             """Непрерывный поток кадров: новый байт только когда экран изменился — канал не засоряем."""
@@ -316,17 +355,30 @@ def serve() -> None:
             length = int(self.headers.get("Content-Length") or 0)
             try:
                 body = json.loads(self.rfile.read(length) or b"{}")
+                if self.path == "/wheel":
+                    body["kind"] = "wheel"
+                    _commands.put(body)
+                    self._send(200, "text/plain", b"ok")
+                    return
                 if self.path == "/click":
                     body["kind"] = "click"
-                elif self.path == "/wheel":
-                    body["kind"] = "wheel"
                 elif self.path == "/key":
                     body["kind"] = "key"
                 else:
                     self._send(404, "text/plain", b"nope")
                     return
-                _commands.put(body)
-                self._send(200, "text/plain", b"ok")
+                # клик или клавиша: ждём, пока главный тик применит событие и снимет
+                # обновлённый кадр, и отвечаем им — браузеру не нужен второй round-trip
+                with _frame_ready:
+                    start = _state.get("frame_id", 0)
+                    _commands.put(body)
+                    deadline = time.monotonic() + 0.35
+                    while _state.get("frame_id", 0) <= start:
+                        left = deadline - time.monotonic()
+                        if left <= 0:
+                            break
+                        _frame_ready.wait(timeout=left)
+                self._send_frame()
             except (ValueError, KeyError):
                 self._send(400, "text/plain", b"bad")
 
