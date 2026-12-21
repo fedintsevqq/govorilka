@@ -111,6 +111,62 @@ def test_calendar_feed_first_failure_removes_the_link_and_says_why(backend, qapp
     assert toasts and "нет сети" in toasts[-1][0]
 
 
+def test_caldav_connects_edits_and_disconnects(backend, qapp, monkeypatch):
+    from govorilka import caldav as caldav_mod, secrets_store
+    from govorilka.eventcal import CalEvent
+
+    monkeypatch.setattr(secrets_store, "set_secret", lambda name, value: None)
+    monkeypatch.setattr(secrets_store, "delete_secret", lambda name: None)
+    monkeypatch.setattr(secrets_store, "get_secret", lambda name: "пароль")
+    monkeypatch.setattr(
+        caldav_mod, "discover",
+        lambda url, user, password, open_url=None: [caldav_mod.CalCollection(url.rstrip("/") + "/cal/", "Основной")],
+    )
+    monkeypatch.setattr(
+        caldav_mod, "fetch_events",
+        lambda collection, user, password, open_url=None: [
+            CalEvent(uid="e1", title="Встреча с клиентом", start="2026-12-21T15:00:00+03:00",
+                     end="2026-12-21T16:00:00+03:00", href=collection.url + "e1.ics",
+                     calendar=f"caldav:{collection.url}", source="caldav")
+        ],
+    )
+    assert "логин" in backend.addCaldav("https://dav.example", "", "pw")
+    assert backend.addCaldav("https://dav.example", "user@example.com", "pw") == ""
+    assert backend.caldavList == [{"url": "https://dav.example", "user": "user@example.com"}]
+    assert pump(qapp, lambda: len(backend.calendarEvents) == 1, timeout=3.0)
+    assert backend.calendarEvents[0]["title"] == "Встреча с клиентом"
+
+    sent: list[str] = []
+    monkeypatch.setattr(caldav_mod, "put_event", lambda event, user, password, open_url=None: sent.append(event.uid))
+    monkeypatch.setattr(caldav_mod, "delete_event", lambda event, user, password, open_url=None: sent.append(event.uid))
+    event = backend.calendarEvents[0]
+    assert backend.saveEvent({"uid": event["uid"], "title": "Встреча перенесена", "date": "22.12.2026",
+                              "startTime": "15:00", "endTime": "16:00"}) == ""
+    assert pump(qapp, lambda: sent == ["e1"], timeout=3.0)  # правка ушла на сервер
+    assert backend.calendarEvents[0]["calendar"].startswith("caldav:")  # календарь не слетел при правке
+    backend.removeEvent(event["uid"])
+    assert pump(qapp, lambda: sent == ["e1", "e1"], timeout=3.0)  # и удаление ушло
+    backend.removeCaldav("https://dav.example")
+    assert backend.caldavList == [] and backend.calendarEvents == []
+
+
+def test_caldav_first_failure_removes_the_connection_and_says_why(backend, qapp, monkeypatch):
+    from govorilka import caldav as caldav_mod, secrets_store
+
+    monkeypatch.setattr(secrets_store, "set_secret", lambda name, value: None)
+    monkeypatch.setattr(secrets_store, "delete_secret", lambda name: None)
+
+    def refused(url, user, password, open_url=None):
+        raise ValueError("Неверный логин или пароль календаря")
+
+    monkeypatch.setattr(caldav_mod, "discover", refused)
+    toasts: list[tuple[str, str]] = []
+    backend.toast.connect(lambda text, kind: toasts.append((text, kind)))
+    assert backend.addCaldav("https://dav.example", "user@example.com", "pw") == ""
+    assert pump(qapp, lambda: backend.caldavList == [], timeout=3.0)
+    assert toasts and "логин или пароль" in toasts[-1][0]
+
+
 def test_meeting_proposal_comes_once_and_only_with_a_visible_window(backend):
     from datetime import datetime
 

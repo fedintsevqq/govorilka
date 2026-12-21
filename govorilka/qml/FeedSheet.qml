@@ -2,13 +2,13 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// «Календари по ссылке»: вставляем адрес .ics из Яндекса, Google, Outlook или корпоративного календаря.
+// «Календари»: подключаем чужие календари — по ссылке .ics или с логином и паролем (CalDAV).
 Popup {
     id: sheet
 
     parent: Overlay.overlay
     anchors.centerIn: parent
-    width: 480
+    width: 500
     modal: true
     focus: true
     padding: 0
@@ -22,14 +22,21 @@ Popup {
     exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Theme.fast } }
     onOpened: { errorLabel.text = ""; urlField.forceActiveFocus() }
 
-    function connect() {
+    function connectByLink() {
         var err = backend.addCalendarFeed(urlField.text)
-        if (err !== "") {
-            errorLabel.text = err
-            return
+        errorLabel.text = err
+        if (err === "")
+            urlField.text = ""
+    }
+
+    function connectCaldav() {
+        var err = backend.addCaldav(davUrlField.text, davUserField.text, davPassField.text)
+        errorLabel.text = err
+        if (err === "") {
+            davUrlField.text = ""
+            davUserField.text = ""
+            davPassField.text = ""
         }
-        errorLabel.text = ""
-        urlField.text = ""
     }
 
     background: Bezel {}
@@ -47,9 +54,9 @@ Popup {
             }
             ColumnLayout {
                 spacing: 1
-                Text { text: "Календари по ссылке"; font.pixelSize: 17; font.weight: Font.DemiBold; color: Theme.text }
+                Text { text: "Чужие календари"; font.pixelSize: 17; font.weight: Font.DemiBold; color: Theme.text }
                 Text {
-                    text: "Яндекс, Google, Outlook и рабочие календари отдают ссылку на файл .ics"
+                    text: "Яндекс, Google, Outlook, iCloud и рабочие календари"
                     font.pixelSize: 12
                     color: Theme.textTertiary
                 }
@@ -59,13 +66,9 @@ Popup {
         ColumnLayout {
             Layout.leftMargin: 24
             Layout.rightMargin: 24
-            spacing: 4
-            Text {
-                visible: backend.calendarFeeds.length > 0
-                text: "Подключено:"
-                font.pixelSize: 12
-                color: Theme.textTertiary
-            }
+            spacing: 6
+            visible: backend.calendarFeeds.length + backend.caldavList.length > 0
+            Text { text: "Подключено:"; font.pixelSize: 12; color: Theme.textTertiary }
             Repeater {
                 model: backend.calendarFeeds
                 delegate: RowLayout {
@@ -80,31 +83,118 @@ Popup {
                     }
                     Text {
                         text: "Отключить"
-                        color: offHover.hovered ? Theme.danger : Theme.textTertiary
+                        color: off1Hover.hovered ? Theme.danger : Theme.textTertiary
                         font.pixelSize: 13
                         padding: 4
-                        HoverHandler { id: offHover }
+                        HoverHandler { id: off1Hover }
                         TapHandler { onTapped: backend.removeCalendarFeed(modelData) }
+                    }
+                }
+            }
+            Repeater {
+                model: backend.caldavList
+                delegate: RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Text {
+                        text: modelData.url + "  ·  " + modelData.user
+                        elide: Text.ElideMiddle
+                        font.pixelSize: 13
+                        color: Theme.textSecondary
+                        Layout.fillWidth: true
+                    }
+                    Text {
+                        text: "Отключить"
+                        color: off2Hover.hovered ? Theme.danger : Theme.textTertiary
+                        font.pixelSize: 13
+                        padding: 4
+                        HoverHandler { id: off2Hover }
+                        TapHandler { onTapped: backend.removeCaldav(modelData.url) }
                     }
                 }
             }
         }
 
+        Rectangle { Layout.fillWidth: true; Layout.leftMargin: 24; Layout.rightMargin: 24; height: 1; color: Theme.hairline }
+
+        // по ссылке .ics — как отдают Яндекс, Google и Outlook
         GridLayout {
             Layout.leftMargin: 24
             Layout.rightMargin: 24
             columns: 2
             columnSpacing: 8
+            rowSpacing: 6
+            Text {
+                text: "По ссылке (.ics)"
+                font.pixelSize: 13
+                font.weight: Font.DemiBold
+                color: Theme.text
+                Layout.columnSpan: 2
+            }
             TextField {
                 id: urlField
                 Layout.fillWidth: true
+                Layout.columnSpan: 2
                 placeholderText: "https://…/calendar.ics"
-                onAccepted: sheet.connect()
+                onAccepted: sheet.connectByLink()
             }
+            Item { Layout.columnSpan: 2; Layout.preferredHeight: 0 }
+        }
+        RowLayout {
+            Layout.leftMargin: 24
+            Layout.rightMargin: 24
+            spacing: 8
             Button {
-                text: "Подключить"
-                highlighted: true
-                onClicked: sheet.connect()
+                text: "Подключить по ссылке"
+                enabled: urlField.text.length > 0
+                onClicked: sheet.connectByLink()
+            }
+            Item { Layout.fillWidth: true }
+        }
+
+        Rectangle { Layout.fillWidth: true; Layout.leftMargin: 24; Layout.rightMargin: 24; height: 1; color: Theme.hairline }
+
+        // с логином и паролем — CalDAV: Яндекс, iCloud, Nextcloud, рабочие серверы
+        ColumnLayout {
+            Layout.leftMargin: 24
+            Layout.rightMargin: 24
+            spacing: 6
+            Text {
+                text: "С логином и паролем (CalDAV)"
+                font.pixelSize: 13
+                font.weight: Font.DemiBold
+                color: Theme.text
+            }
+            Text {
+                text: "Пароль — обычно «пароль приложения» из настроек календаря"
+                font.pixelSize: 12
+                color: Theme.textTertiary
+            }
+            TextField {
+                id: davUrlField
+                Layout.fillWidth: true
+                placeholderText: "https://caldav.yandex.ru/"
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                TextField {
+                    id: davUserField
+                    Layout.fillWidth: true
+                    placeholderText: "Почта или логин"
+                }
+                TextField {
+                    id: davPassField
+                    Layout.fillWidth: true
+                    placeholderText: "Пароль"
+                    echoMode: TextInput.Password
+                    onAccepted: sheet.connectCaldav()
+                }
+                Button {
+                    text: "Подключить"
+                    enabled: davUrlField.text.length > 0 && davUserField.text.length > 0 && davPassField.text.length > 0
+                    onClicked: sheet.connectCaldav()
+                }
             }
         }
 

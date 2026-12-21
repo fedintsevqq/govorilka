@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import functools
+import json
 import re
 import logging
 import shutil
@@ -46,12 +47,12 @@ from govorilka.pipeline import TextEvent
 from govorilka import ai, asr_models, assistant, features, installer, model_catalog, permissions, secrets_store, updates, version
 from govorilka import models as model_files  # имя models занято свойством со списком моделей
 from govorilka import summary
-from govorilka import icalfeed, meetings
-from govorilka.eventcal import CalendarStore, parse_fields
+from govorilka import caldav, icalfeed, meetings
+from govorilka.eventcal import CalEvent, CalendarStore, parse_fields
 from govorilka.qt import autopaste, capture_guard, mac_overlay
 from govorilka.qt.foreground import allow_foreground_handoff, bring_to_front
 from govorilka.qt.models import TranscriptModel
-from govorilka.transcript import Transcript, format_offset
+from govorilka.transcript import Transcript, format_offset, write_atomic
 
 log = logging.getLogger(__name__)
 
@@ -233,6 +234,8 @@ class Backend(QObject):
     _llm_done_in = Signal(str, str)
     _llm_catalog_in = Signal()
     _feed_done_in = Signal(str, str, int)  # ссылка, ошибка ("" — хорошо), сколько встреч загрузилось
+    _caldav_done_in = Signal(str, str, int)  # адрес CalDAV, ошибка ("" — хорошо), сколько встреч
+    _caldav_note_in = Signal(str)  # не удалось отправить правку на сервер — скажем человеку
     summaryChanged = Signal()  # noqa: N815
     summaryProgress = Signal()  # noqa: N815
     llmChanged = Signal()  # noqa: N815
@@ -335,6 +338,10 @@ class Backend(QObject):
         self._feeds_path = DATA_DIR / "feeds.json"
         self._feed_urls = icalfeed.load_feeds(self._feeds_path)
         self._feed_first: set[str] = set()  # ссылки, подключённые только что: на их ответ человек ждёт
+        self._caldav_path = DATA_DIR / "caldav.json"
+        self._caldav_lock = threading.Lock()
+        self._caldav = self._load_caldav_entries()
+        self._caldav_first: set[str] = set()  # календари, подключённые только что
         feed_timer = QTimer(self)
         feed_timer.setInterval(3_600_000)  # чужие календари живут своей жизнью — сверяемся раз в час
         feed_timer.timeout.connect(self._refresh_feeds)
@@ -365,6 +372,8 @@ class Backend(QObject):
             (self._llm_done_in, self._on_llm_done),
             (self._llm_catalog_in, self.llmChanged.emit),
             (self._feed_done_in, self._on_feed_done),
+            (self._caldav_done_in, self._on_caldav_done),
+            (self._caldav_note_in, self._on_caldav_note),
             (self._model_progress_in, self._on_model_progress),
             (self._model_done_in, self._on_model_done),
             (self._dictation_text_in, self._on_dictation_text),
@@ -1270,19 +1279,31 @@ class Backend(QObject):
     @Slot("QVariantMap", result=str)
     def saveEvent(self, data) -> str:  # noqa: N802
         """Сохранить встречу из окна редактора. Пустая строка — всё хорошо, иначе текст для человека."""
+        data = dict(data)
         try:
-            self._calendar.upsert(parse_fields(dict(data)))
+            event = parse_fields(data)
         except ValueError as exc:
             return str(exc)
+        old = self._calendar.get(event.uid) if data.get("uid") else None
+        if old is not None and not str(data.get("source") or ""):
+            # окно не спрашивает, откуда встреча: сохраняем её календарь и адрес на сервере
+            event.source, event.calendar, event.href = old.source, old.calendar, old.href
+        try:
+            self._calendar.upsert(event)
         except OSError as exc:
             return f"Не получилось сохранить встречу: {exc}"
         self.calendarChanged.emit()
+        if event.source.startswith("caldav") and event.href:
+            self._caldav_send(event, "put")  # правка уходит на сервер фоном
         return ""
 
     @Slot(str)
     def removeEvent(self, uid: str) -> None:  # noqa: N802
-        if self._calendar.delete(uid):
+        event = self._calendar.get(uid)
+        if event is not None and self._calendar.delete(uid):
             self.calendarChanged.emit()
+            if event.source.startswith("caldav") and event.href:
+                self._caldav_send(event, "delete")
 
     feedsChanged = Signal()
 
@@ -1325,6 +1346,9 @@ class Backend(QObject):
         for url in list(self._feed_urls):
             if url not in self._feed_first:  # первую загрузку уже ждём — вторую параллельно не запускаем
                 self._load_feed(url)
+        for entry in list(self._caldav):
+            if entry["url"] not in self._caldav_first:
+                self._load_caldav(entry)
 
     def _load_feed(self, url: str) -> None:
         def work() -> None:
@@ -1358,6 +1382,133 @@ class Backend(QObject):
                 self.toast.emit(f"Календарь подключён: встреч {count}", "success")
         elif error:
             log.info("Календарь %s не обновился: %s", url, error)  # фоновое обновление — плашками не мучаем
+
+    # ---------- чужие календари с логином (CalDAV): Яндекс, iCloud, Nextcloud ----------
+
+    caldavChanged = Signal()  # noqa: N815
+
+    @Property("QVariantList", notify=caldavChanged)
+    def caldavList(self) -> list:  # noqa: N802
+        """Подключённые CalDAV-календари: адрес и логин (пароль живёт в хранилище системы)."""
+        return [{"url": entry["url"], "user": entry["user"]} for entry in self._caldav]
+
+    def _load_caldav_entries(self) -> list[dict]:
+        try:
+            raw = json.loads(self._caldav_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        return [entry for entry in raw if isinstance(entry, dict) and isinstance(entry.get("url"), str)]
+
+    def _save_caldav_entries(self) -> None:
+        with self._caldav_lock:
+            write_atomic(self._caldav_path, json.dumps(self._caldav, ensure_ascii=False, indent=1))
+
+    @Slot(str, str, str, result=str)
+    def addCaldav(self, url: str, user: str, password: str) -> str:  # noqa: N802
+        """Подключить календарь с логином и паролем. Пустая строка — хорошо, иначе текст для человека."""
+        url = url.strip()
+        if not url.lower().startswith(("http://", "https://")):
+            return "Ссылка должна начинаться с http:// или https://"
+        if not user.strip():
+            return "Нужно указать логин — обычно это ваша почта"
+        if not password:
+            return "Нужен пароль: в календарях это часто «пароль приложения» из настроек"
+        if any(entry["url"] == url for entry in self._caldav):
+            return "Этот календарь уже подключён"
+        try:
+            secrets_store.set_secret(f"caldav:{url}", password)
+        except Exception as exc:  # noqa: BLE001 — хранилище может быть недоступно, говорим об этом по-человечески
+            return f"Не получилось сохранить пароль в хранилище системы: {exc}"
+        entry = {"url": url, "user": user.strip(), "collections": []}
+        self._caldav.append(entry)
+        self._save_caldav_entries()
+        self.caldavChanged.emit()
+        self._caldav_first.add(url)
+        self._load_caldav(entry)
+        return ""
+
+    @Slot(str)
+    def removeCaldav(self, url: str) -> None:  # noqa: N802
+        entry = next((item for item in self._caldav if item["url"] == url), None)
+        if entry is None:
+            return
+        self._caldav.remove(entry)
+        self._save_caldav_entries()
+        secrets_store.delete_secret(f"caldav:{url}")
+        for collection in entry.get("collections", []):
+            self._calendar.replace_calendar(f"caldav:{collection.get('url', '')}", [])
+        self.caldavChanged.emit()
+        self.calendarChanged.emit()
+
+    def _caldav_entry_for(self, collection_url: str) -> dict | None:
+        """Какому подключению принадлежит коллекция: точным совпадением или по адресу календаря."""
+        for entry in self._caldav:
+            if any(item.get("url") == collection_url for item in entry.get("collections", [])):
+                return entry
+            if collection_url.startswith(entry["url"]):
+                return entry
+        return None
+
+    def _load_caldav(self, entry: dict) -> None:
+        def work() -> None:
+            url, error, count = entry["url"], "", 0
+            password = secrets_store.get_secret(f"caldav:{url}")
+            try:
+                collections = caldav.discover(url, entry["user"], password)
+                total = 0
+                for collection in collections:
+                    events = caldav.fetch_events(collection, entry["user"], password)
+                    self._calendar.replace_calendar(f"caldav:{collection.url}", events)
+                    total += len(events)
+                entry["collections"] = [{"url": item.url, "name": item.name} for item in collections]
+                self._save_caldav_entries()
+                count = total
+            except ValueError as exc:
+                error = str(exc)
+            except Exception as exc:  # noqa: BLE001 — фоновая задача не должна ронять приложение
+                log.warning("CalDAV %s упал: %s", url, exc)
+                error = "Не получилось подключить календарь"
+            self._caldav_done_in.emit(url, error, count)
+
+        threading.Thread(target=work, name="caldav-load", daemon=True).start()
+
+    def _on_caldav_done(self, url: str, error: str, count: int) -> None:
+        if not any(entry["url"] == url for entry in self._caldav):
+            return  # отключили, пока грузилось
+        self.calendarChanged.emit()
+        if url in self._caldav_first:
+            self._caldav_first.discard(url)
+            if error:
+                self.removeCaldav(url)  # первая загрузка не вышла — убираем, человек видит причину
+                self.toast.emit(error, "error")
+            else:
+                self.toast.emit(f"Календарь подключён: встреч {count}", "success")
+        elif error:
+            log.info("CalDAV %s не обновился: %s", url, error)  # фоновое обновление — плашками не мучаем
+
+    def _on_caldav_note(self, text: str) -> None:
+        self.toast.emit(text, "error")
+
+    def _caldav_send(self, event: CalEvent, method: str) -> None:
+        """Правка или удаление встречи уходит на сервер фоном; не вышло — человек узнает из плашки."""
+        entry = self._caldav_entry_for(event.calendar.removeprefix("caldav:"))
+        if entry is None:
+            return
+        password = secrets_store.get_secret(f"caldav:{entry['url']}")
+
+        def work() -> None:
+            try:
+                if method == "put":
+                    caldav.put_event(event, entry["user"], password)
+                else:
+                    caldav.delete_event(event, entry["user"], password)
+            except ValueError as exc:
+                self._caldav_note_in.emit(f"Правка не ушла в календарь: {exc}")
+            except Exception as exc:  # noqa: BLE001
+                log.warning("CalDAV отправка не удалась: %s", exc)
+                self._caldav_note_in.emit("Правка не ушла в календарь: сервер не ответил")
+
+        threading.Thread(target=work, name="caldav-send", daemon=True).start()
 
     @Slot(result="QVariantList")
     @safe_slot

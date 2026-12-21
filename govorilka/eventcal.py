@@ -27,6 +27,7 @@ class CalEvent:
     location: str = ""
     source: str = "local"  # откуда встреча: local / ics:… / caldav:… / google:… / eventkit:…
     calendar: str = "local"  # календарь, которому она принадлежит
+    href: str = ""  # адрес события на сервере CalDAV: по нему правки уходят обратно
 
 
 def _moment(date_text: str, time_text: str, what: str) -> datetime:
