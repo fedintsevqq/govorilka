@@ -213,10 +213,43 @@ def apply_command(cmd: dict) -> None:
         if cmd.get("meta"):
             mods |= Qt.KeyboardModifier.MetaModifier
         name = str(cmd.get("key", "text"))
-        key = KEYMAP.get(name, Qt.Key.Key_unknown)
         text = str(cmd.get("text", ""))
-        QCoreApplication.postEvent(root, QKeyEvent(QEvent.Type.KeyPress, key, mods, text))
-        QCoreApplication.postEvent(root, QKeyEvent(QEvent.Type.KeyRelease, key, mods, ""))
+        # корень в этом приложении — само окно QQuickWindow; события шлём в окно:
+        # оконная доставка сама раздаёт их элементу в фокусе и сперва проверяет
+        # Shortcut'ы (прямая доставка в фокус ни ввод, ни Esc до окон не доводила)
+        from PySide6.QtQuick import QQuickWindow
+
+        window = root if isinstance(root, QQuickWindow) else root.window()
+        target = window if window is not None else root
+
+        def key_code(char: str) -> int:
+            # настоящий код клавиши нужен не только спецклавишам: с Key_unknown
+            # поля ввода строчные буквы просто не вставляли
+            if char == " ":
+                return int(Qt.Key.Key_Space)
+            if len(char) == 1 and char.isascii() and char.isprintable():
+                return ord(char.upper()) if char.isalpha() else ord(char)
+            return int(Qt.Key.Key_unknown)
+
+        # длинный текст из нижнего поля шлём посимвольно — как настоящую печать
+        if name in KEYMAP:
+            events = [(KEYMAP[name], mods, text)]
+        elif text:
+            events = [
+                (
+                    key_code(char),
+                    mods | (Qt.KeyboardModifier.ShiftModifier if char.isupper() else Qt.KeyboardModifier.NoModifier),
+                    char,
+                )
+                for char in text
+            ]
+        elif len(name) == 1:
+            events = [(key_code(name), mods, name)]
+        else:
+            events = [(int(Qt.Key.Key_unknown), mods, text)]
+        for key, event_mods, event_text in events:
+            QCoreApplication.postEvent(target, QKeyEvent(QEvent.Type.KeyPress, key, event_mods, event_text))
+            QCoreApplication.postEvent(target, QKeyEvent(QEvent.Type.KeyRelease, key, event_mods, ""))
 
 
 def render_loop() -> None:

@@ -37,6 +37,13 @@ Popup {
     exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Theme.fast } }
     onOpened: { field.forceActiveFocus(); field.selectAll() }
 
+    // Esc при фокусе в поле: без этого лист не закрывался — Popup клавишу не видит
+    Shortcut {
+        sequences: ["Escape"]
+        enabled: sheet.opened
+        onActivated: sheet.close()
+    }
+
     function commit() {
         const name = field.text.trim()
         if (name !== "") backend.renameSpeaker(voiceId, name)

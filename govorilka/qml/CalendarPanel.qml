@@ -211,7 +211,11 @@ ColumnLayout {
             color: addHover.hovered ? Theme.accentB : Theme.accent
             padding: 4
             HoverHandler { id: addHover }
-            TapHandler { onTapped: sheet.ask(null, panel.selected) }
+            MouseArea {   // TapHandler здесь не получал кликов — месяц и кнопки проверены вживую
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: sheet.ask(null, panel.selected)
+            }
         }
     }
 

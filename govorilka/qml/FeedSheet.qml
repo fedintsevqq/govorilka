@@ -22,6 +22,13 @@ Popup {
     exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Theme.fast } }
     onOpened: { errorLabel.text = ""; urlField.forceActiveFocus() }
 
+    // Esc при фокусе в поле: без этого лист не закрывался — Popup клавишу не видит
+    Shortcut {
+        sequences: ["Escape"]
+        enabled: sheet.opened
+        onActivated: sheet.close()
+    }
+
     function connectByLink() {
         var err = backend.addCalendarFeed(urlField.text)
         errorLabel.text = err
@@ -40,6 +47,22 @@ Popup {
     }
 
     background: Bezel {}
+
+    // поле ввода в стиле приложения: тёмное, с рамкой, которая загорается при фокусе
+    component Field: TextField {
+        color: Theme.text
+        placeholderTextColor: Theme.textTertiary
+        leftPadding: 12
+        rightPadding: 12
+        selectByMouse: true
+        background: Rectangle {
+            radius: 8
+            color: Theme.core
+            border.color: parent.activeFocus ? Theme.accent : Theme.shellLine
+            border.width: 1
+        }
+    }
+
     contentItem: ColumnLayout {
         spacing: 12
         Item { Layout.preferredHeight: 14 }
@@ -87,7 +110,11 @@ Popup {
                         font.pixelSize: 13
                         padding: 4
                         HoverHandler { id: off1Hover }
-                        TapHandler { onTapped: backend.removeCalendarFeed(modelData) }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: backend.removeCalendarFeed(modelData)
+                        }
                     }
                 }
             }
@@ -109,7 +136,11 @@ Popup {
                         font.pixelSize: 13
                         padding: 4
                         HoverHandler { id: off2Hover }
-                        TapHandler { onTapped: backend.removeCaldav(modelData.url) }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: backend.removeCaldav(modelData.url)
+                        }
                     }
                 }
             }
@@ -131,7 +162,7 @@ Popup {
                 color: Theme.text
                 Layout.columnSpan: 2
             }
-            TextField {
+            Field {
                 id: urlField
                 Layout.fillWidth: true
                 Layout.columnSpan: 2
@@ -144,8 +175,9 @@ Popup {
             Layout.leftMargin: 24
             Layout.rightMargin: 24
             spacing: 8
-            Button {
+            PillButton {
                 text: "Подключить по ссылке"
+                variant: "primary"
                 enabled: urlField.text.length > 0
                 onClicked: sheet.connectByLink()
             }
@@ -170,7 +202,7 @@ Popup {
                 font.pixelSize: 12
                 color: Theme.textTertiary
             }
-            TextField {
+            Field {
                 id: davUrlField
                 Layout.fillWidth: true
                 placeholderText: "https://caldav.yandex.ru/"
@@ -178,20 +210,21 @@ Popup {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 8
-                TextField {
+                Field {
                     id: davUserField
                     Layout.fillWidth: true
                     placeholderText: "Почта или логин"
                 }
-                TextField {
+                Field {
                     id: davPassField
                     Layout.fillWidth: true
                     placeholderText: "Пароль"
                     echoMode: TextInput.Password
                     onAccepted: sheet.connectCaldav()
                 }
-                Button {
+                PillButton {
                     text: "Подключить"
+                    variant: "primary"
                     enabled: davUrlField.text.length > 0 && davUserField.text.length > 0 && davPassField.text.length > 0
                     onClicked: sheet.connectCaldav()
                 }
@@ -221,10 +254,14 @@ Popup {
                 font.pixelSize: 14
                 padding: 6
                 HoverHandler { id: refreshHover }
-                TapHandler { onTapped: backend.refreshFeeds() }
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: backend.refreshFeeds()
+                }
             }
             Item { Layout.fillWidth: true }
-            Button {
+            PillButton {
                 text: "Закрыть"
                 onClicked: sheet.close()
             }

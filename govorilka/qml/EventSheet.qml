@@ -74,6 +74,13 @@ Popup {
     exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Theme.fast } }
     onOpened: titleField.forceActiveFocus()
 
+    // Esc при фокусе в поле: без этого лист не закрывался — Popup клавишу не видит
+    Shortcut {
+        sequences: ["Escape"]
+        enabled: sheet.opened
+        onActivated: sheet.close()
+    }
+
     function commit() {
         var err = backend.saveEvent({
             uid: ev ? ev.uid : "",
@@ -217,8 +224,10 @@ Popup {
                 color: delHover.hovered ? Theme.danger : Theme.textTertiary
                 padding: 6
                 HoverHandler { id: delHover }
-                TapHandler {
-                    onTapped: {
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
                         if (ev)
                             backend.removeEvent(ev.uid)
                         sheet.close()

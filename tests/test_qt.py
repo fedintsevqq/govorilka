@@ -1490,6 +1490,58 @@ def test_clicking_the_mark_in_the_feed_asks_to_edit_it_but_dragging_does_not(qap
         engine.deleteLater()
 
 
+def test_clicking_the_pencil_and_the_name_in_the_feed_reach_their_buttons(qapp):
+    # селектор ленты лежит поверх строк и клики забирает себе: имя и карандаш он пропускает вниз,
+    # иначе правка реплики и подпись говорящего были мёртвыми кнопками
+    from PySide6.QtCore import QPoint, QPointF, QUrl, Qt
+    from PySide6.QtQml import QQmlComponent, QQmlEngine
+    from PySide6.QtTest import QTest
+
+    from govorilka.config import QML_DIR
+
+    model = TranscriptModel()
+    model.update([speech("Собеседник 1", 1, "Привет")], [])
+    engine = QQmlEngine()
+    engine.addImportPath(str(QML_DIR))
+    engine.rootContext().setContextProperty("feedModel", model)
+    component = QQmlComponent(engine)
+    component.setData(
+        f'import QtQuick\nimport QtQuick.Window\nimport "{QUrl.fromLocalFile(str(QML_DIR)).toString()}"\n'
+        'Window { width: 700; height: 500; visible: true\n'
+        '  property var askedEdit: []\n  property var askedRename: []\n'
+        '  TranscriptView { anchors.fill: parent; model: feedModel\n'
+        '    onEditSpeechRequested: (row, text) => askedEdit = [row, text]\n'
+        '    onRenameRequested: (id, name, tint) => askedRename = [id, name] } }'.encode(),
+        QUrl.fromLocalFile(str(QML_DIR / "pencil_test.qml")),
+    )
+    window = component.create()
+    assert window is not None, component.errorString()
+    pump(qapp, lambda: False, timeout=0.5)
+    try:
+        QTest.mouseMove(window, QPoint(200, 60), 10)  # карандаш появляется при наведении на строку
+        pencil = next(i for i in bodies_all(window) if "IconButton" in i.metaObject().className())
+        assert pump(qapp, lambda: pencil.isVisible())
+        point = pencil.mapToScene(QPointF(pencil.width() / 2, pencil.height() / 2))
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, QPoint(int(point.x()), int(point.y())))
+        assert pump(qapp, lambda: bool(window.property("askedEdit").toVariant()))
+        assert window.property("askedEdit").toVariant() == [0, "Привет"]
+
+        name = next(
+            i for i in bodies_all(window)
+            if "AbstractButton" in i.metaObject().className() and i.isVisible() and i.height() == 24
+        )
+        point = name.mapToScene(QPointF(name.width() / 2, name.height() / 2))
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, QPoint(int(point.x()), int(point.y())))
+        assert pump(qapp, lambda: bool(window.property("askedRename").toVariant()))
+        assert window.property("askedRename").toVariant()[1] == "Собеседник 1"
+    finally:
+        window.close()
+        window.deleteLater()
+        qapp.sendPostedEvents(None, __import__("PySide6.QtCore", fromlist=["QEvent"]).QEvent.Type.DeferredDelete)
+        del window, component
+        engine.deleteLater()
+
+
 def bodies_all(window):
     def walk(item):
         yield item

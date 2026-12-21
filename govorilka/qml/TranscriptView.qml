@@ -69,7 +69,9 @@ Item {
         const inBody = row.body.mapFromItem(list, x, y)
         if (inBody.y < 0) {
             const onName = row.header.visible && row.header.contains(row.header.mapFromItem(list, x, y))
-            return { row: index, pos: 0, header: onName }
+            const onEdit = !!(row.editButton && row.editButton.visible
+                              && row.editButton.contains(row.editButton.mapFromItem(list, x, y)))
+            return { row: index, pos: 0, header: onName, edit: onEdit }
         }
         if (inBody.y > row.body.height) return { row: index, pos: row.body.length, header: false }
         return { row: index, pos: row.body.positionAt(inBody.x, inBody.y), header: false }
@@ -154,7 +156,7 @@ Item {
                 root.openMenu(mouse.x, mouse.y)
                 return
             }
-            if (p && p.header) { mouse.accepted = false; return }   // нажали на имя: это кнопка «подписать»
+            if (p && (p.header || p.edit)) { mouse.accepted = false; return }   // имя или карандаш: это кнопки, не выделение
             if (p && p.mark) { pendingMark = { row: p.row, text: p.text, x: mouse.x, y: mouse.y }; root.forceActiveFocus(); return }   // отметка — как кнопка
             root.forceActiveFocus()   // забираем фокус у полей ввода, чтобы Ctrl+C достался ленте
             if (!p) { root.clearSelection(); return }
@@ -173,7 +175,7 @@ Item {
             if (root.hasSelection) { suggestPopup.visible = false; return }
             // простой щелчок по слову: сомнительное — показываем замены из словаря
             const p = root.hit(mouse.x, mouse.y)
-            if (!p || p.header || p.mark) { suggestPopup.visible = false; return }
+            if (!p || p.header || p.edit || p.mark) { suggestPopup.visible = false; return }
             const info = backend.wordInfo(p.row, p.pos)
             const loader = list.itemAtIndex(p.row)
             const body = loader && loader.item ? loader.item.body : null
@@ -185,7 +187,7 @@ Item {
         }
         onDoubleClicked: (mouse) => {   // двойной щелчок — слово
             const p = root.hit(mouse.x, mouse.y)
-            if (!p || p.header) return
+            if (!p || p.header || p.edit) return
             const loader = list.itemAtIndex(p.row)
             const body = loader && loader.item ? loader.item.body : null
             if (!body) { root.aRow = p.row; root.aPos = 0; root.bRow = p.row; root.bPos = root.endOfRow; return }
@@ -329,11 +331,13 @@ Item {
             readonly property bool canRename: parent.colorIndex >= 0 && !partial   // «Я» и недосказанное не переименовываем
             property alias body: body
             property alias header: header
+            property alias editButton: editBtn
             width: parent.width
             implicitHeight: body.implicitHeight + (showHeader ? header.height + 18 : 6)
 
             HoverHandler { id: rowHover }   // правка реплики: карандаш появляется при наведении
             IconButton {
+                id: editBtn
                 visible: rowHover.hovered && !speech.partial && !root.hasSelection
                 x: speech.width - 30
                 y: 12
