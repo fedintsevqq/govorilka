@@ -152,12 +152,24 @@ def test_no_text_to_speak(voices_dir):
 def test_synthesis_failure_is_explained(voices_dir, monkeypatch):
     class Voice:
         def synthesize_wav(self, text, out):
-            raise RuntimeError("нет данных")
+            raise RuntimeError("onnxruntime exploded")
 
     monkeypatch.setattr(tts, "_load", lambda key, on_status, cancelled: Voice())
     with pytest.raises(tts.TtsError) as caught:
         tts.synthesize("привет")
     assert "Голос не смог прочитать текст" in str(caught.value)
+    assert "onnxruntime exploded" not in str(caught.value)  # деталь библиотеки — только в журнал
+
+
+def test_voice_load_failure_hides_library_detail(voices_dir, monkeypatch):
+    def broken_load(key, on_status, cancelled):
+        raise OSError("No such file or directory: voice.onnx")
+
+    monkeypatch.setattr(tts, "_load", broken_load)
+    with pytest.raises(tts.TtsError) as caught:
+        tts.synthesize("привет")
+    assert "Не получилось загрузить голос" in str(caught.value)
+    assert "No such file" not in str(caught.value)
 
 
 def test_missing_player_is_reported(voices_dir, monkeypatch):
@@ -180,6 +192,7 @@ def test_player_failure_is_reported(monkeypatch):
     with pytest.raises(tts.TtsError) as caught:
         tts._play(Path("/tmp/voice.wav"))
     assert "Не получилось проиграть звук" in str(caught.value)
+    assert "returned non-zero" not in str(caught.value)  # строка команды проигрывателя человеку не нужна
 
 
 def test_speak_async_reports_errors_without_raising(monkeypatch):

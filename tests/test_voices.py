@@ -64,6 +64,29 @@ def test_clustering_edge_cases():
     assert cluster_samples([same, same, same], [2.0] * 3) == [0, 0, 0]
 
 
+def test_clustering_survives_unusable_vectors():
+    # нулевой или NaN-отпечаток ронял scipy на всей выборке: годные голоса кластеризуются как обычно
+    a = np.array([1.0, 0, 0, 0], dtype=np.float32)
+    b = np.array([0, 1.0, 0, 0], dtype=np.float32)
+    bad = [np.zeros(4, dtype=np.float32), np.full(4, np.nan, dtype=np.float32)]
+    labels = cluster_samples([a, bad[0], b, a, bad[1], b], [4.0] * 6)
+    assert labels[0] == labels[3] != labels[2] == labels[5]
+    assert len({labels[1], labels[4]}) == 2  # битые фразы — каждый свой осколок, не голосы a и b
+    assert cluster_samples(bad, [2.0, 2.0]) == [0, 1]
+
+
+def test_diarizer_bad_embedding_does_not_poison_history():
+    # одна пустая фраза отпечатка не должна ломать определение голосов до конца записи
+    a = np.array([1.0, 0, 0, 0], dtype=np.float32)
+    b = np.array([0, 1.0, 0, 0], dtype=np.float32)
+    vectors = iter([a, np.zeros_like(a), b, np.full_like(a, np.nan), a])
+    diarizer = Diarizer(embed=lambda _audio: next(vectors))
+    long = np.zeros(SR * 2, dtype=np.float32)
+    got = [diarizer.assign(long, key=float(i)) for i in range(5)]
+    assert got == [1, 1, 2, 2, 1]
+    assert [s.key for s in diarizer.history] == [0.0, 2.0, 4.0]
+
+
 def test_a_short_shard_does_not_become_a_new_person():
     a, b = base_voices(2)
     vectors = [noisy(a), noisy(b), noisy(a), noisy(b), noisy(a)]

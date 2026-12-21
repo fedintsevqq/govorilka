@@ -13,6 +13,7 @@ import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from datetime import datetime
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -62,6 +63,36 @@ def safe_filename(title: str) -> str:
     return cleaned
 
 
+_WORD_RE = re.compile(r"\w+")
+
+
+def _remap_marks(old_text: str, new_text: str, marks: tuple[Mark, ...]) -> tuple[Mark, ...]:
+    """Переносит метки на те же слова после чистки текста.
+
+    Слово, которое сама чистка изменила («Олга» → «Ольга»), метку теряет. Остальные слова не должны
+    терять подсветку из-за заглавной буквы в начале или словарями поправленного соседа слева.
+    """
+    if not marks:
+        return ()
+    old_spans = [(m.start(), m.end(), m.group().casefold().replace("ё", "е")) for m in _WORD_RE.finditer(old_text)]
+    new_spans = [(m.start(), m.end(), m.group().casefold().replace("ё", "е")) for m in _WORD_RE.finditer(new_text)]
+    matcher = SequenceMatcher(a=[w for _, _, w in old_spans], b=[w for _, _, w in new_spans], autojunk=False)
+    moved: dict[int, int] = {}
+    for tag, i1, i2, j1, _j2 in matcher.get_opcodes():
+        if tag == "equal":
+            for offset in range(i2 - i1):
+                moved[i1 + offset] = j1 + offset
+    remapped: list[Mark] = []
+    for mark in marks:
+        covered = [i for i, (start, stop, _w) in enumerate(old_spans) if start < mark.end and stop > mark.start]
+        if not covered or any(i not in moved for i in covered):
+            continue
+        first, last = moved[covered[0]], moved[covered[-1]]
+        start, end = new_spans[first][0], new_spans[last][1]
+        remapped.append(type(mark)(start, end, mark.score, mark.reason))
+    return tuple(sorted(remapped, key=lambda m: m.start))
+
+
 class Transcript:
     """Потокобезопасный список реплик, отсортированный по времени."""
 
@@ -86,8 +117,9 @@ class Transcript:
                 utterance = replace(utterance, speaker=name)
             text = textclean.tidy(utterance.text, [*self.aliases.values(), *self.names])
             if text != utterance.text:
-                # позиции меток считаются по прежнему тексту — с новым они уже не совпадают
-                utterance = replace(utterance, text=text, marks=())
+                # метки переносим на неизменённые слова: изменённое слово подсветку теряет,
+                # а соседние из-за него — нет
+                utterance = replace(utterance, text=text, marks=_remap_marks(utterance.text, text, utterance.marks))
             self._items = sorted([*self._items, utterance], key=lambda u: u.start)
 
     def edit_utterance(self, old: Utterance, text: str) -> bool:

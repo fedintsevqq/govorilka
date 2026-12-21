@@ -25,6 +25,15 @@ def test_align_tokens_mismatched_input_is_empty():
     assert confidence.align_tokens("текст", None, None) == {}
 
 
+def test_align_tokens_accepts_e_instead_of_io(monkeypatch):
+    # токены CTC могут писать «елка» там, где текст распознавания — «ёлка»: оценка не должна теряться
+    monkeypatch.setattr(confidence.words, "known", lambda w: True)
+    scores = confidence.align_tokens("ёлка стоит", ["▁елка", "▁стоит"], [math.log(0.1), math.log(0.9)])
+    assert abs(scores[0] - 0.1) < 1e-6 and abs(scores[1] - 0.9) < 1e-6
+    marks = confidence.assess("ёлка стоит", "ёлка стоит", ["▁елка", "▁стоит"], [math.log(0.1), math.log(0.9)])
+    assert [m.reason for m in marks] == ["модель"] and "ёлка стоит"[marks[0].start:marks[0].end] == "ёлка"
+
+
 def test_low_confidence_word_is_marked(monkeypatch):
     monkeypatch.setattr(confidence.words, "known", lambda w: True)
     raw = "сегодня планерка"

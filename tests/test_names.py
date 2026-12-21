@@ -1,8 +1,10 @@
 from datetime import datetime
 
+import pytest
+
 from govorilka import lexicon
 from govorilka.names import known_name, suggest_names
-from govorilka.transcript import SOURCE_MARK, Transcript, Utterance
+from govorilka.transcript import SOURCE_MARK, SOURCE_NOTE, Transcript, Utterance
 
 
 def line(voice, start, text, source="system"):
@@ -27,6 +29,18 @@ def test_thanks_names_the_previous_speaker():
         line("Собеседник 1", 3, "Спасибо, Дима."),
         line("Собеседник 2", 6, "Сделаю отчёт."),
         line("Собеседник 1", 9, "Хорошо, Дима!"),
+    ]
+    assert suggest_names(items, {"system"}, {}) == {"Собеседник 2": "Дима"}
+
+
+def test_thanks_looks_past_a_note_to_the_previous_speaker():
+    # служебная пометка между репликами — не голос: раньше «спасибо» уезжало голосовому ярлыку «»
+    items = [
+        line("Собеседник 2", 0, "Я посмотрю логи."),
+        Utterance("", 3, "Пауза", 3, SOURCE_NOTE),
+        line("Собеседник 1", 4, "Спасибо, Дима."),
+        line("Собеседник 2", 7, "Сделаю отчёт."),
+        line("Собеседник 1", 10, "Хорошо, Дима!"),
     ]
     assert suggest_names(items, {"system"}, {}) == {"Собеседник 2": "Дима"}
 
@@ -119,6 +133,19 @@ def test_greeting_with_vsem_addresses_the_one_who_answers():
         line("Собеседник 1", 6, "Всем привет, Пётр"), line("Собеседник 2", 9, "Слушаю"),
     ]
     assert suggest_names(twice, {"system"}, {}) == {"Собеседник 2": "Пётр"}
+
+
+@pytest.mark.parametrize("text", [
+    "я Олег",
+    "привет, я Олег",
+    "добрый день, я Олег, из команды",
+    "доброе утро, я Олег из поддержки",
+    "всем привет, я Олег",
+    "доброе утро, это Олег",
+])
+def test_self_introduction_without_final_punctuation(text):
+    # модель не всегда ставит точку в конце фразы, а приветствия бывают разными
+    assert suggest_names([line("Собеседник 1", 0, text)], {"system"}, {}) == {"Собеседник 1": "Олег"}
 
 
 def test_self_introduction_in_reversed_word_order():

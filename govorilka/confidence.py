@@ -58,9 +58,9 @@ def align_tokens(raw: str, tokens: list[str] | tuple[str, ...] | None,
         return {}
     cursor = 0
     per_word: dict[int, list[float]] = {i: [] for i in range(len(spans))}
-    lowered = raw.lower()
+    lowered = raw.lower().replace("ё", "е")  # токены CTC могут писать «е» вместо «ё» — позиции те же
     for token, logprob in zip(tokens, logprobs, strict=True):  # длины уже сверены выше
-        piece = token.strip("▁_ ").strip(".,!?;:()…«»\"' ").lower()
+        piece = token.strip("▁_ ").strip(".,!?;:()…«»\"' ").lower().replace("ё", "е")
         if not piece:
             continue
         at = lowered.find(piece, cursor)

@@ -24,6 +24,12 @@ SHORT_SAME = 0.50  # короткая фраза относится к голо�
 MAX_SPEAKERS = 12
 
 
+def _usable_vector(vector: np.ndarray) -> bool:
+    """Отпечаток, на котором не падает scipy: конечный и ненулевой."""
+    arr = np.asarray(vector, dtype=np.float64)
+    return bool(arr.size and np.isfinite(arr).all() and np.linalg.norm(arr) > 0)
+
+
 class SpeakerModel:
     """Модель отпечатков голоса (26 МБ). Одна на приложение."""
 
@@ -42,7 +48,10 @@ class SpeakerModel:
                 self._model.embedding(audio, sample_rate=SAMPLE_RATE),  # type: ignore[arg-type]
                 dtype=np.float32,
             ).reshape(-1)
-        return np.asarray(vector / (np.linalg.norm(vector) or 1.0), dtype=np.float32)
+        norm = float(np.linalg.norm(vector))
+        if not np.isfinite(norm) or norm == 0:
+            return np.zeros_like(vector)  # битый отпечаток: Diarizer такой не кластеризует
+        return np.asarray(vector / norm, dtype=np.float32)
 
 
 @dataclass
@@ -89,6 +98,8 @@ class Diarizer:
         if seconds < MIN_SHORT_S or (key is None and seconds < MIN_EMBED_S):
             return self.last  # короткое «да», «угу» — скорее всего, тот же человек
         vector = self.embed(audio)
+        if not _usable_vector(vector):
+            return self.last  # пустой/битый отпечаток не отравляет историю: иначе regroup падал на каждой следующей фразе
         if key is None:
             self.last = self._label_for(vector)
             return self.last
@@ -183,6 +194,22 @@ def cluster_samples(vectors: list[np.ndarray], seconds: list[float], threshold: 
         return []
     if count == 1:
         return [0]
+    usable = [_usable_vector(vector) for vector in vectors]
+    if not all(usable):
+        # нулевой/NaN-отпечаток роняет scipy на всей выборке: кластеризуем только годные,
+        # битые фразы каждая остаётся своим осколком и не уводит чужие группы
+        placed: list[int] = [0] * count
+        valid = [i for i, ok in enumerate(usable) if ok]
+        valid_labels = (cluster_samples([vectors[i] for i in valid], [seconds[i] for i in valid], threshold)
+                        if valid else [])
+        for i, label in zip(valid, valid_labels, strict=True):
+            placed[i] = label
+        spare = max(valid_labels, default=-1) + 1
+        for i, ok in enumerate(usable):
+            if not ok:
+                placed[i] = spare
+                spare += 1
+        return _renumber(placed)
     from scipy.cluster.hierarchy import fcluster, linkage
 
     matrix = np.vstack(vectors).astype(np.float64)

@@ -92,6 +92,28 @@ def test_save_reports_a_problem_once_and_then_recovery(tmp_path, monkeypatch):
     assert saver.save() == saver.path and states[-1] is None  # сохранение снова работает
 
 
+def test_marks_move_to_the_same_words_after_tidy():
+    # чистка правит соседа слева («Олга» → «Ольга») — подсветка остальных слов не должна пропадать
+    from govorilka.confidence import Mark
+
+    transcript = Transcript(datetime(2026, 5, 1, 12, 0), "Созвон", names=["Ольга"])
+    text = "Олга смотрит фываолдж"
+    mark = Mark(text.index("фываолдж"), text.index("фываолдж") + len("фываолдж"), 0.2, "словарь")
+    transcript.add(Utterance("Собеседник 1", 0, text, 2, "system", "v1", marks=(mark,)))
+    utterance = transcript.utterances[-1]
+    assert utterance.text == "Ольга смотрит фываолдж"
+    assert [utterance.text[m.start:m.end] for m in utterance.marks] == ["фываолдж"]
+
+
+def test_mark_on_the_corrected_word_itself_is_dropped():
+    from govorilka.confidence import Mark
+
+    transcript = Transcript(datetime(2026, 5, 1, 12, 0), "Созвон", names=["Ольга"])
+    transcript.add(Utterance("Собеседник 1", 0, "Олга пришла", 2, "system", "v1",
+                             marks=(Mark(0, 4, 0.2, "модель"),)))
+    assert transcript.utterances[-1].marks == ()  # позиции метки исправленного слова к новому тексту не годятся
+
+
 def test_marks_are_written_into_the_file():
     from govorilka.transcript import Transcript
 

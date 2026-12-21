@@ -136,7 +136,13 @@ def synthesize(text: str, key: str = "dmitri", on_status=lambda _: None, cancell
     text = plain(text)
     if not text:
         raise TtsError("Нечего озвучивать")
-    voice = _load(key, on_status, cancelled)
+    try:
+        voice = _load(key, on_status, cancelled)
+    except TtsError:
+        raise
+    except Exception as exc:  # noqa: BLE001 — английская деталь библиотеки только в журнал
+        log.exception("Голос не загрузился")
+        raise TtsError("Не получилось загрузить голос: подробности в govorilka.log") from exc
     handle, name = tempfile.mkstemp(suffix=".wav", prefix="govorilka-tts-")
     import os
 
@@ -147,7 +153,8 @@ def synthesize(text: str, key: str = "dmitri", on_status=lambda _: None, cancell
             voice.synthesize_wav(text, out)
     except Exception as exc:  # noqa: BLE001 — любая ошибка синтеза превращается в понятную подсказку
         wav.unlink(missing_ok=True)
-        raise TtsError(f"Голос не смог прочитать текст: {exc}") from exc
+        log.exception("Голос не смог прочитать текст")
+        raise TtsError("Голос не смог прочитать текст: подробности в govorilka.log") from exc
     return wav
 
 
@@ -164,7 +171,8 @@ def _play(wav: Path) -> None:
     try:
         subprocess.run([player, str(wav)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except (OSError, subprocess.CalledProcessError) as exc:  # check=True: проигрыватель мог упасть с кодом != 0
-        raise TtsError(f"Не получилось проиграть звук: {exc}") from exc
+        log.info("Проигрыватель звука не справился: %s", exc)  # строка команды — только в журнал
+        raise TtsError("Не получилось проиграть звук: подробности в govorilka.log") from exc
 
 
 _speaking = threading.Lock()

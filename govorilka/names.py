@@ -41,14 +41,19 @@ _YO = {"алена": "Алёна", "петр": "Пётр", "федор": "Фёд
 NAMES = {word: _YO.get(word, word.capitalize()) for word in _RAW.split()}
 
 _WORD = r"([А-Яа-яЁё]+)"
+_GREETING_PREFIX = (
+    r"(?:да|привет|здравствуйте|здравствуй|добрый\s+день|доброе\s+утро|добрый\s+вечер|"
+    r"всем\s+привет|всем\s+здравствуйте),?\s*"
+)
 _INTRO = [
     re.compile(rf"\bменя зовут {_WORD}", re.IGNORECASE),
-    re.compile(rf"^(?:да,?\s+|привет,?\s+|здравствуйте,?\s+|добрый день,?\s+)?это {_WORD}\b", re.IGNORECASE),
+    re.compile(rf"^(?:{_GREETING_PREFIX})?это {_WORD}\b", re.IGNORECASE),
     re.compile(rf"\b{_WORD},? на связи\b", re.IGNORECASE),
     re.compile(rf"\bна связи,? {_WORD}\b", re.IGNORECASE),  # «На связи Дмитрий»
     re.compile(rf"\bс вами {_WORD}\b", re.IGNORECASE),
     re.compile(rf"\b{_WORD},? с вами\b", re.IGNORECASE),  # «Иван с вами»
-    re.compile(rf"^(?:привет,?\s+|здравствуйте,?\s+)?я {_WORD}[,.!]", re.IGNORECASE),
+    # «я Олег», «привет, я Олег», «добрый день, я Олег из команды»: знак в конце модель может не поставить
+    re.compile(rf"^(?:{_GREETING_PREFIX})?я {_WORD}(?:[,.!…]|$|\s+(?=[а-яё]))", re.IGNORECASE),
 ]
 _ADDRESS_START = re.compile(rf"^{_WORD}[,!?…]", re.IGNORECASE)  # «Аня, …», «Аня!», «Аня?» — ответит Аня
 _GREETING = re.compile(  # «Привет, Дима» — тоже обращение: ответит Дима
@@ -111,7 +116,7 @@ def suggest_names(utterances: Iterable[Utterance], sources: set[str], taken: dic
                     break
             thanks = _THANKS.search(u.text)
             name = known_name(thanks.group(1)) if thanks else None
-            previous = _previous_other(items, i)
+            previous = _previous_other(items, i, sources)
             if name and previous is not None:
                 votes[previous][name] += ADDRESS
         name = None
@@ -126,14 +131,16 @@ def suggest_names(utterances: Iterable[Utterance], sources: set[str], taken: dic
     return _pick(votes, taken)
 
 
-def _previous_other(items: list[Utterance], i: int) -> str | None:
+def _previous_other(items: list[Utterance], i: int, sources: set[str]) -> str | None:
     voice = items[i].voice_id or items[i].speaker
     for u in reversed(items[:i]):
-        other = u.voice_id or u.speaker
-        if other != voice and items[i].start - u.end <= ANSWER_WITHIN_S:
-            return other
         if items[i].start - u.end > ANSWER_WITHIN_S:
             return None
+        if u.source not in sources:
+            continue  # отметка или пауза между репликами — не голос, настоящего говорящего ищем дальше
+        other = u.voice_id or u.speaker
+        if other and other != voice:
+            return other
     return None
 
 
@@ -154,7 +161,8 @@ def _pick(votes: dict[str, dict[str, int]], taken: dict[str, str]) -> dict[str, 
     """Самые уверенные пары первыми; одно имя — одному голосу. Чужие имена и уже подписанных не трогаем."""
     used = set(taken.values())
     pairs = sorted(
-        ((score, voice, name) for voice, names in votes.items() for name, score in names.items() if score >= ENOUGH),
+        ((score, voice, name) for voice, names in votes.items() for name, score in names.items()
+         if score >= ENOUGH and voice),
         key=lambda p: (-p[0], p[1], p[2]),
     )
     result: dict[str, str] = {}

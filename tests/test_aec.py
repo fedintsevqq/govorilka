@@ -173,12 +173,13 @@ def test_recording_works_and_tells_when_echo_cancellation_is_unavailable(monkeyp
     from govorilka import session as session_module
 
     def broken():
-        raise OSError("нет livekit_ffi")
+        raise OSError("native library exploded")
 
     monkeypatch.setattr(session_module, "EchoCanceller", broken)
     s, notices = _session(monkeypatch, tmp_path)
     assert s._canceller is None and len(s.device_names) == 2  # запись идёт
     assert any("Эхоподавление недоступно" in n for n in notices)
+    assert all("native library exploded" not in n for n in notices)  # английский текст — только в журнал
     s.stop()
 
 
