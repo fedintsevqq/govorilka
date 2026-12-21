@@ -49,6 +49,9 @@ CI на Linux, Mac и Windows ([tests.yml](../.github/workflows/tests.yml)) — 
 git tag v0.7.0 && git push origin v0.7.0
 ```
 
+Перед тегом — ручной [чек-лист релиза на Mac](release-mac.md): CI не нажимает клавиши, не держит
+микрофон и не проверяет полный экран.
+
 Структура `govorilka/`:
 
 - `hotkeys.py` — горячая клавиша: распознавание комбинации, запись новой, опрос клавиш Windows и Mac;
