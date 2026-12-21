@@ -128,6 +128,36 @@ def test_full_recording_cycle(app):
     assert events.finished and events.finished[0][0].name == "call.md"
 
 
+def _full_disk(monkeypatch):
+    disk = type("Disk", (), {"total": 1, "used": 1, "free": 100 * 1024**2})()
+    monkeypatch.setattr(controller_module.shutil, "disk_usage", lambda folder: disk)
+
+
+def test_recording_does_not_start_when_disk_is_full(app, monkeypatch):
+    c, events = app
+    _full_disk(monkeypatch)
+    assert c.start_recording("Планёрка")
+    assert wait_for(lambda: c.state == AppState.IDLE)
+    assert not FakeSession.created
+    assert events.errors and events.errors[0].startswith("Не хватает места на диске")
+
+
+def test_file_transcription_does_not_start_when_disk_is_full(app, monkeypatch):
+    c, events = app
+    _full_disk(monkeypatch)
+    assert c.open_file(Path("в-файле.mp3"))
+    assert wait_for(lambda: c.state == AppState.IDLE)
+    assert events.errors and events.errors[0].startswith("Не хватает места на диске")
+
+
+def test_disk_check_stays_quiet_when_disk_could_not_be_read(app, monkeypatch):
+    def boom(folder):
+        raise OSError("диск не ответил")
+
+    monkeypatch.setattr(controller_module.shutil, "disk_usage", boom)
+    assert controller_module._disk_room_error(Path("куда-нибудь")) is None
+
+
 def test_double_start_and_toggle_during_start_are_ignored(app):
     c, _ = app
     FakeSession.gate.clear()

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+import shutil
 import subprocess
 import sys
 import threading
@@ -49,6 +50,22 @@ log = logging.getLogger(__name__)
 
 AUTO_CHECK_DELAY_S = 8.0  # даём окну и моделям спокойно запуститься
 AUTO_CHECK_EVERY_S = 24 * 3600
+RECORDING_FREE_MIN = 500 * 1024 * 1024  # запас места под запись: текст пишется весь созвон, место должно быть заранее
+
+
+def _disk_room_error(folder: Path) -> str | None:
+    """Причина, по которой не стоит начинать из-за места на диске, — или None, если место есть.
+
+    Диск не узнали — не мешаем начинать: если место кончится по ходу, запись и так скажет об этом.
+    """
+    try:
+        free = shutil.disk_usage(folder).free
+    except OSError:
+        return None
+    if free >= RECORDING_FREE_MIN:
+        return None
+    return (f"Не хватает места на диске: свободно {free // 1024**2} МБ, нужно хотя бы 500 МБ — "
+            "сохранённый текст должен помещаться на диск. Освободите место и попробуйте ещё раз")
 
 
 class AppState(str, Enum):
@@ -382,6 +399,11 @@ class Controller:
 
     def _start_worker(self, title: str) -> None:
         try:
+            no_room = _disk_room_error(self.settings.transcripts_path)
+            if no_room:
+                self._set_state(AppState.IDLE)
+                self.listener.on_error(no_room)
+                return
             engines = self._ensure_engines()
             if self._closing:  # пока грузились модели, программу закрыли: устройства уже не открываем
                 self._set_state(AppState.IDLE)
@@ -589,6 +611,11 @@ class Controller:
         return True
 
     def _file_worker(self, path: Path) -> None:
+        no_room = _disk_room_error(self.settings.transcripts_path)
+        if no_room:
+            self._set_state(AppState.IDLE)
+            self.listener.on_error(no_room)
+            return
         try:
             job = FileJob(
                 path,
