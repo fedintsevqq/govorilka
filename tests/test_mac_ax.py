@@ -4,9 +4,6 @@
 проверяем обход дерева окна, выбор поля, освобождение объектов и нажатие клавиш.
 """
 
-import sys
-import types
-
 import pytest
 
 from govorilka import mac_ax
@@ -396,35 +393,34 @@ def test_width_is_released_even_when_the_value_is_not_a_size():
 # ---------- процесс впереди ----------
 
 
-def test_frontmost_pid_comes_from_the_workspace(monkeypatch):
+def fake_objc(monkeypatch, send):
+    """Подменяет мост к Objective-C: на macOS этот модуль уже загружен, поэтому правим его самого, а не sys.modules."""
+    from govorilka import objc_bridge
+
     class Objc:
         @staticmethod
         def objc_getClass(name):
             return f"class:{name.decode()}"
 
+    monkeypatch.setattr(objc_bridge, "runtime", lambda: Objc)
+    monkeypatch.setattr(objc_bridge, "send", send)
+    monkeypatch.setattr(mac_ax.ctypes.cdll, "LoadLibrary", lambda path: None)
+
+
+def test_frontmost_pid_comes_from_the_workspace(monkeypatch):
     def send(_objc, receiver, selector, restype=None, argtypes=(), args=()):
-        assert restype is not None or True
         return {"sharedWorkspace": "рабочий стол", "frontmostApplication": "приложение",
                 "processIdentifier": 4242}.get(selector)
 
-    monkeypatch.setitem(sys.modules, "govorilka.objc_bridge",
-                        types.SimpleNamespace(runtime=lambda: Objc, send=send))
-    monkeypatch.setattr(mac_ax.ctypes.cdll, "LoadLibrary", lambda path: None)
+    fake_objc(monkeypatch, send)
     assert mac_ax._frontmost_pid() == 4242
 
 
 def test_no_frontmost_application_means_zero(monkeypatch):
-    class Objc:
-        @staticmethod
-        def objc_getClass(name):
-            return name
-
     def send(_objc, receiver, selector, restype=None, argtypes=(), args=()):
         return None if selector == "frontmostApplication" else "что-то"
 
-    monkeypatch.setitem(sys.modules, "govorilka.objc_bridge",
-                        types.SimpleNamespace(runtime=lambda: Objc, send=send))
-    monkeypatch.setattr(mac_ax.ctypes.cdll, "LoadLibrary", lambda path: None)
+    fake_objc(monkeypatch, send)
     assert mac_ax._frontmost_pid() == 0
 
 
