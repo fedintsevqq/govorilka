@@ -15,6 +15,7 @@ import os
 import sys
 import threading
 import time
+from datetime import datetime, timedelta
 from dataclasses import asdict, fields, replace
 from pathlib import Path
 
@@ -59,6 +60,7 @@ ELAPSED_TICK_MS = 200
 REFRESH_MS = 50  # реплики, пришедшие почти одновременно, рисуем одним обновлением
 CAPTURE_TICK_MS = 40
 HOTKEY_TICK_MS = 50  # 20 раз в секунду, как и фоновый опрос на Windows
+REMINDER_TICK_MS = 20_000  # напоминание о записи: двадцать секунд — минуту пропустить нельзя
 CAPTURE_TIMEOUT_S = 10.0
 PASTE_DELAY_MS = 60  # буфер обмена успевает обновиться до Ctrl+V
 RESTORE_CLIPBOARD_MS = 600  # приложение успевает забрать текст из буфера, потом возвращаем прежний
@@ -113,7 +115,10 @@ def copy_mime(source: QMimeData | None) -> QMimeData | None:
     return copy
 
 
-CLEARABLE = {"claude_workdir", "participants", "assistant_profile", "assistant_api_url", "assistant_api_model"}
+CLEARABLE = {
+    "claude_workdir", "participants", "assistant_profile", "assistant_api_url", "assistant_api_model",
+    "reminder_time", "reminder_days",  # пустое время — напоминание выключено, пустые дни — напоминать не о чем
+}
 # пустое значение — осмысленное «по умолчанию»: папка транскриптов, без имён, без сведений о себе,
 # адрес и модель провайдера — как у выбранного пресета
 
@@ -144,6 +149,31 @@ def map_to_settings(current: Settings, data: dict[str, object]) -> Settings:
             if text or field.name in CLEARABLE:
                 changes[field.name] = text
     return replace(current, **changes)
+
+
+def _reminder_slot(time_text: str) -> tuple[int, int] | None:
+    """«10:00» → (10, 0). Пусто или мусор → None: напоминания нет."""
+    try:
+        hour, minute = (int(part) for part in time_text.split(":"))
+    except (ValueError, AttributeError):
+        return None
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        return None
+    return hour, minute
+
+
+def reminder_due(time_text: str, days: str, now: datetime, fired: str) -> bool:
+    """Пора показывать напоминание: время наступило (но не больше двух минут назад), сегодняшний день
+    недели выбран, и в этот слот уже не напоминали. Две минуты запаса — будильник не пропускает,
+    если ноутбук проснулся с опозданием; полчаса назад — уже не будим."""
+    slot = _reminder_slot(time_text)
+    if slot is None or str(now.isoweekday()) not in days:
+        return False
+    hour, minute = slot
+    scheduled = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if not (timedelta(0) <= now - scheduled < timedelta(minutes=2)):
+        return False
+    return fired != f"{now.date()} {hour:02d}:{minute:02d}"
 
 
 def sector_for(dx: float, dy: float, count: int, dead_zone: float) -> int:
@@ -210,6 +240,7 @@ class Backend(QObject):
     captureChanged = Signal()  # noqa: N815
     liveKeysChanged = Signal()  # noqa: N815
     toast = Signal(str, str)  # текст, вид: info / success / error
+    reminderRequested = Signal(str, str)  # noqa: N815 — напоминание о записи: заголовок и текст для уведомления в трее
     permissionRequested = Signal(str, str, bool)  # noqa: N815 — текст, служба, можно ли сбросить
     radialRequested = Signal(int, int)  # noqa: N815 — где открыть круговое меню
     hotkeyReleased = Signal()  # noqa: N815
@@ -279,6 +310,7 @@ class Backend(QObject):
         self._access_status: dict[str, bool | None] | None = None
         self._whats_new_since = ""
         self._install_error = ""
+        self._reminder_fired = ""  # слот напоминания, о котором уже напомнили: «2026-12-21 10:00»
 
         for signal, slot in (
             (self._state_in, self._on_state),
@@ -323,6 +355,8 @@ class Backend(QObject):
         self.controller.start()
         if getattr(self.controller.hotkeys, "needs_ticks", False):
             self._start_hotkey_timer()
+        self._reminder_timer = _repeating(self, REMINDER_TICK_MS, self._check_reminder)
+        self._reminder_timer.start()
         self._startup_notices = self.controller.startup_notices()
         if self.controller.check_signing_change():
             self._startup_notices.append(
@@ -1659,6 +1693,23 @@ class Backend(QObject):
 
     def _tick_hotkeys(self) -> None:
         self.controller.hotkeys.tick()
+
+    def _check_reminder(self) -> None:
+        """Напоминание о записи: раз в двадцать секунд сверяем время с настройками, в трей и в окно."""
+        settings = self.controller.settings
+        now = datetime.now()
+        if not reminder_due(settings.reminder_time, settings.reminder_days, now, self._reminder_fired):
+            return
+        slot = _reminder_slot(settings.reminder_time)
+        if slot is None:
+            return
+        self._reminder_fired = f"{now.date()} {slot[0]:02d}:{slot[1]:02d}"
+        if self.state in ("recording", "paused"):  # запись и так идёт — будить незачем, слот закрыт
+            return
+        text = (f"В {settings.reminder_time} встреча. Нажмите большую кнопку или горячую клавишу — "
+                "Говорилка начнёт писать разговор.")
+        self.reminderRequested.emit("Пора начать запись", text)
+        self.toast.emit(text, "info")
 
     def _start_hotkey_timer(self) -> None:
         # Mac: горячую клавишу опрашиваем из главного потока — из фонового macOS прерывает программу.

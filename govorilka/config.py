@@ -127,6 +127,8 @@ class Settings:
     hotkey_enabled: bool = True  # старт и стоп записи по комбинации клавиш, когда окно свёрнуто
     hotkey: str = DEFAULT_HOTKEY  # «ctrl+shift», «alt+cmd», «ctrl+alt+r»
     show_indicator: bool = False  # маленькая плашка «● Запись» поверх окон (видна только вам, не в демонстрации)
+    reminder_time: str = ""  # «10:00» — напоминание о записи в выбранные дни; пусто — выключено
+    reminder_days: str = "12345"  # дни напоминания: 1 — понедельник … 7 — воскресенье
     hotkey_action: str = "menu"  # menu — круговое меню у курсора, record — сразу старт/стоп записи
     dictation_enabled: bool = True  # диктовка в любое поле: зажал комбинацию, сказал, отпустил — текст у курсора
     dictation_hotkey: str = DEFAULT_DICTATION_HOTKEY

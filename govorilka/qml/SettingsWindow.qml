@@ -65,6 +65,7 @@ Window {
         apiBox.currentIndex = Math.max(0, backend.apiPresets.findIndex(p => p.id === draft.assistant_api_preset))
         folderField.text = draft.transcripts_dir
         participantsField.text = draft.participants || ""
+        reminderTime.text = draft.reminder_time || ""
         claudeField.text = draft.claude_workdir
         customKey = backend.isCustomModel(draft.model) ? draft.model : ""
         customOpen = false
@@ -84,6 +85,26 @@ Window {
         backend.watchKeys("settings", true)
     }
     function setValue(name, value) { draft[name] = value; draftChanged() }
+
+    // Напоминание о записи: время «10:00» и дни недели. Неверное время отбрасываем — поле возвращается к прежнему
+    function normalizedTime(value) {
+        var m = /^(\d{1,2}):(\d{2})$/.exec(String(value).trim())
+        if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) return null
+        return ("0" + Number(m[1])).slice(-2) + ":" + ("0" + Number(m[2])).slice(-2)
+    }
+    function setReminderTime(value) {
+        var text = String(value).trim()
+        if (text === "") { setValue("reminder_time", ""); return }
+        var normalized = normalizedTime(text)
+        if (normalized === null) { reminderTime.text = draft.reminder_time || ""; return }
+        setValue("reminder_time", normalized)
+        reminderTime.text = normalized
+    }
+    function toggleReminderDay(day) {
+        var days = draft.reminder_days || ""
+        days = days.indexOf(day) >= 0 ? days.replace(day, "") : days + day
+        setValue("reminder_days", days.split("").sort().join(""))
+    }
     onClosing: backend.watchKeys("settings", false)
     onVisibleChanged: if (!visible) backend.watchKeys("settings", false)
 
@@ -553,6 +574,55 @@ Window {
                     model: ["Как в системе", "Тёмная", "Светлая"]
                     onActivated: win.setValue("theme", ["system", "dark", "light"][currentIndex])
                 }
+                Label { text: "Напоминание о записи" }
+                Row {
+                    spacing: 8
+                    Rectangle {
+                        implicitWidth: 110
+                        implicitHeight: 38
+                        radius: 12
+                        color: Theme.core
+                        border.color: reminderTime.activeFocus ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.6)
+                                                               : Theme.shellLine
+                        TextField {
+                            id: reminderTime
+                            anchors.fill: parent
+                            leftPadding: 12
+                            color: Theme.text
+                            placeholderText: "10:00"
+                            placeholderTextColor: Theme.textTertiary
+                            font.pixelSize: 13
+                            selectByMouse: true
+                            background: Item {}
+                            onEditingFinished: win.setReminderTime(text)
+                        }
+                    }
+                    Row {
+                        spacing: 6
+                        Repeater {
+                            model: [["1", "пн"], ["2", "вт"], ["3", "ср"], ["4", "чт"], ["5", "пт"], ["6", "сб"], ["7", "вс"]]
+                            delegate: ChipToggle {
+                                id: dayChip
+                                text: modelData[1]
+                                onClicked: win.toggleReminderDay(modelData[0])
+                                Binding {
+                                    target: dayChip
+                                    property: "checked"
+                                    value: (win.draft.reminder_days || "").indexOf(modelData[0]) >= 0
+                                }
+                            }
+                        }
+                    }
+                }
+                Text {
+                    text: "В выбранные дни в указанное время Говорилка напомнит о записи уведомлением в трей. "
+                          + "Пустое время — напоминание выключено."
+                    font.pixelSize: 12
+                    color: Theme.textTertiary
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    lineHeight: 1.2
+                }
             }
 
             Section {
@@ -1017,6 +1087,8 @@ Window {
                 onClicked: {
                     win.draft.transcripts_dir = folderField.text
                     win.draft.participants = participantsField.text
+                    var reminderSlotTime = win.normalizedTime(reminderTime.text)
+                    win.draft.reminder_time = reminderSlotTime === null ? "" : reminderSlotTime
                     win.draft.claude_workdir = claudeField.text
                     win.draft.claude_prompt = promptField.text
                     win.draft.assistant_profile = profileField.text

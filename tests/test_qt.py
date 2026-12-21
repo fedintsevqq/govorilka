@@ -52,6 +52,32 @@ def speech(who, start, text, source="system"):
     return Utterance(who, start, text, start + 2, source)
 
 
+def test_reminder_fires_on_the_chosen_day_and_time_and_only_once():
+    from govorilka.qt.backend import reminder_due
+
+    monday = datetime(2026, 12, 21, 10, 0, 5)  # понедельник
+    assert reminder_due("10:00", "12345", monday, "")
+    assert reminder_due("10:00", "12345", datetime(2026, 12, 21, 10, 1, 59), "")  # две минуты запаса
+    assert not reminder_due("10:00", "12345", monday, "2026-12-21 10:00")  # в этот слот уже напомнили
+    assert not reminder_due("10:00", "12345", datetime(2026, 12, 21, 9, 59), "")  # ещё рано
+    assert not reminder_due("10:00", "12345", datetime(2026, 12, 21, 10, 3), "")  # опоздали больше чем на две минуты
+    assert not reminder_due("10:00", "234567", monday, "")  # понедельник не выбран
+    assert not reminder_due("семь утра", "12345", monday, "")  # мусор вместо времени
+    assert not reminder_due("", "12345", monday, "")  # напоминание выключено
+    assert reminder_due("10:00", "7", datetime(2026, 12, 20, 10, 0, 0), "")  # воскресенье, если выбрано
+
+
+def test_reminder_settings_survive_a_round_trip_and_can_be_turned_off():
+    from govorilka.config import Settings
+
+    data = settings_to_map(Settings())
+    assert data["reminder_time"] == "" and data["reminder_days"] == "12345"
+    changed = map_to_settings(Settings(), {"reminder_time": "09:30", "reminder_days": "1"})
+    assert (changed.reminder_time, changed.reminder_days) == ("09:30", "1")
+    cleared = map_to_settings(Settings(reminder_time="09:30"), {"reminder_time": ""})
+    assert cleared.reminder_time == ""  # пустое время — и напоминание выключено
+
+
 def test_hotkey_timer_uses_only_apis_this_pyside6_has(backend):
     # Ветка опроса клавиш исполняется на Mac: вызов несуществующего у PySide6 метода ронял запуск там же,
     # где о нём нельзя было узнать (на серверах Linux ветка вообще не выполняется).
