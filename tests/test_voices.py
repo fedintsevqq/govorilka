@@ -309,7 +309,7 @@ def test_rename_speaker_in_finished_call_is_remembered_when_enabled(tmp_path, mo
     c.transcript.add(Utterance("Собеседник 1", 0, "р", 3, "system", "Собеседник 1"))
     c.transcript.centroids = {"Собеседник 1": a}
     c.last_file = tmp_path / "x.md"
-    assert c.rename_speaker("Собеседник 1", "Аня") == 1
+    assert c.rename_speaker("Собеседник 1", "Аня") == (1, True)
     assert VoiceBook(tmp_path / "voices.json").names == ["Аня"]  # голос ушёл в память
     assert c.known_voices() == ["Аня"]
     assert c.forget_voices() == 1 and c.known_voices() == []

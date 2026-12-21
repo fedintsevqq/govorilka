@@ -29,6 +29,12 @@ def test_transcripts_go_to_downloads_by_default():
     assert Path(Settings().transcripts_dir) == downloads_dir() / "Govorilka"
 
 
+def test_empty_transcripts_dir_falls_back_to_the_default_folder():
+    # пустая папка из битого или старого файла настроек не должна уводить транскрипты в текущую папку
+    assert Settings(transcripts_dir="").transcripts_path == downloads_dir() / "Govorilka"
+    assert Settings(transcripts_dir="   ").transcripts_path == downloads_dir() / "Govorilka"
+
+
 @pytest.mark.parametrize("old", [str(Path.home() / "Documents" / "Govorilka"), str(APP_DIR / "transcripts")])
 def test_old_default_folder_moves_to_downloads_but_a_chosen_one_stays(tmp_path, old):
     path = tmp_path / "s.json"

@@ -586,6 +586,7 @@ Window {
                                                                : Theme.shellLine
                         TextField {
                             id: reminderTime
+                            objectName: "reminderTime"
                             anchors.fill: parent
                             leftPadding: 12
                             color: Theme.text
@@ -1103,7 +1104,11 @@ Window {
                     win.draft.transcripts_dir = folderField.text
                     win.draft.participants = participantsField.text
                     var reminderSlotTime = win.normalizedTime(reminderTime.text)
-                    win.draft.reminder_time = reminderSlotTime === null ? "" : reminderSlotTime
+                    // клик по «Сохранить» не уводит фокус из поля: onEditingFinished не успевает вернуть
+                    // прежнее время, поэтому мусор здесь сохраняем как прежнее значение, а не сбрасываем
+                    win.draft.reminder_time = reminderSlotTime === null
+                        ? (reminderTime.text.trim() === "" ? "" : (win.draft.reminder_time || ""))
+                        : reminderSlotTime
                     win.draft.claude_workdir = claudeField.text
                     win.draft.claude_prompt = promptField.text
                     win.draft.assistant_profile = profileField.text

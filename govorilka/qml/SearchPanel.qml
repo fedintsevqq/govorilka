@@ -7,18 +7,18 @@ import QtQuick.Layouts
 Item {
     id: root
     property string query: ""
-    property var results: []
     property bool searched: false
     property int periodDays: 0   // 0 — всё время, иначе за последние дни
 
+    // поиск идёт в фоне (backend.runSearch): чтение архива не вешает окно; результаты — backend.searchResults
     function runSearch() {
         root.searched = true
-        root.results = backend.searchCalls(field.text.trim(), speakerField.text.trim(), root.periodDays) || []
+        backend.runSearch(field.text.trim(), speakerField.text.trim(), root.periodDays)
     }
 
     function reset() {
         root.query = ""
-        root.results = []
+        backend.clearSearchResults()
         root.searched = false
     }
 
@@ -119,7 +119,17 @@ Item {
         }
 
         Text {
-            visible: root.searched && root.query.trim() !== "" && root.results.length === 0
+            visible: backend.searching
+            Layout.fillWidth: true
+            Layout.topMargin: 30
+            horizontalAlignment: Text.AlignHCenter
+            text: "Ищу по архиву…"
+            font.pixelSize: Theme.fontBody
+            color: Theme.textTertiary
+        }
+
+        Text {
+            visible: root.searched && root.query.trim() !== "" && !backend.searching && backend.searchResults.length === 0
             Layout.fillWidth: true
             Layout.topMargin: 30
             horizontalAlignment: Text.AlignHCenter
@@ -135,7 +145,7 @@ Item {
             Layout.fillHeight: true
             clip: true
             spacing: 8
-            model: root.results
+            model: backend.searchResults
             ScrollBar.vertical: ScrollBar {}
 
             delegate: Rectangle {

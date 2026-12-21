@@ -384,14 +384,21 @@ class Controller:
         stopping = self._stopping is not None and self._stopping.is_alive()
         return self.state in (AppState.STARTING, AppState.STOPPING, AppState.FILE) or stopping
 
-    def toggle_recording(self, title: str = "") -> None:
+    def toggle_recording(self, title: str = "") -> bool:
         if self.state in (AppState.RECORDING, AppState.PAUSED):
             self.stop_recording()
-        elif not self.busy:
-            self.start_recording(title)
+            return True
+        return self.start_recording(title)
 
     def start_recording(self, title: str = "") -> bool:
         if self.state != AppState.IDLE or self.busy:
+            # отказ должен быть виден: горячая клавиша и меню в этот момент молчали бы зря
+            reason = {
+                AppState.FILE: "Идёт расшифровка файла: дождитесь её конца — запись начнётся после",
+                AppState.STARTING: "Запись уже запускается: подождите секунду",
+                AppState.STOPPING: "Запись ещё останавливается: подождите мгновение",
+            }.get(self.state, "Сейчас занято: дождитесь конца текущей работы")
+            self.listener.on_status(reason)
             return False
         self._set_state(AppState.STARTING)
         threading.Thread(target=self._start_worker, args=(title,), name="start-recording", daemon=True).start()
@@ -574,29 +581,35 @@ class Controller:
         self.listener.on_status("Момент отмечен ★")
         return True
 
-    def edit_mark(self, utterance: object, text: str | None) -> bool:
-        """Подписать отметку своими словами («обсуждали баг по оплате») или убрать её (text=None)."""
+    def edit_mark(self, utterance: object, text: str | None) -> tuple[bool, bool]:
+        """Подписать отметку своими словами («обсуждали баг по оплате») или убрать её (text=None).
+
+        Возвращает (изменено, записано в файл): окно не должно говорить «в файле тоже»,
+        когда запись не удалась.
+        """
         if not self.transcript:
-            return False
+            return False, False
         if self.state in (AppState.STOPPING, AppState.FILE, AppState.STARTING):
             self.listener.on_error("Идёт обработка записи. Измените отметку через секунду.")
-            return False
+            return False, False
         changed = self.transcript.edit_note(utterance, text)  # type: ignore[arg-type]
-        if changed and not self.save_now():
+        saved = changed and self.save_now()
+        if changed and not saved:
             self.listener.on_error("Отметка изменилась в ленте, но файл сохранить не получилось: проверьте место на диске.")
-        return changed
+        return changed, bool(saved)
 
-    def edit_utterance(self, utterance: object, text: str) -> bool:
-        """Поправить реплику вручную: текст сохранится в ленте и в файле транскрипта."""
+    def edit_utterance(self, utterance: object, text: str) -> tuple[bool, bool]:
+        """Поправить реплику вручную: текст — в ленту и в файл. Возвращает (изменено, записано в файл)."""
         if not self.transcript:
-            return False
+            return False, False
         if self.state in (AppState.STOPPING, AppState.FILE, AppState.STARTING):
             self.listener.on_error("Идёт обработка записи. Поправьте реплику через секунду.")
-            return False
+            return False, False
         changed = self.transcript.edit_utterance(utterance, text)  # type: ignore[arg-type]
-        if changed and not self.save_now():
+        saved = changed and self.save_now()
+        if changed and not saved:
             self.listener.on_error("Реплика изменилась в ленте, но файл сохранить не получилось: проверьте место на диске.")
-        return changed
+        return changed, bool(saved)
 
     def elapsed(self) -> float:
         return self.session.elapsed() if self.session else 0.0
@@ -710,17 +723,22 @@ class Controller:
                 note += f", по разговору: {', '.join(result.heard)}"
             self.listener.on_status(note)
 
-    def rename_speaker(self, voice_id: str, name: str) -> int:
-        """Подписывает говорящего именем во всём транскрипте. Возвращает число изменённых реплик."""
+    def rename_speaker(self, voice_id: str, name: str) -> tuple[int, bool]:
+        """Подписывает говорящего именем во всём транскрипте.
+
+        Возвращает (сколько реплик изменено, записано ли в файл).
+        """
         if not self.transcript:
-            return 0
+            return 0, False
         if self.state in (AppState.STOPPING, AppState.FILE, AppState.STARTING):
             # голоса как раз уточняются: имя встало бы между чтением и записью результата и пропало бы
             self.listener.on_error("Голоса ещё уточняются. Подпишите человека через секунду.")
-            return 0
+            return 0, False
         changed = self.transcript.rename_voice(voice_id, name)
+        saved = False
         if changed:
-            if not self.save_now():
+            saved = self.save_now()
+            if not saved:
                 self.listener.on_error("Имя встало в ленту, но файл сохранить не получилось: проверьте место на диске.")
             if self.session is None and self.file_job is None:  # созвон окончен: сразу запоминаем голос
                 book = self._voicebook()
@@ -730,7 +748,7 @@ class Controller:
                     except Exception:
                         log.exception("Не сохранил память голосов")
                         self.listener.on_error("Имя подписано, но голос в память сохранить не получилось")
-        return changed
+        return changed, saved
 
     def known_voices(self) -> list[str]:
         return self._book().names

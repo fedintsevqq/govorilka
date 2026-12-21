@@ -236,6 +236,10 @@ class Backend(QObject):
     _feed_done_in = Signal(str, str, int)  # ссылка, ошибка ("" — хорошо), сколько встреч загрузилось
     _caldav_done_in = Signal(str, str, int)  # адрес CalDAV, ошибка ("" — хорошо), сколько встреч
     _caldav_note_in = Signal(str)  # не удалось отправить правку на сервер — скажем человеку
+    _caldav_resync_in = Signal(str)  # та же правка: перечитаем календарь, чтобы локальная копия не расходилась с сервером
+    _search_in = Signal(int, "QVariantList", str)  # поколение запроса, результаты, ошибка ("" — хорошо)
+    searchResultsChanged = Signal()  # noqa: N815
+    searchingChanged = Signal()  # noqa: N815
     summaryChanged = Signal()  # noqa: N815
     summaryProgress = Signal()  # noqa: N815
     llmChanged = Signal()  # noqa: N815
@@ -342,6 +346,9 @@ class Backend(QObject):
         self._caldav_lock = threading.Lock()
         self._caldav = self._load_caldav_entries()
         self._caldav_first: set[str] = set()  # календари, подключённые только что
+        self._search_generation = 0  # поколение поиска: ответы устаревших запросов выбрасываем
+        self._search_results: list[dict[str, str]] = []
+        self._searching = False
         feed_timer = QTimer(self)
         feed_timer.setInterval(3_600_000)  # чужие календари живут своей жизнью — сверяемся раз в час
         feed_timer.timeout.connect(self._refresh_feeds)
@@ -374,6 +381,8 @@ class Backend(QObject):
             (self._feed_done_in, self._on_feed_done),
             (self._caldav_done_in, self._on_caldav_done),
             (self._caldav_note_in, self._on_caldav_note),
+            (self._caldav_resync_in, self._on_caldav_resync),
+            (self._search_in, self._on_search_done),
             (self._model_progress_in, self._on_model_progress),
             (self._model_done_in, self._on_model_done),
             (self._dictation_text_in, self._on_dictation_text),
@@ -1005,6 +1014,10 @@ class Backend(QObject):
         info = self._update
         if info is None or self._installing:
             return
+        if self._summary_busy:
+            # установка перезапустит программу: идущие итоги не сохранятся и пропадут молча
+            self.toast.emit("Дождитесь конца итогов: после установки Говорилка перезапустится, и незаконченные итоги пропадут", "info")
+            return
         if not installer.can_install():
             hint = self._install_hint()
             if hint:  # Mac: запущена из образа или из папки без записи — молча открывать браузер нельзя, человек не поймёт
@@ -1291,6 +1304,13 @@ class Backend(QObject):
         if old is not None and not str(data.get("source") or ""):
             # окно не спрашивает, откуда встреча: сохраняем её календарь и адрес на сервере
             event.source, event.calendar, event.href = old.source, old.calendar, old.href
+        if old is not None and old.source.startswith("ics:"):
+            # чужая встреча по ссылке: правка выглядела бы сохранённой, но при обновлении откатилась бы молча
+            return "Это чужой календарь по ссылке: встречу изменит только его владелец при следующем обновлении"
+        if data.get("uid") and old is None:
+            # окно открывали по старому списку: встреча уже удалена или изменена в другом месте —
+            # не воскрешаем её локальной копией
+            return "Эта встреча уже удалена или изменена в другом месте. Закройте окно и откройте календарь заново"
         try:
             self._calendar.upsert(event)
         except OSError:
@@ -1305,6 +1325,12 @@ class Backend(QObject):
         """True — встреча удалена. При сбое записи окно остаётся открытым и объясняет причину."""
         event = self._calendar.get(uid)
         if event is None:
+            # встреча уже удалена в другом месте: цель достигнута, окну можно закрыться
+            self.toast.emit("Эта встреча уже удалена", "info")
+            return True
+        if event.source.startswith("ics:"):
+            # чужая встреча по ссылке воскресла бы при следующем обновлении — удаление честно отклоняем
+            self.toast.emit("Это чужой календарь по ссылке: встречу удалит только владелец при следующем обновлении", "error")
             return False
         try:
             deleted = self._calendar.delete(uid)
@@ -1539,6 +1565,13 @@ class Backend(QObject):
     def _on_caldav_note(self, text: str) -> None:
         self.toast.emit(text, "error")
 
+    def _on_caldav_resync(self, calendar: str) -> None:
+        """Правка на сервер не ушла, а локально уже применена: перечитываем календарь с сервера,
+        чтобы Говорилка не показывала расхождение с ним, а потом молча не откатывала правку при обновлении."""
+        entry = self._caldav_entry_for(calendar.removeprefix("caldav:"))
+        if entry is not None:
+            self._load_caldav(entry)
+
     def _caldav_send(self, event: CalEvent, method: str) -> None:
         """Правка или удаление встречи уходит на сервер фоном; не вышло — человек узнает из плашки."""
         entry = self._caldav_entry_for(event.calendar.removeprefix("caldav:"))
@@ -1555,10 +1588,12 @@ class Backend(QObject):
             except ValueError as exc:
                 self._caldav_note_in.emit("Правка не ушла в календарь: " + str(exc) if method == "put"
                                           else "Удаление не ушло в календарь: " + str(exc))
+                self._caldav_resync_in.emit(event.calendar)  # локальная копия уже изменена — вернём её к серверной
             except Exception as exc:  # noqa: BLE001
                 log.warning("CalDAV отправка не удалась: %s", exc)
                 self._caldav_note_in.emit("Правка не ушла в календарь: сервер не ответил" if method == "put"
                                           else "Удаление не ушло в календарь: сервер не ответил")
+                self._caldav_resync_in.emit(event.calendar)
 
         threading.Thread(target=work, name="caldav-send", daemon=True).start()
 
@@ -1579,23 +1614,64 @@ class Backend(QObject):
     def removeGlossaryPair(self, variant: str) -> None:  # noqa: N802
         self.controller.glossary_remove(variant)
 
-    @Slot(str, str, int, result="QVariantList")
+    @Property("QVariantList", notify=searchResultsChanged)
+    def searchResults(self) -> list:  # noqa: N802
+        return self._search_results
+
+    searching = Property(bool, lambda self: self._searching, notify=searchingChanged)  # noqa: N815
+
+    @Slot(str, str, int)
     @safe_slot
-    def searchCalls(self, query: str, speaker: str = "", days: int = 0) -> list:  # noqa: N802
-        """Умный поиск по прошлым созвонам: сохранённые расшифровки, слова в любом падеже. Фильтры: участник, период."""
-        out: list[dict[str, str]] = []
-        for match in self.controller.search_calls(query.strip(), speaker=speaker.strip(), days=days):
-            out.append(
-                {
-                    "file": str(match.file),
-                    "title": match.title,
-                    "when": match.when,
-                    "stamp": match.stamp,
-                    "speaker": match.speaker,
-                    "text": match.text,
-                }
-            )
-        return out
+    def runSearch(self, query: str, speaker: str = "", days: int = 0) -> None:  # noqa: N802
+        """Умный поиск по прошлым созвонам — в фоне: чтение всего архива не должно вешать окно.
+
+        Результат приходит в searchResults; ответы на запросы, которые человек уже сменил, выбрасываем.
+        """
+        self._search_generation += 1
+        generation = self._search_generation
+        self._searching = True
+        self.searchingChanged.emit()
+
+        def work() -> None:
+            try:
+                results = [
+                    {
+                        "file": str(match.file),
+                        "title": match.title,
+                        "when": match.when,
+                        "stamp": match.stamp,
+                        "speaker": match.speaker,
+                        "text": match.text,
+                    }
+                    for match in self.controller.search_calls(
+                        query.strip(), speaker=speaker.strip(), days=days)
+                ]
+                self._search_in.emit(generation, results, "")
+            except Exception as exc:  # noqa: BLE001 — человек должен узнать, что поиск не случился
+                log.exception("Поиск не выполнился")
+                self._search_in.emit(generation, [], f"Не получилось выполнить поиск: {exc}")
+
+        threading.Thread(target=work, name="search-calls", daemon=True).start()
+
+    def _on_search_done(self, generation: int, results: object, error: str) -> None:
+        if generation != self._search_generation:
+            return  # ответ на запрос, который человек уже сменил, — не показываем
+        self._searching = False
+        self.searchingChanged.emit()
+        if error:
+            self.toast.emit(error, "error")
+            return
+        self._search_results = results  # type: ignore[assignment]
+        self.searchResultsChanged.emit()
+
+    @Slot()
+    @safe_slot
+    def clearSearchResults(self) -> None:  # noqa: N802
+        self._search_generation += 1  # поздний ответ фонового поиска не вернёт старое
+        self._searching = False
+        self.searchingChanged.emit()
+        self._search_results = []
+        self.searchResultsChanged.emit()
 
     @Slot(str)
     @safe_slot
@@ -1678,17 +1754,22 @@ class Backend(QObject):
         item = self._mark_at(row)
         if item is None:
             return
-        if self.controller.edit_mark(item, text.strip() or "Отметка"):
+        changed, saved = self.controller.edit_mark(item, text.strip() or "Отметка")
+        if changed:
             self._refresh()  # сразу: следующая правка должна видеть уже новую строку, а не прежнюю
-            self.toast.emit("Отметка обновлена, в файле тоже", "success")
+            if saved:  # не записалось в файл — ошибку уже показал контроллер, вторым тостом не врём
+                self.toast.emit("Отметка обновлена, в файле тоже", "success")
 
     @Slot(int)
     @safe_slot
     def deleteMark(self, row: int) -> None:  # noqa: N802
         item = self._mark_at(row)
-        if item is not None and self.controller.edit_mark(item, None):
-            self._refresh()
-            self.toast.emit("Отметка убрана", "success")
+        if item is not None:
+            changed, saved = self.controller.edit_mark(item, None)
+            if changed:
+                self._refresh()
+                if saved:
+                    self.toast.emit("Отметка убрана", "success")
 
     @Slot(int, str)
     @safe_slot
@@ -1701,9 +1782,11 @@ class Backend(QObject):
         if not text:
             self.toast.emit("Пустой текст не сохранить", "error")
             return
-        if self.controller.edit_utterance(rows[row].key, text):
+        changed, saved = self.controller.edit_utterance(rows[row].key, text)
+        if changed:
             self._refresh()
-            self.toast.emit("Реплика обновлена, в файле тоже", "success")
+            if saved:  # не записалось в файл — ошибку уже показал контроллер, вторым тостом не врём
+                self.toast.emit("Реплика обновлена, в файле тоже", "success")
 
     # ---------- подсветка неуверенных мест ----------
 
@@ -1744,8 +1827,11 @@ class Backend(QObject):
         old_word = text[start:end]
         if old_word == word:
             return
-        if self.controller.edit_utterance(rows[row].key, text[:start] + word + text[end:]):
+        changed, saved = self.controller.edit_utterance(rows[row].key, text[:start] + word + text[end:])
+        if changed:
             self._refresh()
+            if not saved:  # в файл правка не легла: словарь по ней не учим и успехом не хвастаемся
+                return
             key = old_word.casefold().replace("ё", "е")
             self._word_fixes[key] = self._word_fixes.get(key, 0) + 1
             if self._word_fixes[key] >= 2:
@@ -1766,10 +1852,10 @@ class Backend(QObject):
         """Подписать говорящего именем: во всех его репликах и, если включена память голосов, навсегда."""
         if not name.strip():
             return
-        changed = self.controller.rename_speaker(voice_id, name)
+        changed, saved = self.controller.rename_speaker(voice_id, name)
         self._schedule_refresh()
         self.settingsChanged.emit()
-        if changed:
+        if changed and saved:  # не записалось в файл — ошибку уже показал контроллер, счётчик не врём
             self.toast.emit(f"«{name.strip()}»: подписано реплик — {changed}", "success")
 
     @Slot()

@@ -178,6 +178,31 @@ def test_toggle_recording_starts_and_stops(app):
     assert wait_for(lambda: c.state == AppState.IDLE)
 
 
+def test_toggle_recording_during_file_transcription_explains(app):
+    # горячая клавиша во время расшифровки файла раньше молчала: человек не понимал, почему запись не идёт
+    c, events = app
+    before = len(FakeSession.created)
+    c._set_state(AppState.FILE)
+    c.toggle_recording()
+    assert c.state == AppState.FILE
+    assert len(FakeSession.created) == before
+    assert any("расшифровк" in text for text in events.statuses)
+
+
+def test_edit_utterance_reports_whether_the_file_was_saved(app, tmp_path, monkeypatch):
+    from govorilka.transcript import Utterance
+
+    c, events = app
+    c.transcript = Transcript(datetime(2026, 1, 1), "Тема")
+    c.transcript.add(Utterance("Я", 0, "старый текст", 2, "mic", "Я"))
+    c.last_file = tmp_path / "call.md"
+    monkeypatch.setattr(c, "save_now", lambda: False)
+    assert c.edit_utterance(c.transcript.utterances[0], "новый текст") == (True, False)
+    assert any("файл сохранить не получилось" in text for text in events.errors)
+    monkeypatch.setattr(c, "save_now", lambda: True)
+    assert c.edit_utterance(c.transcript.utterances[0], "ещё новее") == (True, True)
+
+
 def test_pause_and_mark_without_recording_do_nothing(app):
     c, _ = app
     c.toggle_pause()
@@ -283,7 +308,7 @@ def test_name_given_after_the_call_reaches_the_file(app, tmp_path):
     transcript = Transcript(datetime(2026, 1, 1), "т")
     transcript.add(Utterance("Собеседник 1", 1.0, "привет", 2.0, "system", "Собеседник 1"))
     c.transcript, c.last_file = transcript, tmp_path / "call.md"
-    assert c.rename_speaker("Собеседник 1", "Аня") == 1
+    assert c.rename_speaker("Собеседник 1", "Аня") == (1, True)
     assert "Аня" in c.last_file.read_text(encoding="utf-8")
 
 

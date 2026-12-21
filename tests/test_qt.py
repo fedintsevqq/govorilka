@@ -211,6 +211,123 @@ def test_opening_a_call_file_failure_is_reported(backend, tmp_path, monkeypatch)
     assert toasts and toasts[-1][1] == "error" and "открыть файл" in toasts[-1][0]
 
 
+def test_edit_speech_when_file_save_fails_does_not_claim_success(backend, monkeypatch):
+    # файл не записался: раньше одновременно висели ошибка из контроллера и ложное «в файле тоже»
+    transcript = Transcript(datetime(2026, 1, 1), "Тема")
+    transcript.add(Utterance("Я", 0, "старый текст", 2, "mic", "Я"))
+    backend.controller.transcript = transcript
+    backend._on_transcript(transcript, Path("a.md"))
+    backend._refresh()
+    monkeypatch.setattr(backend.controller, "save_now", lambda: False)
+    toasts: list[tuple[str, str]] = []
+    backend.toast.connect(lambda text, kind: toasts.append((text, kind)))
+    backend.editSpeech(0, "новый текст")
+    assert backend._model.rows[0].text == "новый текст"  # в ленте правка видна сразу
+    assert toasts and toasts[-1][1] == "error" and "файл сохранить не получилось" in toasts[-1][0]
+    assert not any(kind == "success" for _, kind in toasts)  # а ложного «в файле тоже» нет
+
+
+def test_rename_speaker_when_file_save_fails_does_not_claim_success(backend, monkeypatch):
+    transcript = Transcript(datetime(2026, 1, 1), "Тема")
+    transcript.add(Utterance("speaker-1", 0, "привет", 2, "system", "speaker-1"))
+    backend.controller.transcript = transcript
+    backend._on_transcript(transcript, Path("a.md"))
+    backend._refresh()
+    monkeypatch.setattr(backend.controller, "save_now", lambda: False)
+    monkeypatch.setattr(backend.controller, "_voicebook", lambda: None)
+    toasts: list[tuple[str, str]] = []
+    backend.toast.connect(lambda text, kind: toasts.append((text, kind)))
+    backend.renameSpeaker("speaker-1", "Аня")
+    assert any("файл сохранить не получилось" in text for text, _ in toasts)
+    assert not any(kind == "success" for _, kind in toasts)  # счётчик подписанных в файл не врём
+
+
+def test_foreign_feed_event_cannot_be_edited_or_deleted(backend):
+    # чужая встреча по ссылке: правка выглядела сохранённой, но при обновлении фида молча откатывалась
+    from govorilka.eventcal import CalEvent
+
+    backend._calendar.replace_calendar(
+        "https://cal.example/f.ics",
+        [CalEvent(uid="feed-1", title="Чужая планёрка", start="2026-12-21T15:00:00+03:00",
+                  end="2026-12-21T16:00:00+03:00", source="ics:https://cal.example/f.ics",
+                  calendar="https://cal.example/f.ics")],
+    )
+    error = backend.saveEvent({"uid": "feed-1", "title": "Моя правка", "date": "21.12.2026",
+                               "startTime": "16:00", "endTime": "17:00"})
+    assert "чужой" in error.lower()
+    assert backend.calendarEvents[0]["title"] == "Чужая планёрка"
+    toasts: list[tuple[str, str]] = []
+    backend.toast.connect(lambda text, kind: toasts.append((text, kind)))
+    assert backend.removeEvent("feed-1") is False  # окно редактора останется и объяснит причину
+    assert len(backend.calendarEvents) == 1  # удаление не применилось: встреча не воскреснет при обновлении
+    assert toasts and "чужой" in toasts[-1][0].lower()
+
+
+def test_editing_already_deleted_event_is_reported(backend):
+    # окно было открыто, а встречу уже удалили (например, на сервере CalDAV): не воскрешаем её локально
+    error = backend.saveEvent({"uid": "призрак", "title": "X", "date": "21.12.2026",
+                               "startTime": "15:00", "endTime": "16:00"})
+    assert "уже удалена или изменена" in error
+    assert backend.calendarEvents == []
+    toasts: list[tuple[str, str]] = []
+    backend.toast.connect(lambda text, kind: toasts.append((text, kind)))
+    assert backend.removeEvent("призрак") is True  # цель уже достигнута — окну можно закрыться
+    assert toasts and "уже удалена" in toasts[-1][0]
+
+
+def test_search_runs_in_background_and_late_query_wins(backend, qapp, tmp_path):
+    # раньше поиск читал весь архив синхронно в главном потоке: окно висло, пока идёт подсчёт
+    (tmp_path / "2026-01-01 созвон.md").write_text(
+        "# Созвон\n\nДата: 01.01.2026 10:00\n\n**[10:00] Аня:** обсудим бюджет и смету\n", encoding="utf-8")
+    backend.runSearch("бюджет", "", 0)
+    assert pump(qapp, lambda: not backend.searching and len(backend.searchResults) == 1)
+    assert backend.searchResults[0]["speaker"] == "Аня"
+    backend.runSearch("бюджет", "", 0)
+    backend.runSearch("несуществующее", "", 0)  # ответ первого запроса не должен вернуть старое
+    assert pump(qapp, lambda: not backend.searching)
+    assert backend.searchResults == []
+
+
+def test_caldav_edit_that_failed_to_send_is_resynced_from_server(backend, qapp, monkeypatch):
+    # правка записалась локально, но на сервер не ушла: без перечитывания серверной копии
+    # Говорилка показывает не то, что на сервере, а потом молча откатывает при обновлении
+    from govorilka import caldav as caldav_mod, secrets_store
+    from govorilka.eventcal import CalEvent
+
+    monkeypatch.setattr(secrets_store, "get_secret", lambda name: "pw")
+    with backend._caldav_lock:
+        backend._caldav.append({"url": "https://dav.example", "user": "u", "collections": []})
+    backend._calendar.replace_calendar(
+        "caldav:https://dav.example/cal/",
+        [CalEvent(uid="e1", title="Старое название", start="2026-12-21T15:00:00+03:00",
+                  end="2026-12-21T16:00:00+03:00", source="caldav", calendar="caldav:https://dav.example/cal/",
+                  href="https://dav.example/cal/e1.ics")],
+    )
+
+    def refused(event, user, password, open_url=None):
+        raise RuntimeError("сервер недоступен")
+
+    monkeypatch.setattr(caldav_mod, "put_event", refused)
+    reloaded: list[str] = []
+    monkeypatch.setattr(backend, "_load_caldav", lambda entry: reloaded.append(entry["url"]))
+    assert backend.saveEvent({"uid": "e1", "title": "Новое название", "date": "21.12.2026",
+                              "startTime": "15:00", "endTime": "16:00"}) == ""
+    assert pump(qapp, lambda: bool(reloaded))
+    assert reloaded == ["https://dav.example"]
+
+
+def test_install_is_not_started_while_summary_is_running(backend):
+    from types import SimpleNamespace
+
+    backend._update = SimpleNamespace(version="9.9.9")  # тип не важен, пока установка не стартовала
+    backend._summary_busy = True  # итоги ещё считаются: перезапуск при установке потеряет их молча
+    toasts: list[tuple[str, str]] = []
+    backend.toast.connect(lambda text, kind: toasts.append((text, kind)))
+    backend.installUpdate()
+    assert backend._installing is False
+    assert toasts and "итог" in toasts[-1][0].lower()
+
+
 def test_caldav_connects_edits_and_disconnects(backend, qapp, monkeypatch):
     from govorilka import caldav as caldav_mod, secrets_store
     from govorilka.eventcal import CalEvent
@@ -718,6 +835,47 @@ def test_qml_windows_load_without_warnings(backend, qapp):
     for name in ("settings", "radial"):
         assert root.findChild(QObject, name) is not None, name
     assert root.property("title") == "Говорилка"
+
+
+def test_saving_settings_with_invalid_reminder_time_keeps_the_previous_one(backend, qapp):
+    # клик по «Сохранить» не уводит фокус из поля времени: onEditingFinished не успевает вернуть прежнее
+    # значение, и раньше мусор («25:99») молча сбрасывал напоминание при сохранении
+    from dataclasses import replace
+
+    from PySide6.QtCore import QMetaObject, QPoint, QPointF, Qt
+    from PySide6.QtTest import QTest
+
+    from govorilka.qt.app import create_engine
+
+    backend.controller.settings = replace(backend.controller.settings, reminder_time="10:00")
+    engine = create_engine(backend, strict=True)
+    root = engine.rootObjects()[0]
+    settings = root.findChild(QObject, "settings")
+    assert settings is not None
+    assert QMetaObject.invokeMethod(settings, "open")
+    assert pump(qapp, lambda: settings.property("visible"), timeout=2.0)
+    field = settings.findChild(QObject, "reminderTime")
+    save_button = next(item for item in settings.findChildren(QObject) if item.property("text") == "Сохранить")
+    assert field is not None
+
+    def click_save() -> None:
+        center = save_button.mapToScene(QPointF(save_button.property("width") / 2, save_button.property("height") / 2))
+        QTest.mouseClick(settings, Qt.LeftButton, pos=QPoint(int(center.x()), int(center.y())))
+        qapp.processEvents()
+
+    field.setProperty("text", "25:99")
+    field.forceActiveFocus()
+    qapp.processEvents()
+    click_save()
+    assert backend.controller.settings.reminder_time == "10:00"  # мусор не сбросил прежнее время
+
+    assert QMetaObject.invokeMethod(settings, "open")
+    assert pump(qapp, lambda: settings.property("visible"), timeout=2.0)
+    field.setProperty("text", "")
+    field.forceActiveFocus()
+    qapp.processEvents()
+    click_save()
+    assert backend.controller.settings.reminder_time == ""  # а пустое поле по-прежнему выключает напоминание
 
 
 @pytest.mark.parametrize("size,spare", [((1120, 740), 24), ((900, 700), 0)])

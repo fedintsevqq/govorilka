@@ -6,6 +6,9 @@ import QtQuick.Layouts
 Popup {
     id: sheet
     property var ev: null   // какая встреча открыта (null — новая)
+    // чужая встреча по ссылке: её ведёт владелец, здесь только просмотр —
+    // правки всё равно откатились бы при следующем обновлении календаря
+    readonly property bool foreign: ev !== null && String(ev.source || "").indexOf("ics:") === 0
 
     // day — день, на который смотрели в календаре: от него считаются даты по умолчанию
     function ask(event, day) {
@@ -132,7 +135,7 @@ Popup {
             ColumnLayout {
                 spacing: 1
                 Text { text: ev ? "Встреча" : "Новая встреча"; font.pixelSize: 17; font.weight: Font.DemiBold; color: Theme.text }
-                Text { text: ev ? "Можно всё поправить" : "Когда и о чём"; font.pixelSize: 12; color: Theme.textTertiary }
+                Text { text: sheet.foreign ? "Чужой календарь по ссылке — ведёт его владелец" : (ev ? "Можно всё поправить" : "Когда и о чём"); font.pixelSize: 12; color: Theme.textTertiary }
             }
         }
 
@@ -148,6 +151,7 @@ Popup {
                 id: titleField
                 Layout.fillWidth: true
                 Layout.columnSpan: 3
+                readOnly: sheet.foreign
                 placeholderText: "Планёрка с отделом"
             }
 
@@ -157,16 +161,19 @@ Popup {
             Field {
                 id: dateField
                 Layout.fillWidth: true
+                readOnly: sheet.foreign
                 placeholderText: "21.12.2026"
             }
             Field {
                 id: startField
                 Layout.fillWidth: true
+                readOnly: sheet.foreign
                 placeholderText: "15:00"
             }
             Field {
                 id: endField
                 Layout.fillWidth: true
+                readOnly: sheet.foreign
                 placeholderText: "16:00"
             }
 
@@ -175,6 +182,7 @@ Popup {
                 id: placeField
                 Layout.fillWidth: true
                 Layout.columnSpan: 3
+                readOnly: sheet.foreign
                 placeholderText: "Ссылка или место — необязательно"
             }
 
@@ -186,6 +194,7 @@ Popup {
                 TextArea {
                     id: notesField
                     wrapMode: TextEdit.Wrap
+                    readOnly: sheet.foreign
                     color: Theme.text
                     placeholderText: "О чём договорились — необязательно"
                     placeholderTextColor: Theme.textTertiary
@@ -219,7 +228,7 @@ Popup {
             Layout.bottomMargin: 18
             spacing: 10
             Text {
-                visible: ev !== null
+                visible: ev !== null && !sheet.foreign
                 text: "Удалить"
                 font.pixelSize: 14
                 color: delHover.hovered ? Theme.danger : Theme.textTertiary
@@ -240,9 +249,9 @@ Popup {
                 onClicked: sheet.close()
             }
             PillButton {
-                text: "Сохранить"
+                text: sheet.foreign ? "Понятно" : "Сохранить"
                 variant: "primary"
-                onClicked: sheet.commit()
+                onClicked: sheet.foreign ? sheet.close() : sheet.commit()
             }
         }
     }

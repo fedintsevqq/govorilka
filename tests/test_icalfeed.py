@@ -97,3 +97,106 @@ def test_feed_list_round_trip(tmp_path: Path):
     urls = ["https://cal.example/a.ics", "http://внутр.example/b.ics"]
     icalfeed.save_feeds(path, urls)
     assert icalfeed.load_feeds(path) == urls
+
+
+def _stamp(moment: datetime) -> str:
+    return moment.strftime("%Y%m%dT%H%M%S")
+
+
+def _feed(*vevents: str) -> str:
+    return "BEGIN:VCALENDAR\nVERSION:2.0\n" + "".join(vevents) + "END:VCALENDAR\n"
+
+
+def _starts(events) -> list[datetime]:
+    return [datetime.fromisoformat(event.start) for event in events]
+
+
+def test_daily_recurrence_expands_to_count_with_stable_uids():
+    from datetime import timedelta
+
+    start = datetime.now().replace(hour=10, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    ics = _feed(
+        "BEGIN:VEVENT\nUID:standup-1\nSUMMARY:Стендап\n"
+        f"DTSTART:{_stamp(start)}\nDTEND:{_stamp(start + timedelta(hours=1))}\n"
+        "RRULE:FREQ=DAILY;COUNT=5\nEND:VEVENT\n"
+    )
+    events = icalfeed.parse_ics(ics, calendar="https://cal.example/f.ics")
+    assert len(events) == 5  # раньше повторяющаяся встреча показывалась один раз — в день первой
+    assert _starts(events) == [start.astimezone() + timedelta(days=day) for day in range(5)]
+    assert len({event.uid for event in events}) == 5  # у каждого дня свой устойчивый адрес
+    assert all(event.title == "Стендап" for event in events)
+    assert all(datetime.fromisoformat(event.end) - datetime.fromisoformat(event.start) == timedelta(hours=1)
+               for event in events)
+
+
+def test_weekly_recurrence_honours_byday():
+    from datetime import timedelta
+
+    today = datetime.now().date()
+    monday = datetime.combine(today + timedelta(days=(7 - today.weekday()) % 7 or 7), datetime.min.time(), tzinfo=None)
+    monday = monday.replace(hour=12)
+    friday = monday + timedelta(days=4)
+    ics = _feed(
+        "BEGIN:VEVENT\nUID:review-1\nSUMMARY:Ревью\n"
+        f"DTSTART:{_stamp(monday)}\nDTEND:{_stamp(monday.replace(hour=13))}\n"
+        "RRULE:FREQ=WEEKLY;BYDAY=MO,FR;COUNT=4\nEND:VEVENT\n"
+    )
+    events = icalfeed.parse_ics(ics, calendar="https://cal.example/f.ics")
+    assert _starts(events) == [moment.astimezone()
+                               for moment in (monday, friday, monday + timedelta(weeks=1), friday + timedelta(weeks=1))]
+
+
+def test_monthly_recurrence_and_until():
+    from datetime import timedelta
+
+    today = datetime.now().date()
+    fifteenth = (datetime.combine(today, datetime.min.time()) + timedelta(days=32)).replace(day=15, hour=9)
+    ics = _feed(
+        "BEGIN:VEVENT\nUID:bill-1\nSUMMARY:Отчёт\n"
+        f"DTSTART:{_stamp(fifteenth)}\nDTEND:{_stamp(fifteenth.replace(hour=10))}\n"
+        "RRULE:FREQ=MONTHLY;BYMONTHDAY=15;COUNT=3\nEND:VEVENT\n"
+        "BEGIN:VEVENT\nUID:run-1\nSUMMARY:Пробежка\n"
+        f"DTSTART:{_stamp(fifteenth)}\nDTEND:{_stamp(fifteenth.replace(hour=10))}\n"
+        f"RRULE:FREQ=DAILY;UNTIL={_stamp(fifteenth + timedelta(days=3))}\nEND:VEVENT\n"
+    )
+    events = icalfeed.parse_ics(ics, calendar="https://cal.example/f.ics")
+    monthly = [event for event in events if event.uid.startswith("bill-1")]
+    assert [start.day for start in _starts(monthly)] == [15, 15, 15]
+    daily = [event for event in events if event.uid.startswith("run-1")]
+    assert len(daily) == 4  # UNTIL включительно: день старта и ещё три
+
+
+def test_recurrence_skips_exdate_and_applies_override():
+    from datetime import timedelta
+
+    today = datetime.now().date()
+    monday = datetime.combine(today + timedelta(days=(7 - today.weekday()) % 7 or 7), datetime.min.time()).replace(hour=12)
+    second = monday + timedelta(weeks=1)
+    third = monday + timedelta(weeks=2)
+    ics = _feed(
+        "BEGIN:VEVENT\nUID:plan-1\nSUMMARY:Планёрка\n"
+        f"DTSTART:{_stamp(monday)}\nDTEND:{_stamp(monday.replace(hour=13))}\n"
+        "RRULE:FREQ=WEEKLY;COUNT=3\n"
+        f"EXDATE:{_stamp(third)}\nEND:VEVENT\n"
+        "BEGIN:VEVENT\nUID:plan-1\nSUMMARY:Планёрка перенесена\n"
+        f"RECURRENCE-ID:{_stamp(second)}\nDTSTART:{_stamp(second.replace(hour=15))}\n"
+        f"DTEND:{_stamp(second.replace(hour=16))}\nEND:VEVENT\n"
+    )
+    events = icalfeed.parse_ics(ics, calendar="https://cal.example/f.ics")
+    by_title = {event.title: event for event in events}
+    assert set(by_title) == {"Планёрка", "Планёрка перенесена"}  # третьей встречи нет — её отменили исключением
+    assert _starts([by_title["Планёрка"]]) == [monday.astimezone()]  # второй понедельник заменён переносом, не дублируется
+    moved = datetime.fromisoformat(by_title["Планёрка перенесена"].start)
+    assert (moved.date(), moved.hour) == (second.date(), 15)
+
+
+def test_cancelled_recurring_event_shows_nothing():
+    from datetime import timedelta
+
+    start = datetime.now().replace(hour=10, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    ics = _feed(
+        "BEGIN:VEVENT\nUID:dead-1\nSUMMARY:Отменённая\n"
+        f"DTSTART:{_stamp(start)}\nDTEND:{_stamp(start + timedelta(hours=1))}\n"
+        "STATUS:CANCELLED\nRRULE:FREQ=DAILY;COUNT=5\nEND:VEVENT\n"
+    )
+    assert icalfeed.parse_ics(ics, calendar="https://cal.example/f.ics") == []

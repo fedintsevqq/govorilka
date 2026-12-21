@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import logging
 import urllib.error
 import urllib.request
 import uuid
-from datetime import datetime, timedelta, timezone
+from calendar import monthrange
+from collections.abc import Iterator
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 from zoneinfo import ZoneInfo
@@ -132,9 +135,216 @@ def _to_event(parts: dict[str, tuple[dict[str, str], str]], calendar: str) -> Ca
     )
 
 
-def parse_ics(text: str, calendar: str) -> list[CalEvent]:
-    """VCALENDAR — во встречи этого календаря. Мусор и незнакомые поля пропускаем, а не падаем."""
+# Повторяющиеся встречи (RRULE) разворачиваем в экземпляры в окне вокруг сегодняшнего дня:
+# иначе еженедельная планёрка видна один раз, а дневная с 2020 года раздула бы календарь тысячами копий.
+_RECURRENCE_PAST_DAYS = 31
+_RECURRENCE_FUTURE_DAYS = 366
+_RECURRENCE_MAX_EVENTS = 1000
+_WEEKDAYS = {"MO": 0, "TU": 1, "WE": 2, "TH": 3, "FR": 4, "SA": 5, "SU": 6}
+
+
+def _status_cancelled(parts: dict[str, tuple[dict[str, str], str]]) -> bool:
+    return parts.get("STATUS", ({}, ""))[1].strip().upper() == "CANCELLED"
+
+
+def _raw_uid(parts: dict[str, tuple[dict[str, str], str]]) -> str:
+    return _unescape(parts.get("UID", ({}, ""))[1]).strip()
+
+
+def _parse_rrule(value: str) -> dict[str, str]:
+    rule: dict[str, str] = {}
+    for chunk in value.split(";"):
+        key, _, chunk_value = chunk.partition("=")
+        if key.strip():
+            rule[key.strip().upper()] = chunk_value.strip()
+    return rule
+
+
+def _rule_positive_int(rule: dict[str, str], key: str) -> int:
+    """Целое из правила; мусор или неположительное — 1: опечатка не должна терять встречу."""
+    try:
+        value = int(rule.get(key, ""))
+    except ValueError:
+        return 1
+    return value if value > 0 else 1
+
+
+def _int_list(raw: str) -> list[int]:
+    out: list[int] = []
+    for token in raw.split(","):
+        try:
+            out.append(int(token.strip()))
+        except ValueError:
+            continue
+    return out
+
+
+def _weekday_codes(raw: str) -> list[tuple[int | None, int]]:
+    """«2MO,-1FR,TU» → [(2, 0), (-1, 4), (None, 1)]: порядковый номер (None — каждый такой день) и день недели."""
+    out: list[tuple[int | None, int]] = []
+    for raw_token in raw.split(","):
+        token = raw_token.strip().upper()
+        code = token[-2:]
+        if code not in _WEEKDAYS:
+            continue
+        prefix = token[:-2].strip()
+        if not prefix:
+            out.append((None, _WEEKDAYS[code]))
+            continue
+        try:
+            out.append((int(prefix), _WEEKDAYS[code]))
+        except ValueError:
+            continue
+    return out
+
+
+def _month_candidate_days(year: int, month: int, bymonthday: list[int],
+                          byday: list[tuple[int | None, int]], default_day: int) -> list[date]:
+    """Дни месяца по BYMONTHDAY/BYDAY правила; без обоих — день старта встречи."""
+    last_day = monthrange(year, month)[1]
+    days: set[int] = set()
+    for token in bymonthday:
+        day = token if token > 0 else last_day + 1 + token
+        if 1 <= day <= last_day:
+            days.add(day)
+    for ordinal, weekday in byday:
+        matches = [day for day in range(1, last_day + 1) if date(year, month, day).weekday() == weekday]
+        if ordinal is None:
+            days.update(matches)
+        elif ordinal > 0 and ordinal <= len(matches):
+            days.add(matches[ordinal - 1])
+        elif ordinal < 0 and -ordinal <= len(matches):
+            days.add(matches[ordinal])
+    if not bymonthday and not byday and 1 <= default_day <= last_day:
+        days.add(default_day)
+    return [date(year, month, day) for day in sorted(days)]
+
+
+def _add_months(year: int, month: int, offset: int) -> tuple[int, int]:
+    total = year * 12 + (month - 1) + offset
+    return total // 12, total % 12 + 1
+
+
+def _occurrence_candidates(freq: str, interval: int, start: datetime,
+                           rule: dict[str, str]) -> Iterator[datetime]:
+    """Моменты по правилу от DTSTART и дальше; UNTIL, COUNT и окно отсекает вызывающий."""
+    time_of_day = start.timetz()
+    if freq == "DAILY":
+        day = start.date()
+        while True:
+            yield datetime.combine(day, time_of_day)
+            day += timedelta(days=interval)
+    elif freq == "WEEKLY":
+        weekdays = sorted({weekday for _, weekday in _weekday_codes(rule.get("BYDAY", ""))} or {start.weekday()})
+        monday = start.date() - timedelta(days=start.weekday())
+        week = 0
+        while True:
+            for weekday in weekdays:
+                yield datetime.combine(monday + timedelta(weeks=week, days=weekday), time_of_day)
+            week += interval
+    elif freq == "MONTHLY":
+        bymonthday = _int_list(rule.get("BYMONTHDAY", ""))
+        byday = _weekday_codes(rule.get("BYDAY", ""))
+        step = 0
+        while True:
+            year, month = _add_months(start.year, start.month, step * interval)
+            for day in _month_candidate_days(year, month, bymonthday, byday, start.day):
+                yield datetime.combine(day, time_of_day)
+            step += 1
+    else:  # YEARLY
+        bymonth = sorted({month for month in _int_list(rule.get("BYMONTH", "")) if 1 <= month <= 12} or {start.month})
+        bymonthday = _int_list(rule.get("BYMONTHDAY", ""))
+        byday = _weekday_codes(rule.get("BYDAY", ""))
+        year = start.year
+        while True:
+            for month in bymonth:
+                for day in _month_candidate_days(year, month, bymonthday, byday, start.day):
+                    yield datetime.combine(day, time_of_day)
+            year += interval
+
+
+def _expand_recurring(parts: dict[str, tuple[dict[str, str], str]], master: CalEvent,
+                      replaced: set[datetime]) -> list[CalEvent]:
+    """Мастер с RRULE — в экземпляры окна вокруг сегодняшнего дня. DTSTART — всегда первый экземпляр набора."""
+    rule = _parse_rrule(parts["RRULE"][1])
+    freq = rule.get("FREQ", "").upper()
+    start = datetime.fromisoformat(master.start)
+    if freq not in ("DAILY", "WEEKLY", "MONTHLY", "YEARLY"):
+        return [master]  # правило не поняли — показываем встречу как есть, а не теряем её
+    duration = datetime.fromisoformat(master.end) - start
+    interval = _rule_positive_int(rule, "INTERVAL")
+    try:
+        count_limit = int(rule["COUNT"]) if rule.get("COUNT") else None
+    except ValueError:
+        count_limit = None
+    until_raw = rule.get("UNTIL", "").strip()
+    until_date: date | None = None
+    until_moment: datetime | None = None
+    if until_raw:
+        if len(until_raw) == 8 and "T" not in until_raw:
+            try:
+                until_date = datetime.strptime(until_raw, "%Y%m%d").date()
+            except ValueError:
+                until_date = None
+        else:
+            until_moment = _parse_dt({}, until_raw)
+    excluded: set[datetime] = set()
+    excluded_dates: set[date] = set()
+    if "EXDATE" in parts:
+        ex_params, ex_value = parts["EXDATE"]
+        for token in ex_value.split(","):
+            moment = _parse_dt(ex_params, token)
+            if moment is not None:
+                excluded.add(moment)
+                if ex_params.get("VALUE") == "DATE" or (len(token.strip()) == 8 and "T" not in token):
+                    excluded_dates.add(moment.date())
+    now = datetime.now(start.tzinfo)
+    window_open = now - timedelta(days=_RECURRENCE_PAST_DAYS)
+    horizon = now + timedelta(days=_RECURRENCE_FUTURE_DAYS)
     events: list[CalEvent] = []
+    seen = 0
+    previous: datetime | None = None
+    stream = itertools.chain([start], _occurrence_candidates(freq, interval, start, rule))
+    for occurrence in stream:
+        if occurrence == previous:
+            continue  # DTSTART совпал с первым кандидатом правила — не дублируем
+        previous = occurrence
+        if occurrence < start:
+            continue
+        if until_date is not None and occurrence.date() > until_date:
+            break
+        if until_moment is not None and occurrence > until_moment:
+            break
+        if occurrence > horizon:
+            break
+        seen += 1
+        if count_limit is not None and seen > count_limit:
+            break
+        if occurrence < window_open or occurrence in replaced or occurrence in excluded \
+                or occurrence.date() in excluded_dates:
+            continue
+        events.append(CalEvent(
+            uid=f"{master.uid}#{occurrence.isoformat()}",
+            title=master.title,
+            start=occurrence.isoformat(),
+            end=(occurrence + duration).isoformat(),
+            notes=master.notes,
+            location=master.location,
+            source=master.source,
+            calendar=master.calendar,
+        ))
+        if len(events) >= _RECURRENCE_MAX_EVENTS:
+            break
+    return events
+
+
+def parse_ics(text: str, calendar: str) -> list[CalEvent]:
+    """VCALENDAR — во встречи этого календаря. Мусор и незнакомые поля пропускаем, а не падаем.
+
+    Повторяющиеся встречи (RRULE) разворачиваем в экземпляры; отдельно пришедшие изменения
+    одного дня (RECURRENCE-ID) заменяют экземпляр мастера, отменённые дни (EXDATE) пропускаем.
+    """
+    raw_events: list[dict[str, tuple[dict[str, str], str]]] = []
     parts: dict[str, tuple[dict[str, str], str]] | None = None
     for line in _unfold(text):
         if line.startswith("BEGIN:VEVENT"):
@@ -142,9 +352,7 @@ def parse_ics(text: str, calendar: str) -> list[CalEvent]:
             continue
         if line.startswith("END:VEVENT"):
             if parts is not None:
-                event = _to_event(parts, calendar)
-                if event is not None:
-                    events.append(event)
+                raw_events.append(parts)
             parts = None
             continue
         if parts is None:
@@ -159,4 +367,33 @@ def parse_ics(text: str, calendar: str) -> list[CalEvent]:
             if key:
                 params[key.strip().upper()] = val.strip().strip('"')
         parts[field.strip().upper()] = (params, value)
+    overrides: dict[tuple[str, datetime], dict[str, tuple[dict[str, str], str]]] = {}
+    replaced: dict[str, set[datetime]] = {}
+    masters: list[dict[str, tuple[dict[str, str], str]]] = []
+    for item in raw_events:
+        recurrence = item.get("RECURRENCE-ID")
+        moment = _parse_dt(*recurrence) if recurrence else None
+        uid = _raw_uid(item)
+        if recurrence is not None and moment is not None and uid:
+            overrides[(uid, moment)] = item
+            replaced.setdefault(uid, set()).add(moment)
+        else:
+            masters.append(item)
+    events: list[CalEvent] = []
+    for item in masters:
+        master = _to_event(item, calendar)
+        if master is None:
+            continue
+        if "RRULE" in item:
+            if _status_cancelled(item):
+                continue  # отменена вся серия
+            events.extend(_expand_recurring(item, master, replaced.get(_raw_uid(item), set())))
+        else:
+            events.append(master)
+    for item in overrides.values():
+        if _status_cancelled(item):
+            continue  # отменённый экземпляр мастер уже пропустил через replaced
+        event = _to_event(item, calendar)
+        if event is not None:
+            events.append(event)
     return events
