@@ -27,7 +27,7 @@ def reset_permission(service: str, bundle_id: str = BUNDLE_ID) -> str | None:
     """`tccutil reset <служба> <приложение>`. None — получилось, иначе текст ошибки."""
     command = ["tccutil", "reset", service, bundle_id]
     try:
-        result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", timeout=15)
+        result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", timeout=15, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
         log.exception("tccutil не отработал")
         return str(exc)

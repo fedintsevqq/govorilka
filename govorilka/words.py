@@ -19,6 +19,7 @@ import re
 import tarfile
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 from govorilka.config import DATA_DIR, PACKAGE_DIR
 
@@ -39,7 +40,7 @@ def _data_dir() -> Path:
             names = tar.getnames()
             if any(name.startswith("/") or ".." in Path(name).parts for name in names):
                 raise RuntimeError("подозрительный архив словаря")
-            tar.extractall(target)
+            tar.extractall(target)  # noqa: S202 — имена сверены строкой выше
         log.info("Словарь русского языка распакован в %s", target)
     return target
 
@@ -50,7 +51,7 @@ MIN_LEN = 4  # короткие слова не трогаем: «уд», «са
 # Замены, которые распознавание путает чаще всего: безударные о/а, ы/и после согласных, е/и/я.
 _CONFUSABLE = {frozenset(pair) for pair in (("ы", "и"), ("о", "а"), ("е", "и"), ("е", "я"), ("а", "я"), ("у", "ю"), ("э", "е"), ("ё", "е"))}
 
-_morph = None
+_morph: Any = None  # MorphAnalyzer или False (словарь не загрузился): тип задаёт сторонняя библиотека
 
 
 def unload() -> None:
@@ -60,10 +61,10 @@ def unload() -> None:
     normal.cache_clear()
 
 
-def _analyzer():
+def _analyzer() -> Any:
     global _morph
     if _morph is None:
-        import pymorphy3  # тяжёлый импорт: грузим, только когда словарь понадобился
+        import pymorphy3  # тяжёлый импорт: грузим, только когда словарь понадобился (типы — в mypy.ini)
 
         try:
             _morph = pymorphy3.MorphAnalyzer(path=str(_data_dir()))
@@ -78,7 +79,7 @@ def known(word: str) -> bool:
     morph = _analyzer()
     if morph is None or len(word) < 2:
         return False
-    return morph.word_is_known(word)
+    return bool(morph.word_is_known(word))
 
 
 @lru_cache(maxsize=100_000)
@@ -88,7 +89,7 @@ def normal(word: str) -> str:
     if morph is None or len(word) < 2:
         return word.lower()
     try:
-        return morph.parse(word)[0].normal_form
+        return str(morph.parse(word)[0].normal_form)
     except Exception:  # noqa: BLE001 — сломанное слово не должно ломать поиск
         return word.lower()
 

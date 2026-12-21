@@ -12,10 +12,14 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from govorilka import textclean
+
+if TYPE_CHECKING:  # только для типов: confidence импортирует transcript, живой импорт дал бы цикл
+    from govorilka.confidence import Mark
 
 log = logging.getLogger(__name__)
 
@@ -31,7 +35,7 @@ class Utterance:
     end: float = -1.0  # -1 — конец неизвестен, считаем равным началу
     source: str = ""  # откуда звук: mic, system или file (см. config.SOURCE_*)
     voice_id: str = ""  # стабильный ярлык голоса («Собеседник 2»); speaker — то, что показываем (может быть именем)
-    marks: tuple = ()  # сомнительные слова (confidence.Mark) — где распознавание могло напутать
+    marks: tuple[Mark, ...] = ()  # сомнительные слова — где распознавание могло напутать
 
     def __post_init__(self) -> None:
         if self.end < self.start:
@@ -118,15 +122,15 @@ class Transcript:
         with self._lock:
             moved: dict[str, dict[str, int]] = {}
             items, changed = [], 0
-            for u in self._items:
-                new = labels.get(u.start) if u.source == source else None
-                if new is not None and new != u.voice_id:
-                    old = u.voice_id or u.speaker
+            for item in self._items:
+                new = labels.get(item.start) if item.source == source else None
+                if new is not None and new != item.voice_id:
+                    old = item.voice_id or item.speaker
                     moved.setdefault(old, {}).setdefault(new, 0)
                     moved[old][new] += 1
-                    u = replace(u, voice_id=new)
+                    item = replace(item, voice_id=new)  # noqa: PLW2901 — заменённая реплика идёт в новый список
                     changed += 1
-                items.append(u)
+                items.append(item)
             present = {u.voice_id for u in items if u.voice_id}
             for old, targets in moved.items():
                 if old in present or old not in self.aliases:
@@ -170,11 +174,11 @@ class Transcript:
             if not any((u.voice_id or u.speaker) == voice_id for u in self._items):
                 return 0  # такого голоса уже нет (ярлыки переставило уточнение): чужое имя не заводим
             items = []
-            for u in self._items:
-                if (u.voice_id or u.speaker) == voice_id and u.speaker != name:
-                    u = replace(u, speaker=name, voice_id=u.voice_id or voice_id)
+            for item in self._items:
+                if (item.voice_id or item.speaker) == voice_id and item.speaker != name:
+                    item = replace(item, speaker=name, voice_id=item.voice_id or voice_id)  # noqa: PLW2901
                     changed += 1
-                items.append(u)
+                items.append(item)
             self._items = items
             self.aliases[voice_id] = name
             self.user_named.add(voice_id)

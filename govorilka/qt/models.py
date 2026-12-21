@@ -115,7 +115,7 @@ def build_rows(
 def common_prefix(old: list[Row], new: list[Row]) -> int:
     """Сколько первых строк совпадает целиком (та же реплика, та же группа, тот же цвет)."""
     count = 0
-    for a, b in zip(old, new):
+    for a, b in zip(old, new, strict=False):  # короткий список и задаёт конец общего начала
         if a != b:  # строки неизменяемые: равенство учитывает и реплику, и группу, и цвет
             break
         count += 1

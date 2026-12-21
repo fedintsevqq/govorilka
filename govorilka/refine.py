@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -29,7 +29,7 @@ class RefineResult:
     speakers: int  # сколько собеседников нашлось
     changed: int  # у скольких реплик подпись поменялась
     recognized: list[str]  # кого узнали по памяти голосов
-    heard: list[str] = ()  # кого назвали по самому разговору («меня зовут Аня»)
+    heard: list[str] = field(default_factory=list)  # кого назвали по самому разговору («меня зовут Аня»)
 
 
 def _usable(sample: Sample) -> bool:
@@ -56,7 +56,7 @@ def refine_transcript(
         clusters = cluster_samples(vectors, seconds)
         means = cluster_centroids(vectors, seconds, clusters)
         base = base_names.get(source, "Собеседник")
-        for sample, cluster in zip(samples, clusters):
+        for sample, cluster in zip(samples, clusters, strict=True):
             label = f"{base} {cluster + 1}"
             label_for[(source, sample.key)] = label
             centroids[label] = means[cluster]
@@ -74,13 +74,13 @@ def refine_transcript(
         if u.source not in diarizers:  # микрофон, отметки, служебные строки — без изменений
             relabeled.append(u)
             continue
-        label = label_for.get((u.source, u.start)) or last_label.get(u.source) or first_label.get(u.source)
-        if label is None:
+        found = label_for.get((u.source, u.start)) or last_label.get(u.source) or first_label.get(u.source)
+        if found is None:
             relabeled.append(u)
             continue
-        last_label[u.source] = label
-        members.setdefault(label, []).append(u.voice_id or u.speaker)
-        relabeled.append(replace(u, speaker=label, voice_id=label))
+        last_label[u.source] = found
+        members.setdefault(found, []).append(u.voice_id or u.speaker)
+        relabeled.append(replace(u, speaker=found, voice_id=found))
 
     names, named_by_user = _carry_names(aliases, user_named, members)
     recognized = _recognize(centroids, voicebook, names)
@@ -89,7 +89,7 @@ def refine_transcript(
     # кто остался без имени — имена участников из настроек по порядку появления голосов
     names |= assign_participants(relabeled, set(diarizers), names, transcript.names)
     final = [replace(u, speaker=names[u.voice_id]) if u.voice_id in names else u for u in relabeled]
-    changed = sum(1 for a, b in zip(items, final) if (a.speaker, a.voice_id) != (b.speaker, b.voice_id))
+    changed = sum(1 for a, b in zip(items, final, strict=True) if (a.speaker, a.voice_id) != (b.speaker, b.voice_id))
 
     # Подписи прежних ярлыков заменены новыми; остальные имена (например, переименованное «Я») остаются.
     replaced_labels = {old for olds in members.values() for old in olds}

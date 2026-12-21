@@ -31,7 +31,6 @@ from govorilka.engines import Engines, load_engines
 from govorilka.filejob import CANCELLED, FileJob
 from govorilka.hotkeys import (
     HotkeyWatcher,
-    chord_to_string,
     conflicts_with_language_switch,
     format_chord,
     input_monitoring_status,

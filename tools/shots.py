@@ -60,6 +60,10 @@ SUMMARY = """### Кратко
 """
 
 
+def _nothing() -> None:
+    """Пустой шаг: пауза между снимками."""
+
+
 def shoot(backend: Backend, window, path: Path) -> None:
     image = window.grabWindow()
     image.save(str(path))
@@ -73,7 +77,7 @@ def main(out: Path) -> None:
 
     installer.can_install = lambda: True  # снимки из исходников показывают кнопку как у собранного приложения
     app = QApplication(sys.argv)
-    backend = Backend(lambda l: Controller(l, Settings(theme=sys.argv[2] if len(sys.argv) > 2 else "dark"), hotkeys=_NoHotkeys()))
+    backend = Backend(lambda level: Controller(level, Settings(theme=sys.argv[2] if len(sys.argv) > 2 else "dark"), hotkeys=_NoHotkeys()))
     engine = create_engine(backend)
     root = engine.rootObjects()[0]
     width, height = (int(v) for v in (sys.argv[3] if len(sys.argv) > 3 else "1120x740").split("x"))
@@ -160,7 +164,7 @@ def main(out: Path) -> None:
 
     def voice_tick() -> None:   # «говорим»: слоги с паузами, как настоящая речь
         tick_count[0] += 1
-        syllable = max(0.0, math.sin(tick_count[0] * 0.9)) * (0.55 + 0.45 * random.random())
+        syllable = max(0.0, math.sin(tick_count[0] * 0.9)) * (0.55 + 0.45 * random.random())  # noqa: S311 — демонстрационные снимки, а не криптография
         backend._dictation_level = min(1.0, 0.1 + syllable)
         backend.dictationLevelChanged.emit()
 
@@ -257,10 +261,10 @@ def main(out: Path) -> None:
     steps.append(lambda: shoot(backend, root.findChild(QObject, "settings"), out / "3-settings-updates.png"))
     steps.append(lambda: (root.findChild(QObject, "settings").close(), invoke("radial", "dismiss"))[1])
     steps.append(lambda: backend.radialRequested.emit(900, 400))
-    steps.append(lambda: None)
-    steps.append(lambda: None)
+    steps.append(_nothing)  # пауза между снимками: тот же вызов, без лишней лямбды
+    steps.append(_nothing)
     steps.append(lambda: shoot(backend, root.findChild(QObject, "radial"), out / "4-radial.png"))
-    steps.append(lambda: app.quit())
+    steps.append(app.quit)
 
     def tick() -> None:
         if steps:

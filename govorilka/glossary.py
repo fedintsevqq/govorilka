@@ -40,12 +40,12 @@ def _read_pairs(path: Path) -> list[tuple[str, list[str]]]:
         lines = path.read_text(encoding="utf-8").splitlines()
     except OSError:
         return pairs
-    for line in lines:
-        line = line.strip()
+    for raw in lines:
+        line = raw.strip()
         if not line or line.startswith("#") or "\t" not in line:
             continue
-        canonical, _, raw = line.partition("\t")
-        variants = [norm(v.strip()) for v in raw.split(",") if v.strip()]
+        canonical, _, rest = line.partition("\t")
+        variants = [norm(v.strip()) for v in rest.split(",") if v.strip()]
         if canonical.strip() and variants:
             pairs.append((canonical.strip(), variants))
     return pairs

@@ -59,7 +59,7 @@ def align_tokens(raw: str, tokens: list[str] | tuple[str, ...] | None,
     cursor = 0
     per_word: dict[int, list[float]] = {i: [] for i in range(len(spans))}
     lowered = raw.lower()
-    for token, logprob in zip(tokens, logprobs):
+    for token, logprob in zip(tokens, logprobs, strict=True):  # длины уже сверены выше
         piece = token.strip("▁_ ").strip(".,!?;:()…«»\"' ").lower()
         if not piece:
             continue
@@ -89,7 +89,7 @@ def assess(raw: str, clean: str, tokens: list[str] | tuple[str, ...] | None = No
     clean_scores: dict[int, float] = {}
     clean_words = [_norm(w) for _s, _e, w in spans]
     matcher = SequenceMatcher(a=raw_words, b=clean_words, autojunk=False)
-    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+    for tag, i1, i2, j1, _j2 in matcher.get_opcodes():
         if tag != "equal":
             continue
         for offset in range(i2 - i1):
@@ -99,7 +99,7 @@ def assess(raw: str, clean: str, tokens: list[str] | tuple[str, ...] | None = No
 
     marks: list[Mark] = []
     marked: set[int] = set()
-    for i, (start, end, word) in enumerate(spans):
+    for i, (start, end, _word) in enumerate(spans):
         score = clean_scores.get(i)
         if score is not None and score < LOW_CONFIDENCE:
             marks.append(Mark(start, end, score, "модель"))

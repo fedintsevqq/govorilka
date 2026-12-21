@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import functools
-import gc
 import re
 import logging
 import shutil
@@ -20,7 +19,7 @@ from dataclasses import asdict, fields, replace
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import Property, QMimeData, QObject, QPoint, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import Property, QMimeData, QObject, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QCursor, QDesktopServices, QGuiApplication, QWindow
 
 from govorilka import actions, confidence, words
@@ -1525,7 +1524,7 @@ class Backend(QObject):
             self.practiced.emit(name)
             return
         actions = {
-            "record": lambda: self.controller.toggle_recording(),
+            "record": self.controller.toggle_recording,
             "pause": self.controller.toggle_pause,
             "stop": self.controller.stop_recording,
             "mark": self.addMark,

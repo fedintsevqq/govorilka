@@ -147,7 +147,10 @@ class HelperCapture:
         threading.Thread(target=self._read_audio, name=f"audiotap-{source}", daemon=True).start()
 
     def _read_stderr(self) -> None:
-        assert self._proc.stderr is not None
+        if self._proc.stderr is None:  # канал не открылся: иначе поток молча умрёт на первом чтении
+            self._error = self._error or "помощник без канала ошибок"
+            self._ready.set()
+            return
         for raw in self._proc.stderr:
             line = raw.decode("utf-8", "replace").strip()
             if line == "ready":
@@ -172,7 +175,10 @@ class HelperCapture:
             self._ready.set()
 
     def _read_audio(self) -> None:
-        assert self._proc.stdout is not None
+        if self._proc.stdout is None:  # канал не открылся: запись не начнётся, лучше сказать явно
+            log.error("audiotap: нет канала звука")
+            self._ready.set()
+            return
         frame_bytes = int(TAP_RATE * CHUNK_SECONDS) * 4
         resampler = StreamResampler(TAP_RATE)
         while True:

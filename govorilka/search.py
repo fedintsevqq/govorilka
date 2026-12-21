@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -138,7 +139,8 @@ def _plain(line: str) -> str:
     return _MARKUP.sub("", line).strip()
 
 
-def _search_file(path: Path, text: str, query: str, budget: int, keep=None) -> list[Match]:
+def _search_file(path: Path, text: str, query: str, budget: int,
+                 keep: Callable[[Match], bool] | None = None) -> list[Match]:
     if budget <= 0:
         return []
     heading = _HEADING.search(text)
@@ -166,7 +168,8 @@ def _search_file(path: Path, text: str, query: str, budget: int, keep=None) -> l
     return found
 
 
-def search(folder: Path | str, query: str, limit: int = MAX_RESULTS, speaker: str = "", days: int = 0, now=None) -> list[Match]:
+def search(folder: Path | str, query: str, limit: int = MAX_RESULTS, speaker: str = "", days: int = 0,
+           now: datetime | None = None) -> list[Match]:
     """Ищет по сохранённым расшифровкам в папке. Новые созвоны идут первыми.
 
     Фильтры: speaker — реплики только этого участника (без учёта регистра);

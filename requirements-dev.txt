@@ -3,3 +3,5 @@ pytest==9.2.0
 pyinstaller==6.22.3
 Pillow==13.0.0  # tools/make_icons.py собирает .ico и .icns
 pyyaml==6.0.5  # tests/test_workflows.py: файлы .github/workflows обязаны разбираться
+ruff==0.17.8  # ворота качества: ошибки (F, B, PLW, S) ловятся до ревью — см. ruff.toml
+mypy==2.5.0  # строгие типы ядра обработки текста — см. mypy.ini

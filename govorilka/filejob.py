@@ -160,7 +160,7 @@ class FileJob:
         self.diarizer = diarizer
         processor = PhraseProcessor(
             SOURCE_FILE, SPEAKER_FILE, self._engines.recognizer, self._collect, diarizer,
-            on_relabel=lambda source, labels: self.transcript.relabel(source, labels),
+            on_relabel=self.transcript.relabel,
         )
         segmenter = Segmenter(detector=self._engines.vad.detector())
         reported = -1.0
