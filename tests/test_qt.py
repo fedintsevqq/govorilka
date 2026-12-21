@@ -77,6 +77,40 @@ def test_calendar_slot_saves_edits_and_deletes(backend):
     assert backend.calendarEvents == []
 
 
+def test_calendar_feed_connects_updates_and_disconnects(backend, qapp, monkeypatch):
+    from govorilka import icalfeed
+
+    ics = (
+        "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:feed-1\nSUMMARY:Созвон с клиентом\n"
+        "DTSTART:20261221T150000Z\nDTEND:20261221T160000Z\nEND:VEVENT\nEND:VCALENDAR"
+    )
+    monkeypatch.setattr(icalfeed, "fetch", lambda url, timeout=0, opener=None: ics)
+
+    assert "http" in backend.addCalendarFeed("ftp://неправильно")
+    assert backend.calendarFeeds == []
+    assert backend.addCalendarFeed("https://cal.example/feed.ics") == ""
+    assert backend.calendarFeeds == ["https://cal.example/feed.ics"]
+    assert backend.addCalendarFeed("https://cal.example/feed.ics") != ""  # ту же ссылку второй раз не берём
+    assert pump(qapp, lambda: len(backend.calendarEvents) == 1, timeout=3.0)
+    assert backend.calendarEvents[0]["title"] == "Созвон с клиентом"
+    backend.removeCalendarFeed("https://cal.example/feed.ics")
+    assert backend.calendarFeeds == [] and backend.calendarEvents == []
+
+
+def test_calendar_feed_first_failure_removes_the_link_and_says_why(backend, qapp, monkeypatch):
+    from govorilka import icalfeed
+
+    def broken(url, timeout=0, opener=None):
+        raise ValueError("Не получилось загрузить календарь: нет сети")
+
+    monkeypatch.setattr(icalfeed, "fetch", broken)
+    toasts: list[tuple[str, str]] = []
+    backend.toast.connect(lambda text, kind: toasts.append((text, kind)))
+    assert backend.addCalendarFeed("https://cal.example/feed.ics") == ""
+    assert pump(qapp, lambda: backend.calendarFeeds == [], timeout=3.0)  # ссылку убрали
+    assert toasts and "нет сети" in toasts[-1][0]
+
+
 def test_meeting_proposal_comes_once_and_only_with_a_visible_window(backend):
     from datetime import datetime
 

@@ -92,6 +92,11 @@ ColumnLayout {
             tip: "Новая встреча"
             onClicked: sheet.ask(null, panel.selected)
         }
+        IconButton {
+            iconName: "folder"
+            tip: "Календари по ссылке: Яндекс, Google, Outlook"
+            onClicked: feedSheet.open()
+        }
     }
 
     GridLayout {
@@ -257,4 +262,5 @@ ColumnLayout {
     }
 
     EventSheet { id: sheet }
+    FeedSheet { id: feedSheet }
 }

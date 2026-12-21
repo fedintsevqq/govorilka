@@ -46,7 +46,7 @@ from govorilka.pipeline import TextEvent
 from govorilka import ai, asr_models, assistant, features, installer, model_catalog, permissions, secrets_store, updates, version
 from govorilka import models as model_files  # имя models занято свойством со списком моделей
 from govorilka import summary
-from govorilka import meetings
+from govorilka import icalfeed, meetings
 from govorilka.eventcal import CalendarStore, parse_fields
 from govorilka.qt import autopaste, capture_guard, mac_overlay
 from govorilka.qt.foreground import allow_foreground_handoff, bring_to_front
@@ -232,6 +232,7 @@ class Backend(QObject):
     _llm_progress_in = Signal(float)
     _llm_done_in = Signal(str, str)
     _llm_catalog_in = Signal()
+    _feed_done_in = Signal(str, str, int)  # ссылка, ошибка ("" — хорошо), сколько встреч загрузилось
     summaryChanged = Signal()  # noqa: N815
     summaryProgress = Signal()  # noqa: N815
     llmChanged = Signal()  # noqa: N815
@@ -331,6 +332,13 @@ class Backend(QObject):
         self._window_hidden = False  # окно спрятано в трей: плашки в нём никто не видит
         self._calendar = CalendarStore(DATA_DIR / "calendar.json")
         self._meeting_proposed = ""  # какую встречу уже предлагали: «24.12.2026 15:00»
+        self._feeds_path = DATA_DIR / "feeds.json"
+        self._feed_urls = icalfeed.load_feeds(self._feeds_path)
+        self._feed_first: set[str] = set()  # ссылки, подключённые только что: на их ответ человек ждёт
+        feed_timer = QTimer(self)
+        feed_timer.setInterval(3_600_000)  # чужие календари живут своей жизнью — сверяемся раз в час
+        feed_timer.timeout.connect(self._refresh_feeds)
+        feed_timer.start()
 
         for signal, slot in (
             (self._state_in, self._on_state),
@@ -356,6 +364,7 @@ class Backend(QObject):
             (self._llm_progress_in, self._on_llm_progress),
             (self._llm_done_in, self._on_llm_done),
             (self._llm_catalog_in, self.llmChanged.emit),
+            (self._feed_done_in, self._on_feed_done),
             (self._model_progress_in, self._on_model_progress),
             (self._model_done_in, self._on_model_done),
             (self._dictation_text_in, self._on_dictation_text),
@@ -402,6 +411,7 @@ class Backend(QObject):
         for notice in self._startup_notices:
             self.toast.emit(notice, "info")
         self._startup_notices = []
+        self._refresh_feeds()  # чужие календари по ссылке — сразу, не дожидаясь часового таймера
 
     def shutdown(self) -> None:
         self._summary_cancel.set()  # итоги и загрузки моделей прерываются, а не держат программу
@@ -1273,6 +1283,81 @@ class Backend(QObject):
     def removeEvent(self, uid: str) -> None:  # noqa: N802
         if self._calendar.delete(uid):
             self.calendarChanged.emit()
+
+    feedsChanged = Signal()
+
+    @Property("QVariantList", notify=feedsChanged)
+    def calendarFeeds(self) -> list:  # noqa: N802
+        """Подключённые ссылки на чужие календари (.ics)."""
+        return list(self._feed_urls)
+
+    @Slot(str, result=str)
+    def addCalendarFeed(self, url: str) -> str:  # noqa: N802
+        """Подключить чужой календарь по ссылке. Пустая строка — хорошо, иначе текст для человека."""
+        url = url.strip()
+        if not url.lower().startswith(("http://", "https://")):
+            return "Ссылка должна начинаться с http:// или https://"
+        if url in self._feed_urls:
+            return "Эта ссылка уже подключена"
+        self._feed_urls.append(url)
+        icalfeed.save_feeds(self._feeds_path, self._feed_urls)
+        self.feedsChanged.emit()
+        self._feed_first.add(url)
+        self._load_feed(url)
+        return ""
+
+    @Slot(str)
+    def removeCalendarFeed(self, url: str) -> None:  # noqa: N802
+        if url not in self._feed_urls:
+            return
+        self._feed_urls.remove(url)
+        icalfeed.save_feeds(self._feeds_path, self._feed_urls)
+        self._feed_first.discard(url)
+        self._calendar.replace_calendar(url, [])  # его встречи больше не наши
+        self.feedsChanged.emit()
+        self.calendarChanged.emit()
+
+    @Slot()
+    def refreshFeeds(self) -> None:  # noqa: N802
+        self._refresh_feeds()
+
+    def _refresh_feeds(self) -> None:
+        for url in list(self._feed_urls):
+            if url not in self._feed_first:  # первую загрузку уже ждём — вторую параллельно не запускаем
+                self._load_feed(url)
+
+    def _load_feed(self, url: str) -> None:
+        def work() -> None:
+            error, count = "", 0
+            try:
+                events = icalfeed.parse_ics(icalfeed.fetch(url), calendar=url)
+                self._calendar.replace_calendar(url, events)
+                count = len(events)
+            except ValueError as exc:
+                error = str(exc)
+            except Exception as exc:  # noqa: BLE001 — фоновая задача не должна ронять приложение
+                log.warning("Календарь %s упал: %s", url, exc)
+                error = "Не получилось обновить календарь"
+            self._feed_done_in.emit(url, error, count)
+
+        threading.Thread(target=work, name="calendar-feed", daemon=True).start()
+
+    def _on_feed_done(self, url: str, error: str, count: int) -> None:
+        if url not in self._feed_urls:
+            return  # отключили, пока качалось
+        self.calendarChanged.emit()
+        if url in self._feed_first:
+            self._feed_first.discard(url)
+            if error:
+                # первая загрузка не вышла — ссылку убираем, человек видит причину
+                self._feed_urls.remove(url)
+                icalfeed.save_feeds(self._feeds_path, self._feed_urls)
+                self.feedsChanged.emit()
+                self.toast.emit(error, "error")
+            else:
+                self.toast.emit(f"Календарь подключён: встреч {count}", "success")
+        elif error:
+            log.info("Календарь %s не обновился: %s", url, error)  # фоновое обновление — плашками не мучаем
 
     @Slot(result="QVariantList")
     @safe_slot
