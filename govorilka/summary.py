@@ -57,6 +57,22 @@ class SummaryError(RuntimeError):
     """Итоги не получились: текст показываем человеку."""
 
 
+PORT_ATTEMPTS = 3  # сколько раз пробуем занять свободный порт: его может занять кто угодно в ту же секунду
+
+
+class PortBusyError(SummaryError):
+    """Свободный порт заняли в ту же секунду: это лечится повтором с другим портом, а не сообщением человеку."""
+
+
+# что пишет llama-server, когда порт уже занят: у него это не отдельный код возврата, только строка в журнале
+_BUSY_MARKERS = ("address already in use", "couldn't bind", "failed to bind", "bind: ")
+
+
+def log_says_port_busy(line: str) -> bool:
+    low = line.lower()
+    return any(marker in low for marker in _BUSY_MARKERS)
+
+
 class SourceGone(SummaryError):
     """По этому адресу файла больше нет (404, 403, 410): пробуем следующий адрес, а не повторяем этот."""
 
@@ -684,6 +700,8 @@ class LlamaServer:
                 raise SummaryError("Отменено")
             if self._process.poll() is not None:
                 last = self._last_log_line()
+                if log_says_port_busy(last):
+                    raise PortBusyError(f"Порт {self._port} занял кто-то другой")
                 raise SummaryError(f"Движок итогов не запустился: {last or 'код ' + str(self._process.returncode)}")
             try:
                 with net.local_opener().open(f"{self._url}/health", timeout=2) as response:  # свой процесс на 127.0.0.1
@@ -821,9 +839,8 @@ def start_server(engine: Path, model: Path, cancelled: Callable[[], bool] = lamb
 
     Проверка занимает десятки секунд, поэтому после первого человеческого ответа видеоядра её больше не повторяем."""
     global _METAL_VERIFIED
-    server = LlamaServer(engine, model)
+    server = _launch(engine, model, cancelled, gpu=True)
     try:
-        server.wait_ready(cancelled=cancelled)
         if not getattr(server, "metal", False) or _METAL_VERIFIED:
             return server
         probe = server.chat("Отвечай по-русски.", "Напиши одно предложение: какой сегодня план работы?", max_tokens=40)
@@ -835,13 +852,24 @@ def start_server(engine: Path, model: Path, cancelled: Callable[[], bool] = lamb
         server.stop()
         raise
     server.stop()
-    server = LlamaServer(engine, model, gpu=False)
-    try:
-        server.wait_ready(cancelled=cancelled)
-    except BaseException:
-        server.stop()
-        raise
-    return server
+    return _launch(engine, model, cancelled, gpu=False)
+
+
+def _launch(engine: Path, model: Path, cancelled: Callable[[], bool], gpu: bool = True) -> LlamaServer:
+    """Запускает движок и ждёт готовности. Порт, который заняли между выбором и запуском, — повод попробовать снова:
+    без этого человек получал «движок не запустился» с английской строкой из журнала вместо итогов."""
+    for attempt in range(1, PORT_ATTEMPTS + 1):
+        server = LlamaServer(engine, model) if gpu else LlamaServer(engine, model, gpu=False)
+        try:
+            server.wait_ready(cancelled=cancelled)
+            return server
+        except PortBusyError:
+            server.stop()
+            log.warning("Свободный порт занял кто-то другой (попытка %d из %d), беру следующий", attempt, PORT_ATTEMPTS)
+        except BaseException:
+            server.stop()
+            raise
+    raise SummaryError("Не получилось занять свободный порт для движка итогов: его постоянно занимают другие программы")
 
 
 def safe_markdown(text: str) -> str:

@@ -162,3 +162,30 @@ def test_pactl_keeps_the_session_environment(monkeypatch):
     assert env["PULSE_SERVER"] == "unix:/custom/pulse"
     assert env["LC_ALL"] == "C"
     assert env.get("PATH")  # PATH тоже сохраняется: pactl может стоять вне /usr/bin
+
+
+def test_stop_does_not_hang_on_a_stalled_sound_server(monkeypatch):
+    """Сервер звука завис посреди чтения — остановка записи не должна вешать приложение.
+
+    pa_simple_read блокируется до появления данных. Если PulseAudio/PipeWire перезапустили или он завис,
+    поток чтения может не вернуться, а прежний stop() ждал его без ограничения: кнопка «стоп» замирала навсегда.
+    Освобождать handle под живым чтением при этом нельзя — поток обратился бы к освобождённой памяти.
+    """
+    class StalledPulse(FakePulse):
+        def pa_simple_read(self, handle, buf, size, error):
+            time.sleep(0.5)  # сервер звука не отвечает
+            return -1
+
+    monkeypatch.setattr(audio_linux, "STOP_WAIT_S", 0.05)
+    monkeypatch.setattr(audio_linux, "_load_pulse", lambda: StalledPulse())
+    audio = audio_linux.AudioSystem()
+    capture = audio.open_capture(audio_linux.DeviceInfo(1, "mic", 44100, 1), queue.Queue())
+
+    started = time.monotonic()
+    capture.stop()
+    assert time.monotonic() - started < 0.4  # не повисли на живом потоке
+    assert capture._pulse.freed == []  # устройство оставлено открытым, пока поток жив
+
+    capture._thread.join(timeout=3)  # поток всё-таки завершился сам
+    capture.stop()  # повторная остановка освобождает устройство
+    assert capture._pulse.freed == [123]

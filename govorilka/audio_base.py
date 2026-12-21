@@ -55,7 +55,7 @@ def resample_mono(data: np.ndarray, rate: int) -> np.ndarray:
     if rate == SAMPLE_RATE:
         return data.astype(np.float32, copy=False)
     g = gcd(rate, SAMPLE_RATE)
-    return resample_poly(data, SAMPLE_RATE // g, rate // g).astype(np.float32)
+    return np.asarray(resample_poly(data, SAMPLE_RATE // g, rate // g), dtype=np.float32)
 
 
 class StreamResampler:
@@ -78,7 +78,7 @@ class StreamResampler:
         samples = mono.astype(np.float32, copy=False)
         if self._stream is None:
             return samples
-        return self._stream.resample_chunk(samples)
+        return np.asarray(self._stream.resample_chunk(samples), dtype=np.float32)
 
 
 def int16_to_mono(raw: bytes, channels: int) -> np.ndarray:
