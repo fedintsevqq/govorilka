@@ -328,6 +328,15 @@ def test_empty_sections_and_thinking_are_removed_from_the_answer():
     assert "Нет" in summary.clean_answer("### Решения\nНет, так не пойдёт: нужно позже.")  # настоящий текст не трогаем
 
 
+def test_no_data_sections_are_removed_but_real_sentences_stay():
+    # «Нет данных.» — тот же пустой раздел, что «Нет»: раньше он оставался в итогах как смысловая секция
+    raw = "## Итоги\nНет данных.\n\n## Задачи\nСделать отчёт."
+    assert summary.clean_answer(raw) == "## Задачи\nСделать отчёт."
+    assert summary.clean_answer("## Итоги\nДанных нет.\n\n## Задачи\nСделать отчёт.") == "## Задачи\nСделать отчёт."
+    assert "В базе нет данных." in summary.clean_answer("## Итоги\nВ базе нет данных.\n\n## Задачи\nСделать отчёт.")
+    assert "по этому вопросу" in summary.clean_answer("## Итоги\nНет данных по этому вопросу.\n\n## Задачи\nСделать отчёт.")
+
+
 def test_model_text_is_shown_without_images_links_and_html():
     shown = summary.safe_markdown("См. ![x](https://evil/a.png?d=1) и [сайт](https://evil.com) <img src=x> "
                                   "https://evil.com/p **жирно**, 3 < 5 > 2")

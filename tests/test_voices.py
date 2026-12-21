@@ -98,6 +98,31 @@ def test_diarizer_mismatched_embedding_does_not_poison_history():
     assert [s.key for s in diarizer.history] == [0.0, 2.0, 4.0]
 
 
+def test_clustering_survives_extreme_magnitudes():
+    # отпечатки с огромной или ничтожной нормой: норма переполнялась в inf, и scipy ронял всю кластеризацию;
+    # ничтожные нормы давали нулевые скалярные произведения — одинаковые голоса расходились по разным людям
+    big = np.array([1e200, 0, 0, 0], dtype=np.float64)
+    big_b = np.array([0, 1e200, 0, 0], dtype=np.float64)
+    tiny = np.array([1e-200, 0, 0, 0], dtype=np.float64)
+    tiny_b = np.array([0, 1e-200, 0, 0], dtype=np.float64)
+    labels = cluster_samples([big, big, big_b], [4.0] * 3)
+    assert labels[0] == labels[1] != labels[2]
+    assert cluster_samples([tiny, tiny, tiny_b], [4.0] * 3) == [labels[0], labels[1], labels[2]]
+    centroids = cluster_centroids([big, big, big_b], [4.0] * 3, labels)
+    assert all(np.isfinite(c).all() for c in centroids.values())
+
+
+def test_diarizer_extreme_embedding_does_not_kill_grouping():
+    big = np.array([1e200, 0, 0, 0], dtype=np.float64)
+    big_b = np.array([0, 1e200, 0, 0], dtype=np.float64)
+    vectors = iter([big, big, big_b, big])
+    diarizer = Diarizer(embed=lambda _audio: next(vectors))
+    long = np.zeros(SR * 2, dtype=np.float32)
+    got = [diarizer.assign(long, key=float(i)) for i in range(4)]
+    assert got == [1, 1, 2, 1]
+    assert [s.key for s in diarizer.history] == [0.0, 1.0, 2.0, 3.0]
+
+
 def test_diarizer_bad_embedding_does_not_poison_history():
     # одна пустая фраза отпечатка не должна ломать определение голосов до конца записи
     a = np.array([1.0, 0, 0, 0], dtype=np.float32)

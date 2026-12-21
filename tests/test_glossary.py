@@ -118,6 +118,18 @@ def test_lexicon_does_not_rewrite_another_real_name():
     assert lexicon.correct("Олга сказала", ["Ольга"]) == "Ольга сказала"
 
 
+def test_lexicon_fixes_short_broken_names():
+    # «Ана» — осечка на «Анна»: короткое слово раньше не правилось, потому что основа получалась такой же длины
+    from govorilka import lexicon
+
+    assert lexicon.correct("Ана пришла, Олга ушла", ["Анна", "Ольга"]) == "Анна пришла, Ольга ушла"
+    assert lexicon.correct("марина и ана пошли к ольге", ["Марина", "Анна", "Ольга"]) == "марина и анна пошли к ольге"
+    # прозвища и формы настоящих имён не трогаем: «Аня» и «Аню» — не осечки
+    assert lexicon.correct("Аня пришла", ["Анна"]) == "Аня пришла"
+    assert lexicon.correct("передай Аню файл", ["Анна"]) == "передай Аню файл"
+    assert lexicon.correct("она пришла", ["Анна"]) == "она пришла"
+
+
 def test_links_and_emails_are_not_corrected():
     # в ссылке правильное написание задано автором: «https://slack.com/слак» ломать нельзя
     assert glossary.correct("https://slack.com/слак") == "https://slack.com/слак"

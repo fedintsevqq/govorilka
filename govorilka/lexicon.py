@@ -20,9 +20,9 @@ MIN_NAME_LEN = 3  # короче не трогаем: «Я», «он» — эт�
 
 
 def _stem(word: str) -> str:
-    """Основа имени: тот же приём, что в поиске, но имена короткие — порог три буквы."""
+    """Основа имени: тот же приём, что в поиске, но имена короткие — порог две буквы."""
     for ending in ENDINGS:
-        if word.endswith(ending) and len(word) - len(ending) >= 3:
+        if word.endswith(ending) and len(word) - len(ending) >= 2:
             return word[: -len(ending)]
     return word
 

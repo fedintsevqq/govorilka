@@ -25,9 +25,22 @@ MAX_SPEAKERS = 12
 
 
 def _usable_vector(vector: np.ndarray) -> bool:
-    """Отпечаток, на котором не падает scipy: конечный, ненулевой и плоский (не матрица)."""
+    """Отпечаток, на котором не падает scipy: конечный, ненулевой и плоский (не матрица).
+
+    Ненулевость проверяем по самому большому элементу, а не по норме: норма отпечатка с огромными
+    элементами переполняется в inf, и такой отпечаток раньше ронял кластеризацию целиком."""
     arr = np.asarray(vector, dtype=np.float64)
-    return bool(arr.ndim == 1 and arr.size and np.isfinite(arr).all() and np.linalg.norm(arr) > 0)
+    return bool(arr.ndim == 1 and arr.size and np.isfinite(arr).all() and np.max(np.abs(arr)) > 0)
+
+
+def _unit(vector: np.ndarray) -> np.ndarray:
+    """Отпечаток единичной длины: сначала делим на самый большой элемент, поэтому не переполняемся."""
+    arr = np.asarray(vector, dtype=np.float64).reshape(-1)
+    scale = float(np.max(np.abs(arr))) if arr.size else 0.0
+    if not np.isfinite(scale) or scale == 0:
+        return np.zeros(arr.shape, dtype=np.float64)
+    scaled = arr / scale
+    return scaled / (np.linalg.norm(scaled) or 1.0)
 
 
 class SpeakerModel:
@@ -104,6 +117,7 @@ class Diarizer:
         if self._dim and int(np.asarray(vector).size) != self._dim:
             return self.last  # отпечаток другой размерности ронял бы vstack на каждом следующем regroup
         self._dim = int(np.asarray(vector).size)
+        vector = _unit(vector)  # дальше только единичные отпечатки: скалярные произведения не переполняются
         if key is None:
             self.last = self._label_for(vector)
             return self.last
@@ -220,7 +234,7 @@ def cluster_samples(vectors: list[np.ndarray], seconds: list[float], threshold: 
         return _renumber(placed)
     from scipy.cluster.hierarchy import fcluster, linkage
 
-    matrix = np.vstack(vectors).astype(np.float64)
+    matrix = np.vstack([_unit(vector) for vector in vectors])  # единичные строки: ни inf, ни нулевых расстояний
     tree = linkage(matrix, method="average", metric="cosine")
     labels = fcluster(tree, t=1.0 - threshold, criterion="distance") - 1
     labels = _merge_small(matrix, np.asarray(seconds, dtype=np.float64), labels)
@@ -274,9 +288,13 @@ def cluster_centroids(vectors: list[np.ndarray], seconds: list[float], labels: l
     for label in sorted(set(labels)):
         members = [i for i, value in enumerate(labels) if value == label]
         dim = int(np.asarray(vectors[members[0]]).size)
-        members = [i for i in members if int(np.asarray(vectors[i]).size) == dim]
-        matrix = np.vstack([np.asarray(vectors[i], dtype=np.float64).reshape(-1) for i in members])
-        weights = np.asarray([seconds[i] for i in members], dtype=np.float64)
+        rows = [(_unit(vectors[i]), seconds[i]) for i in members
+                if int(np.asarray(vectors[i]).size) == dim and np.any(_unit(vectors[i]))]
+        if not rows:
+            result[label] = np.zeros(dim, dtype=np.float64)  # все отпечатки кластера битые: центроид никого не сманит
+            continue
+        matrix = np.vstack([row for row, _weight in rows])
+        weights = np.asarray([weight for _row, weight in rows], dtype=np.float64)
         total = (matrix * weights[:, None]).sum(axis=0)  # длинные фразы весят больше коротких
-        result[label] = total / (np.linalg.norm(total) or 1.0)
+        result[label] = _unit(total) if np.isfinite(total).all() else np.zeros(dim, dtype=np.float64)
     return result

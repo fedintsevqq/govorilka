@@ -86,6 +86,8 @@ def known_name(word: str, exact: bool = False) -> str | None:
         candidates += [low[:-1], low[:-1] + "а"]  # Олега/Олегу → Олег; Анну → Анна
         if low.endswith("я"):
             candidates.append(low[:-1] + "ь")  # Игоря → Игорь
+        if low.endswith("ю"):
+            candidates.append(low[:-1] + "я")  # Таню → Таня (винительный падеж уменьшительного имени)
     if low.endswith(("ы", "и", "е")):
         candidates.append(low[:-1] + "а")  # Анны/Анне → Анна
     for candidate in candidates:

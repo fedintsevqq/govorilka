@@ -160,6 +160,12 @@ def test_self_introduction_with_my_name_is_and_instrumental_case():
     assert known_name("домом") is None and known_name("новой") is None
 
 
+def test_known_name_understands_diminutive_accusative():
+    # «Таню», «Аню» — винительный падеж уменьшительных имён из словаря: настоящее имя, а не осечка
+    assert known_name("Таню") == "Таня" and known_name("Аню") == "Аня" and known_name("Олю") == "Оля"
+    assert known_name("ана") is None  # а вот «Ана» именем не является: это осечка на «Анна»
+
+
 def test_self_introduction_after_privetstvuyu():
     assert suggest_names([line("Собеседник 1", 0, "Приветствую всех, я Анна.")], {"system"}, {}) == {"Собеседник 1": "Анна"}
 
