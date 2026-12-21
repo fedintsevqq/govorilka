@@ -30,6 +30,7 @@ DATA.mkdir(exist_ok=True)
 
 _commands: queue.Queue[dict] = queue.Queue()
 _state: dict = {"frame": b"", "root": None}
+_PROBE_THRESHOLD = 900  # сумма отклонений серой копии160×106: пульсация кольца (~600 пикселей) не проходит
 
 INDEX = """<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><title>Говорилка — песочница</title>
@@ -64,31 +65,23 @@ INDEX = """<!doctype html>
 </div>
 <script>
 const img = document.getElementById('screen');
-let w = 0, h = 0;
-function refresh() {
-  const t = Date.now();
-  fetch('/frame.jpg?'+t).then(r => r.blob()).then(b => {
-    const url = URL.createObjectURL(b);
-    const probe = new Image();
-    probe.onload = () => { w = probe.naturalWidth; h = probe.naturalHeight;
-      img.onload = () => URL.revokeObjectURL(url); img.src = url; };
-    probe.src = url;
-  }).catch(() => {});
-}
-setInterval(refresh, 350); refresh();
+// непрерывный поток кадров: сервер шлёт картинку сам, опрос не нужен
+img.src = '/stream';
 
 function post(path, body) {
   fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
 }
 function toFrame(ev) {
   const r = img.getBoundingClientRect();
-  return { x: (ev.clientX - r.left) * (img.naturalWidth / r.width),
-           y: (ev.clientY - r.top) * (img.naturalHeight / r.height) };
+  const w = img.naturalWidth, h = img.naturalHeight;
+  if (!w || !h || !r.width) return null;   // кадр ещё не пришёл
+  return { x: (ev.clientX - r.left) * (w / r.width),
+           y: (ev.clientY - r.top) * (h / r.height) };
 }
-img.addEventListener('click', ev => post('/click', toFrame(ev)));
+img.addEventListener('click', ev => { const p = toFrame(ev); if (p) post('/click', p); });
 img.addEventListener('contextmenu', ev => ev.preventDefault());
-img.addEventListener('wheel', ev => { ev.preventDefault();
-  post('/wheel', Object.assign(toFrame(ev), { delta: ev.deltaY > 0 ? -120 : 120 })); }, {passive:false});
+img.addEventListener('wheel', ev => { ev.preventDefault(); const p = toFrame(ev);
+  if (p) post('/wheel', Object.assign(p, { delta: ev.deltaY > 0 ? -120 : 120 })); }, {passive:false});
 
 const KEYMAP = { Enter:'Return', Backspace:'Backspace', Escape:'Escape', Tab:'Tab', Delete:'Delete',
   ArrowLeft:'Left', ArrowRight:'Right', ArrowUp:'Up', ArrowDown:'Down', Home:'Home', End:'End',
@@ -196,30 +189,45 @@ def apply_command(cmd: dict) -> None:
 
 
 def render_loop() -> None:
-    """Живёт в главном потоке Qt: раз в 150 мс снимает кадр и разбирает команды браузера."""
-    from PySide6.QtCore import QByteArray, QBuffer, QIODevice, QTimer
+    """Живёт в главном потоке Qt: раз в 80 мс разбирает команды браузера и снимает кадр."""
+    from PySide6.QtCore import QByteArray, QBuffer, QIODevice, Qt, QTimer
+    from PySide6.QtGui import QImage
 
     root = _state["root"]
     if root is None:
         return
 
     def tick() -> None:
-        image = root.grabWindow()
-        if not image.isNull():
-            buffer = QByteArray()
-            writer = QBuffer(buffer)
-            writer.open(QIODevice.OpenModeFlag.WriteOnly)
-            image.save(writer, "JPG", 72)
-            _state["frame"] = bytes(buffer)
+        # команды — до кадра: отклик на клик уходит в тот же тик, а не через следующий
         while True:
             try:
                 apply_command(_commands.get_nowait())
             except queue.Empty:
                 break
+        image = root.grabWindow()
+        if image.isNull():
+            return
+        # мелкая серая копия: пока экран не изменился заметно (пульсация кнопки записи — не в счёт),
+        # кадр в браузер не уходит и канал не засоряется
+        small = image.convertToFormat(QImage.Format.Format_Grayscale8).scaled(
+            160, 106, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.FastTransformation
+        )
+        probe = bytes(small.constBits())
+        previous = _state.get("probe")
+        _state["probe"] = probe
+        if previous is not None and len(probe) == len(previous):
+            delta = sum(abs(a - b) for a, b in zip(probe, previous, strict=False))
+            if delta < _PROBE_THRESHOLD:
+                return  # экран не изменился — кадр уже лежит в _state["frame"]
+        buffer = QByteArray()
+        writer = QBuffer(buffer)
+        writer.open(QIODevice.OpenModeFlag.WriteOnly)
+        image.save(writer, "JPG", 60)
+        _state["frame"] = bytes(buffer)
 
     timer = QTimer()  # без ссылки сборщик мусора убьёт таймер — держим в состоянии
     timer.timeout.connect(tick)
-    timer.start(150)
+    timer.start(80)  # кадр и команды браузера — 12 раз в секунду, grab занимает ~11 мс
     _state["timer"] = timer
 
 
@@ -239,10 +247,37 @@ def serve() -> None:
             self.wfile.write(body)
 
         def do_GET(self) -> None:  # noqa: N802
-            if self.path.startswith("/frame.jpg"):
+            if self.path.startswith("/stream"):
+                self._stream()
+            elif self.path.startswith("/frame.jpg"):
                 self._send(200, "image/jpeg", _state["frame"] or b"\xff\xd8\xff\xd9")
             else:
                 self._send(200, "text/html; charset=utf-8", INDEX.encode("utf-8"))
+
+        def _stream(self) -> None:
+            """Непрерывный поток кадров: новый байт только когда экран изменился — канал не засоряем."""
+            import time
+
+            self.send_response(200)
+            self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+            self.end_headers()
+            last = b""
+            try:
+                while True:
+                    frame = _state["frame"]
+                    if frame and frame != last:
+                        self.wfile.write(
+                            b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                            + str(len(frame)).encode("ascii")
+                            + b"\r\n\r\n"
+                            + frame
+                            + b"\r\n"
+                        )
+                        self.wfile.flush()
+                        last = frame
+                    time.sleep(0.04)
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                return  # браузер закрыл вкладку
 
         def do_POST(self) -> None:  # noqa: N802
             length = int(self.headers.get("Content-Length") or 0)
