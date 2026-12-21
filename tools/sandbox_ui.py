@@ -65,11 +65,30 @@ INDEX = """<!doctype html>
 </div>
 <script>
 const img = document.getElementById('screen');
-// непрерывный поток кадров: сервер шлёт картинку сам, опрос не нужен
-img.src = '/stream';
+// опрос кадра: пока экран не менялся, сервер отвечает304 без байт — быстро и почти бесплатно
+let etag = '', busy = false, pending = null;
+async function pull() {
+  if (busy) { pending = true; return; }
+  busy = true;
+  try {
+    const r = await fetch('/frame.jpg', {cache:'no-store', headers: etag ? {'If-None-Match': etag} : {}});
+    if (r.status === 200) {
+      etag = r.headers.get('ETag') || '';
+      const url = URL.createObjectURL(await r.blob());
+      const old = pending ? null : img.src.startsWith('blob:') ? img.src : null;
+      img.onload = () => { if (old) URL.revokeObjectURL(old); };
+      img.src = url;
+    }
+  } catch (e) { /* сеть мигнула — попробуем в следующем такте */ }
+  busy = false;
+  if (pending) { pending = false; pull(); }
+}
+setInterval(pull, 100);
+pull();
 
 function post(path, body) {
-  fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+  fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)})
+    .then(() => setTimeout(pull, 40));   // ответ сервера — сразу перехватываем новый кадр
 }
 function toFrame(ev) {
   const r = img.getBoundingClientRect();
@@ -224,6 +243,7 @@ def render_loop() -> None:
         writer.open(QIODevice.OpenModeFlag.WriteOnly)
         image.save(writer, "JPG", 60)
         _state["frame"] = bytes(buffer)
+        _state["frame_id"] = int(_state.get("frame_id", 0)) + 1
 
     timer = QTimer()  # без ссылки сборщик мусора убьёт таймер — держим в состоянии
     timer.timeout.connect(tick)
@@ -247,10 +267,23 @@ def serve() -> None:
             self.wfile.write(body)
 
         def do_GET(self) -> None:  # noqa: N802
-            if self.path.startswith("/stream"):
-                self._stream()
-            elif self.path.startswith("/frame.jpg"):
-                self._send(200, "image/jpeg", _state["frame"] or b"\xff\xd8\xff\xd9")
+            if self.path.startswith("/frame.jpg"):
+                frame = _state["frame"] or b"\xff\xd8\xff\xd9"
+                tag = f'"{_state.get("frame_id", 0)}"'
+                if self.headers.get("If-None-Match") == tag:
+                    self.send_response(304)
+                    self.send_header("ETag", tag)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Length", str(len(frame)))
+                self.send_header("ETag", tag)
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(frame)
+            elif self.path.startswith("/stream"):
+                self._stream()  # запасной путь: поток для тех, кто идёт мимо прокси
             else:
                 self._send(200, "text/html; charset=utf-8", INDEX.encode("utf-8"))
 
