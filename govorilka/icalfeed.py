@@ -5,6 +5,7 @@ from __future__ import annotations
 import itertools
 import json
 import logging
+import math
 import re
 import urllib.error
 import urllib.request
@@ -76,13 +77,34 @@ def _unfold(text: str) -> list[str]:
 
 
 def _unescape(value: str) -> str:
-    return (
-        value.replace("\\N", "\n")
-        .replace("\\n", "\n")
-        .replace("\\,", ",")
-        .replace("\\;", ";")
-        .replace("\\\\", "\\")
-    )
+    # Один проход слева направо: цепочка replace сначала превращала "\\n" (буквальный
+    # обратный слеш и n) в настоящий перевод строки, порядок заменок тут важен.
+    escapes = {"n": "\n", "N": "\n", ",": ",", ";": ";", "\\": "\\"}
+    return re.sub(r"\\([nN,;\\])", lambda match: escapes[match.group(1)], value)
+
+
+# Outlook отдаёт пояса не именами IANA, а названиями Windows («Eastern Standard Time»).
+# Без этой карты такой пояс не находился и время встречи молча считалось местным.
+_WINDOWS_TZID = {
+    "Eastern Standard Time": "America/New_York",
+    "Central Standard Time": "America/Chicago",
+    "Mountain Standard Time": "America/Denver",
+    "Pacific Standard Time": "America/Los_Angeles",
+    "Alaskan Standard Time": "America/Anchorage",
+    "Hawaiian Standard Time": "Pacific/Honolulu",
+    "GMT Standard Time": "Europe/London",
+    "W. Europe Standard Time": "Europe/Berlin",
+    "Central Europe Standard Time": "Europe/Budapest",
+    "Romance Standard Time": "Europe/Paris",
+    "Russian Standard Time": "Europe/Moscow",
+    "India Standard Time": "Asia/Kolkata",
+    "China Standard Time": "Asia/Shanghai",
+    "Tokyo Standard Time": "Asia/Tokyo",
+    "Korea Standard Time": "Asia/Seoul",
+    "AUS Eastern Standard Time": "Australia/Sydney",
+    "New Zealand Standard Time": "Pacific/Auckland",
+    "South Africa Standard Time": "Africa/Johannesburg",
+}
 
 
 def _parse_dt(params: dict[str, str], value: str) -> datetime | None:
@@ -104,7 +126,7 @@ def _parse_dt(params: dict[str, str], value: str) -> datetime | None:
         tzid = params.get("TZID", "")
         if tzid:
             try:
-                return moment.replace(tzinfo=ZoneInfo(tzid))  # часовой пояс встречи, а не компьютера
+                return moment.replace(tzinfo=ZoneInfo(_WINDOWS_TZID.get(tzid, tzid)))  # пояс встречи, а не компьютера
             except Exception:  # noqa: BLE001 — неизвестный пояс: берём местное, чем терять встречу
                 log.info("Часовой пояс %s не найден, беру местное время", tzid)
         if value.endswith("Z"):
@@ -255,8 +277,13 @@ def _month_candidate_days(year: int, month: int, bymonthday: list[int],
     return [date(year, month, day) for day in sorted(days)]
 
 
-def _bysetpos(rule: dict[str, str]) -> list[int]:
-    """Позиции BYSETPOS: «-1» — последний в периоде, «2» — второй. Мусор и нули — мимо."""
+def _bysetpos(rule: dict[str, str]) -> list[int] | None:
+    """Позиции BYSETPOS: «-1» — последний в периоде, «2» — второй. Мусор и нули — мимо.
+
+    None — правила нет вовсе; пустой список — правило было, но валидных позиций
+    в нём не нашлось (например, BYSETPOS=0): набор периода тогда пуст, а не «весь период»."""
+    if "BYSETPOS" not in rule:
+        return None
     return [n for n in _int_list(rule.get("BYSETPOS", "")) if n != 0 and -366 <= n <= 366]
 
 
@@ -276,10 +303,27 @@ def _add_months(year: int, month: int, offset: int) -> tuple[int, int]:
 
 
 def _occurrence_candidates(freq: str, interval: int, start: datetime,
-                           rule: dict[str, str]) -> Iterator[datetime]:
-    """Моменты по правилу от DTSTART и дальше; UNTIL, COUNT и окно отсекает вызывающий."""
+                           rule: dict[str, str], earliest: datetime | None = None) -> Iterator[datetime]:
+    """Моменты по правилу от DTSTART и дальше; UNTIL, COUNT и окно отсекает вызывающий.
+
+    earliest нужен ежечасным и ежеминутным сериям: старая серия без пропуска
+    перебирала бы миллионы моментов задолго до сегодняшнего окна."""
     time_of_day = start.timetz()
-    if freq == "DAILY":
+    if freq in ("HOURLY", "MINUTELY"):
+        step = timedelta(hours=interval) if freq == "HOURLY" else timedelta(minutes=interval)
+        moment = start
+        if earliest is not None and moment < earliest:
+            try:
+                moment = start + math.ceil((earliest - start) / step) * step
+            except OverflowError:
+                return
+        while True:
+            yield moment
+            try:
+                moment += step
+            except OverflowError:
+                return
+    elif freq == "DAILY":
         day = start.date()
         while True:
             yield datetime.combine(day, time_of_day)
@@ -291,8 +335,11 @@ def _occurrence_candidates(freq: str, interval: int, start: datetime,
         week = 0
         while True:
             days = [monday + timedelta(weeks=week, days=weekday) for weekday in weekdays]
-            for day in _pick_positions(days, positions) if positions else days:
+            picked = _pick_positions(days, positions) if positions is not None else days
+            for day in picked:
                 yield datetime.combine(day, time_of_day)
+            if not picked:
+                break  # набор недели не меняется: пустая неделя — пустые все, дальше нечего ждать
             week += interval
     elif freq == "MONTHLY":
         bymonthday = _int_list(rule.get("BYMONTHDAY", ""))
@@ -305,7 +352,7 @@ def _occurrence_candidates(freq: str, interval: int, start: datetime,
             if year > 9999:
                 break
             days = _month_candidate_days(year, month, bymonthday, byday, start.day)
-            for day in _pick_positions(days, positions) if positions else days:
+            for day in _pick_positions(days, positions) if positions is not None else days:
                 yield datetime.combine(day, time_of_day)
             step += 1
     else:  # YEARLY
@@ -320,7 +367,7 @@ def _occurrence_candidates(freq: str, interval: int, start: datetime,
             days = [day for month in bymonth
                     for day in _month_candidate_days(year, month, bymonthday, byday, start.day)]
             # BYSETPOS у YEARLY выбирает из всего набора года, а не по месяцам
-            for day in _pick_positions(days, positions) if positions else days:
+            for day in _pick_positions(days, positions) if positions is not None else days:
                 yield datetime.combine(day, time_of_day)
             year += interval
 
@@ -331,7 +378,7 @@ def _expand_recurring(parts: dict[str, tuple[dict[str, str], str]], master: CalE
     rule = _parse_rrule(parts["RRULE"][1])
     freq = rule.get("FREQ", "").upper()
     start = datetime.fromisoformat(master.start)
-    if freq not in ("DAILY", "WEEKLY", "MONTHLY", "YEARLY"):
+    if freq not in ("MINUTELY", "HOURLY", "DAILY", "WEEKLY", "MONTHLY", "YEARLY"):
         return [master]  # правило не поняли — показываем встречу как есть, а не теряем её
     duration = datetime.fromisoformat(master.end) - start
     interval = _rule_positive_int(rule, "INTERVAL")
@@ -365,8 +412,17 @@ def _expand_recurring(parts: dict[str, tuple[dict[str, str], str]], master: CalE
     horizon = now + timedelta(days=_RECURRENCE_FUTURE_DAYS)
     events: list[CalEvent] = []
     seen = 0
+    candidate_from: datetime | None = None
+    if freq in ("HOURLY", "MINUTELY") and start < window_open:
+        # Старая ежечасная/ежеминутная серия: до окна не перебираем все моменты,
+        # но COUNT считаем от начала серии. seen на единицу меньше пропущенных:
+        # первый элемент потока — DTSTART, и цикл посчитает его сам.
+        step = timedelta(hours=interval) if freq == "HOURLY" else timedelta(minutes=interval)
+        skipped = math.ceil((window_open - start) / step)
+        seen = skipped - 1
+        candidate_from = start + skipped * step
     seen_at: set[datetime] = set()
-    stream = itertools.chain([start], _occurrence_candidates(freq, interval, start, rule))
+    stream = itertools.chain([start], _occurrence_candidates(freq, interval, start, rule, candidate_from))
     for occurrence in stream:
         if occurrence in seen_at:
             continue  # DTSTART совпал с кандидатом правила (правило могло дать дни раньше старта) — не дублируем
@@ -472,12 +528,12 @@ def parse_ics(text: str, calendar: str) -> list[CalEvent]:
             masters.append(item)
     events: list[CalEvent] = []
     for item in masters:
+        if _status_cancelled(item):
+            continue  # отменена вся серия — или одиночная встреча: показывать нечего
         master = _to_event(item, calendar)
         if master is None:
             continue
         if "RRULE" in item:
-            if _status_cancelled(item):
-                continue  # отменена вся серия
             events.extend(_expand_recurring(item, master, replaced.get(_raw_uid(item), set())))
         else:
             events.append(master)

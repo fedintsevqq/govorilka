@@ -30,7 +30,7 @@ from govorilka.audio_base import PermissionDeniedError
 from govorilka.config import CHOICES, DATA_DIR, MODELS_DIR, SAMPLE_RATE, SOURCE_MIC, SOURCE_SYSTEM, Settings
 from govorilka.controller import AppState, ClaudeResult, Controller, Listener
 from govorilka.engines import LOADING
-from govorilka.recognizer import Recognizer
+from govorilka.recognizer import Recognizer, RecognizerError
 from govorilka.hotkeys import (
     ChordRecorder,
     Keyboard,
@@ -826,8 +826,8 @@ class Backend(QObject):
             return
         try:
             freed = summary.delete_model(model)
-        except OSError as exc:
-            self.toast.emit(f"Не получилось удалить {model.title}: файл занят другой программой ({exc.strerror})", "error")
+        except OSError:
+            self.toast.emit(f"Не получилось удалить {model.title}: система не дала убрать файл модели", "error")
             return
         self.llmChanged.emit()
         self.toast.emit(f"{model.title} удалена" + (f": освобождено {freed} МБ" if freed else ""), "success")
@@ -966,11 +966,11 @@ class Backend(QObject):
                 recognizer = Recognizer(key, self._status_in.emit)
                 recognizer.transcribe(np.zeros(SAMPLE_RATE * 2, dtype=np.float32))  # модель должна не просто загрузиться, но и отработать
                 ok, message = True, f"Модель работает: {ref.label}. Нажмите «Сохранить», и она станет основной."
-            except asr_models.ModelError as exc:
+            except (asr_models.ModelError, RecognizerError) as exc:  # уже по-русски, с причиной
                 message = str(exc)
-            except Exception as exc:  # noqa: BLE001 — любая причина должна дойти до человека, а не оборвать проверку
+            except Exception:  # noqa: BLE001 — причина в журнал, человеку без сырого текста библиотек
                 log.exception("Своя модель не прошла проверку")
-                message = str(exc)
+                message = "Не удалось проверить модель. Подробности в журнале govorilka.log"
             finally:
                 del recognizer  # веса освободятся сразу; сборка мусора — в главном потоке (см. _on_custom_checked)
             self._custom_in.emit(ok, message, key if ok else "")
@@ -1269,7 +1269,8 @@ class Backend(QObject):
     def _storage(self, kind: str) -> str:
         """Где лежат модели и сколько места занято: «~/Library/…/models · 2,3 ГБ»."""
         folder = MODELS_DIR if kind == "asr" else summary.LLM_DIR
-        used = sum(f.stat().st_size for f in folder.rglob("*") if f.is_file()) if folder.exists() else 0
+        # folder_bytes размер каждого файла берёт под защитой: файл, удалённый посреди подсчёта, — не падение окна
+        used = model_files.folder_bytes(folder) if folder.exists() else 0
         shown = str(folder)
         home = str(Path.home())
         if shown.startswith(home):

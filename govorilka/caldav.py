@@ -160,20 +160,35 @@ def fetch_events(collection: CalCollection, user: str, password: str, open_url: 
 
 def event_to_ics(event: CalEvent) -> str:
     """Встреча — в файл .ics для сервера. Время уходит в UTC, так CalDAV и ждёт."""
-    def stamp(value: str) -> str:
-        return datetime.fromisoformat(value).astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    def stamp(value: str, label: str) -> str:
+        try:
+            moment = datetime.fromisoformat(value)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError(f"Не разобрал {label} встречи: «{value}»") from None
+        try:
+            return moment.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        except OverflowError:
+            raise ValueError(f"Не разобрал {label} встречи: «{value}»") from None
 
     def escape(text: str) -> str:
-        return text.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+        # Одиночный \r без экранирования рвал бы строку ICS и мог подменить следующие поля
+        return (
+            text.replace("\\", "\\\\")
+            .replace(";", "\\;")
+            .replace(",", "\\,")
+            .replace("\r\n", "\\n")
+            .replace("\r", "\\n")
+            .replace("\n", "\\n")
+        )
 
     lines = [
         "BEGIN:VCALENDAR",
         "VERSION:2.0",
         "PRODID: -//Govorilka//Calendar//RU",
         "BEGIN:VEVENT",
-        f"UID:{event.uid}",
-        f"DTSTART:{stamp(event.start)}",
-        f"DTEND:{stamp(event.end)}",
+        f"UID:{escape(event.uid)}",
+        f"DTSTART:{stamp(event.start, 'начало')}",
+        f"DTEND:{stamp(event.end, 'конец')}",
         f"SUMMARY:{escape(event.title)}",
     ]
     if event.location:

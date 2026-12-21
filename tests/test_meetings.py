@@ -117,3 +117,16 @@ def test_noon_midnight_and_hour_of_day():
     assert hint_from_line("24 декабря в час дня", TODAY).time == "13:00"
     assert hint_from_line("24 декабря в час ночи", TODAY).time == "01:00"
     assert hint_from_line("24 декабря без пятнадцати час", TODAY).time == "12:45"
+
+
+def test_weekday_words_make_a_date():
+    # TODAY — суббота 19.12.2026: ближайший названный день недели, сегодня — если назван сегодня
+    assert hint_from_line("Созвон в понедельник в 10:00", TODAY).date == "21.12.2026"
+    assert hint_from_line("Встреча в пятницу в 15:00", TODAY).date == "25.12.2026"
+    assert hint_from_line("Встреча в субботу в 12:00", TODAY).date == "19.12.2026"
+    assert hint_from_line("Созвон в среду в 10:00", TODAY).date == "23.12.2026"
+
+
+def test_past_and_recurring_weekdays_are_not_one_future_meeting():
+    assert hint_from_line("В прошлую пятницу в 15:00 была встреча", TODAY) is None
+    assert hint_from_line("Созваниваемся каждую пятницу в 15:00", TODAY) is None

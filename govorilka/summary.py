@@ -557,9 +557,12 @@ def delete_model(model: LlmModel) -> int:
     """Удаляет файл модели и недокачанный остаток. Возвращает, сколько мегабайт освободилось."""
     freed = 0
     for path in (model.path, model.path.with_name(model.path.name + ".part")):
-        if path.exists():
-            freed += path.stat().st_size
+        try:
+            size = path.stat().st_size
             path.unlink()
+        except FileNotFoundError:
+            continue  # файл уже убрали: гонка с другим процессом — не ошибка удаления
+        freed += size
     return freed // (1024 * 1024)
 
 

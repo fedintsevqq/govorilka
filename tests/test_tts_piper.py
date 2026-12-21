@@ -67,6 +67,8 @@ def test_unknown_voice_is_refused(voices_dir):
     with pytest.raises(tts.TtsError) as caught:
         tts.ensure_voice("нет-такого")
     assert "Неизвестный голос" in str(caught.value)
+    with pytest.raises(tts.TtsError):  # папку из строки настроек не строим: «../» не должна уводить из tts/
+        tts.voice_dir("../../etc")
 
 
 def test_existing_voice_is_not_downloaded_again(voices_dir, monkeypatch):

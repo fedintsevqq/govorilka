@@ -147,6 +147,28 @@ def test_event_to_ics_round_trips_through_the_parser():
     assert parsed[0].notes == "Обсудить планы"
 
 
+def test_event_to_ics_escapes_a_lone_carriage_return():
+    # одиночный \r раньше оставался сырым CR посреди строки ICS
+    event = CalEvent(
+        uid="uid-cr",
+        title="Первая\rВторая",
+        start="2026-12-21T15:00:00+03:00",
+        end="2026-12-21T16:00:00+03:00",
+        notes="Строка\rс возвратом",
+    )
+    text = caldav.event_to_ics(event)
+    assert text.replace("\r\n", "").find("\r") == -1  # голых CR не осталось
+    assert "Первая\\nВторая" in text  # экранированы как перевод строки
+
+
+def test_event_to_ics_bad_date_is_explained_in_russian():
+    event = CalEvent(uid="uid-bad", title="Встреча", start="мусор", end="2026-12-21T16:00:00+03:00")
+    with pytest.raises(ValueError) as caught:
+        caldav.event_to_ics(event)
+    assert "Не разобрал начало встречи" in str(caught.value)
+    assert "Invalid isoformat" not in str(caught.value)
+
+
 def test_delete_event_without_href_still_sends_delete():
     event = CalEvent(uid="abc", title="Встреча", start="2026-12-21T15:00:00+03:00",
                      end="2026-12-21T16:00:00+03:00",

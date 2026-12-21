@@ -22,6 +22,18 @@ _DOT_TIME_RE = re.compile(r"(?:^|[\s,])в\s+(\d{1,2})\.(\d{2})(?!\d)", re.IGNORE
 _HOURS_RE = re.compile(r"(?:^|[\s,])в\s+(\d{1,2})\s+час(?:ов|а)?(?:\s+(утра|дня|вечера|ночи))?\b", re.IGNORECASE)
 _RELATIVE_DAY_RE = re.compile(r"\b(сегодня|завтра|послезавтра)\b", re.IGNORECASE)
 _RELATIVE_DAYS = {"сегодня": 0, "завтра": 1, "послезавтра": 2}
+_WEEKDAYS = {
+    "понедельник": 0, "понедельника": 0,
+    "вторник": 1, "вторника": 1,
+    "среда": 2, "среду": 2, "среды": 2,
+    "четверг": 3, "четверга": 3,
+    "пятница": 4, "пятницу": 4, "пятницы": 4,
+    "суббота": 5, "субботу": 5, "субботы": 5,
+    "воскресенье": 6, "воскресенья": 6,
+}
+_WEEKDAY_RE = re.compile(
+    r"\b(" + "|".join(sorted(_WEEKDAYS, key=len, reverse=True)) + r")\b", re.IGNORECASE
+)
 _YEAR_RE = re.compile(r"\b(20\d{2})\b")
 
 
@@ -81,6 +93,21 @@ def _find_date(prepared: str, today: date) -> tuple[str, list[tuple[int, int]]] 
     if relative is not None:
         resolved = today + timedelta(days=_RELATIVE_DAYS[relative.group(1).lower()])
         return resolved.strftime("%d.%m.%Y"), [relative.span()]
+    for match in _WEEKDAY_RE.finditer(prepared):
+        # «в пятницу в 15:00» — ближайшая пятница (сегодня, если сегодня пятница).
+        # «каждую пятницу» — привычка, а не одна встреча; «в прошлую» — уже было.
+        before = prepared[max(0, match.start() - 16):match.start()].lower()
+        if "кажд" in before:
+            continue
+        offset = (_WEEKDAYS[match.group(1).lower()] - today.weekday()) % 7
+        if "прошл" in before:
+            offset -= 7
+        elif "следующ" in before and offset == 0:
+            offset = 7
+        resolved = today + timedelta(days=offset)
+        if resolved < today:
+            continue
+        return resolved.strftime("%d.%m.%Y"), [match.span()]
     return None
 
 

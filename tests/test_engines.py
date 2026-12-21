@@ -66,8 +66,9 @@ def test_recognizer_error_is_shown_as_is(fakes):
 
 
 def test_unexpected_error_is_explained(fakes):
-    fakes.fail = OSError("диск полон")
+    fakes.fail = OSError("disk full")
     with pytest.raises(RecognizerError) as caught:
         engines.load_engines("gigaam-v3-e2e-rnnt", lambda _s: None)
     message = str(caught.value)
-    assert "диск полон" in message and "интернет" in message and "свободное место" in message
+    assert "интернет" in message and "свободное место" in message
+    assert "disk full" not in message  # сырой английский текст — только в журнал

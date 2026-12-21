@@ -40,8 +40,14 @@ class Recognizer:
             self._model = onnx_asr.load_model(
                 ref.load_name, ref.local_dir, quantization=ref.quantization, providers=models.CPU
             )
+        except asr_models.ModelError as exc:  # уже по-русски и с именем недостающего файла
+            raise RecognizerError(str(exc)) from exc
         except Exception as exc:  # onnx-asr бросает свои исключения и ошибки сети
-            raise RecognizerError(f"Не загрузил модель {asr_models.display_name(model_name)}: {exc}") from exc
+            log.exception("Модель %s не загрузилась", model_name)
+            raise RecognizerError(
+                f"Не загрузил модель {asr_models.display_name(model_name)}: "
+                "не получилось прочитать её файлы. Проверьте интернет и свободное место на диске"
+            ) from exc
         # Сессии onnxruntime можно вызывать из нескольких потоков сразу (проверено: результат тот же),
         # поэтому микрофон и собеседники распознаются параллельно. Счётчик нужен только черновикам.
         self._busy = 0

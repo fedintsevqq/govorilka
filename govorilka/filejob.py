@@ -142,9 +142,10 @@ class FileJob:
             self._transcribe()
         except FileJobError as exc:
             error = str(exc)
-        except Exception as exc:
+        except Exception:
             log.exception("Ошибка расшифровки файла %s", self.source_path)
-            error = f"Ошибка расшифровки: {exc}"
+            # текст случайного исключения библиотеки человек не поймёт — подробности только в журнале
+            error = "Ошибка расшифровки: не получилось прочитать или распознать файл. Подробности в журнале govorilka.log"
         if self._cancel.is_set() and error is None:
             error = CANCELLED
         # даже при ошибке сохраняем всё, что успели расшифровать

@@ -103,13 +103,14 @@ def test_startup_is_never_silent_when_the_program_cannot_start(monkeypatch):
 
     shown = []
     monkeypatch.setattr(app, "show_startup_failure", lambda text: shown.append(text))
-    monkeypatch.setattr(app, "setup_logging", lambda: (_ for _ in ()).throw(OSError("нет места на диске")))
+    monkeypatch.setattr(app, "setup_logging", lambda: (_ for _ in ()).throw(PermissionError(13, "Permission denied")))
 
     with pytest.raises(SystemExit) as exit_info:
         app.main()
 
     assert exit_info.value.code == 1
-    assert shown and "нет места на диске" in shown[0]
+    assert shown and "нет прав на папку данных" in shown[0]
+    assert "Permission denied" not in shown[0] and "PermissionError" not in shown[0]
     assert "GOVORILKA_DATA_DIR" in shown[0]  # подсказка, что делать
 
 
@@ -130,4 +131,5 @@ def test_startup_failure_text_names_the_cause():
     from govorilka import app
 
     text = app.startup_failure_text(PermissionError(13, "Permission denied"))
-    assert "PermissionError" in text and "GOVORILKA_DATA_DIR" in text
+    assert "нет прав на папку данных" in text and "GOVORILKA_DATA_DIR" in text
+    assert "PermissionError" not in text and "Permission denied" not in text

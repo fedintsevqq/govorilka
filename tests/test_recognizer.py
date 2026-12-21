@@ -80,7 +80,7 @@ def test_mismatched_tokens_and_logprobs_are_dropped(make):
 def test_loading_error_names_the_model(make):
     monkeypatch = pytest.MonkeyPatch()
     try:
-        module = types.SimpleNamespace(load_model=lambda *a, **k: (_ for _ in ()).throw(OSError("нет файлов")))
+        module = types.SimpleNamespace(load_model=lambda *a, **k: (_ for _ in ()).throw(OSError("no such files")))
         monkeypatch.setitem(sys.modules, "onnx_asr", module)
         monkeypatch.setattr(recognizer.models, "ensure_downloaded", lambda *a, **k: None)
         monkeypatch.setattr(recognizer.asr_models, "parse", lambda name: types.SimpleNamespace(
@@ -88,7 +88,8 @@ def test_loading_error_names_the_model(make):
         monkeypatch.setattr(recognizer.asr_models, "display_name", lambda name: "GigaAM v3 RNNT")
         with pytest.raises(recognizer.RecognizerError) as caught:
             recognizer.Recognizer("gigaam-v3-e2e-rnnt")
-        assert "GigaAM v3 RNNT" in str(caught.value) and "нет файлов" in str(caught.value)
+        assert "GigaAM v3 RNNT" in str(caught.value) and "не получилось прочитать" in str(caught.value)
+        assert "no such files" not in str(caught.value)  # английский текст библиотеки — только в журнал
     finally:
         monkeypatch.undo()
 

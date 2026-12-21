@@ -267,7 +267,7 @@ def prepare(
         probe.write_bytes(b"")
         probe.unlink()
     except OSError as exc:
-        raise InstallError(f"В папку с программой нельзя записывать ({folder}). Скачайте файл вручную: {exc}") from exc
+        raise InstallError(f"В папку с программой нельзя записывать ({folder}). Скачайте файл вручную") from exc
     new = current.with_name(f"{current.stem}.new{current.suffix}")
     new.unlink(missing_ok=True)
     download(info.asset_url, new, info.size, on_status, cancelled)

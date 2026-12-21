@@ -207,3 +207,18 @@ def test_deleting_a_model_also_removes_its_unfinished_part(tmp_path):
     model.path.with_name(model.path.name + ".part").write_bytes(b"x" * 2048)
     summary.delete_model(model)
     assert not model.path.with_name(model.path.name + ".part").exists()
+
+
+def test_deleting_a_model_tolerates_the_file_vanishing_midway(tmp_path, monkeypatch):
+    # файл убрал другой процесс между stat и unlink: это не «не получилось удалить»
+    from pathlib import Path
+
+    model = summary.CATALOG[1]
+    model.path.parent.mkdir(parents=True, exist_ok=True)
+    model.path.write_bytes(b"x" * 2048)
+
+    def gone(self, missing_ok=False):  # noqa: ANN001 — подмена Path.unlink
+        raise FileNotFoundError
+
+    monkeypatch.setattr(Path, "unlink", gone)
+    assert summary.delete_model(model) == 0

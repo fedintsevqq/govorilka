@@ -167,10 +167,11 @@ def test_job_keeps_what_was_recognised_on_error(tmp_path, monkeypatch):
 
 def test_unexpected_error_is_explained(tmp_path, monkeypatch):
     done.clear()
-    job = _job(tmp_path, monkeypatch, error=RuntimeError("модель не загрузилась"), utterances=0)
+    job = _job(tmp_path, monkeypatch, error=RuntimeError("backend exploded"), utterances=0)
     job._run()
     saved, error = done[-1]
     assert saved is not None and "Ошибка расшифровки" in error  # сохранили успевшее
+    assert "backend exploded" not in error and "журнале" in error  # английский текст библиотеки — только в журнал
 
 
 def test_cancel_is_reported(tmp_path, monkeypatch):

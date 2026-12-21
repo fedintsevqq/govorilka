@@ -38,6 +38,8 @@ class TtsError(RuntimeError):
 
 
 def voice_dir(key: str) -> Path:
+    if key not in VOICES:  # строка из настроек не должна уводить путь из папки голосов («../../»)
+        raise TtsError("Неизвестный голос")
     return DATA_DIR / "tts" / key
 
 

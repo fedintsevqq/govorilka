@@ -2,7 +2,7 @@
 
 import io
 import urllib.error
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -299,3 +299,79 @@ def test_cancelled_recurring_event_shows_nothing():
         "STATUS:CANCELLED\nRRULE:FREQ=DAILY;COUNT=5\nEND:VEVENT\n"
     )
     assert icalfeed.parse_ics(ics, calendar="https://cal.example/f.ics") == []
+
+
+def test_cancelled_single_event_shows_nothing():
+    # отменённая одиночная встреча раньше показывалась как обычная
+    start = datetime.now().replace(hour=10, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    ics = _feed(
+        "BEGIN:VEVENT\nUID:dead-2\nSUMMARY:Отменённая\n"
+        f"DTSTART:{_stamp(start)}\nDTEND:{_stamp(start + timedelta(hours=1))}\n"
+        "STATUS:CANCELLED\nEND:VEVENT\n"
+    )
+    assert icalfeed.parse_ics(ics, calendar="https://cal.example/f.ics") == []
+
+
+def test_hourly_and_minutely_recurrence_expand_to_count():
+    # раньше HOURLY/MINUTELY молча показывали только встречу из DTSTART
+    start = datetime.now().replace(second=0, microsecond=0) + timedelta(hours=2)
+    hourly = _feed(
+        "BEGIN:VEVENT\nUID:hourly\nSUMMARY:Каждый час\n"
+        f"DTSTART:{_stamp(start)}\nDTEND:{_stamp(start + timedelta(minutes=15))}\n"
+        "RRULE:FREQ=HOURLY;COUNT=3\nEND:VEVENT\n"
+    )
+    events = icalfeed.parse_ics(hourly, calendar="cal")
+    assert len(events) == 3
+    assert _starts(events)[1] - _starts(events)[0] == timedelta(hours=1)
+    minutely = _feed(
+        "BEGIN:VEVENT\nUID:minutely\nSUMMARY:Каждую минуту\n"
+        f"DTSTART:{_stamp(start)}\nDTEND:{_stamp(start + timedelta(minutes=15))}\n"
+        "RRULE:FREQ=MINUTELY;COUNT=5\nEND:VEVENT\n"
+    )
+    events = icalfeed.parse_ics(minutely, calendar="cal")
+    assert len(events) == 5
+    assert _starts(events)[4] - _starts(events)[0] == timedelta(minutes=4)
+
+
+def test_old_minutely_series_with_exhausted_count_shows_nothing():
+    # серия началась давно и её COUNT давно вышел: не перебираем все минуты до окна
+    start = datetime.now().replace(second=0, microsecond=0) - timedelta(days=40)
+    ics = _feed(
+        "BEGIN:VEVENT\nUID:old-min\nSUMMARY:Старая\n"
+        f"DTSTART:{_stamp(start)}\nDTEND:{_stamp(start + timedelta(minutes=1))}\n"
+        "RRULE:FREQ=MINUTELY;COUNT=10\nEND:VEVENT\n"
+    )
+    assert icalfeed.parse_ics(ics, calendar="cal") == []
+
+
+def test_bysetpos_zero_means_an_empty_set_not_the_whole_period():
+    # BYSETPOS=0 раньше отбрасывался, и серия разворачивалась всеми буднями
+    start = datetime.now().replace(hour=12, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    for freq in ("WEEKLY", "MONTHLY"):
+        ics = _feed(
+            "BEGIN:VEVENT\nUID:sp-zero\nSUMMARY:Пустой набор\n"
+            f"DTSTART:{_stamp(start)}\nDTEND:{_stamp(start + timedelta(hours=1))}\n"
+            f"RRULE:FREQ={freq};BYDAY=MO,TU,WE,TH,FR;BYSETPOS=0;COUNT=5\nEND:VEVENT\n"
+        )
+        events = icalfeed.parse_ics(ics, calendar="cal")
+        assert [event.start[:10] for event in events] == [start.date().isoformat()]  # только DTSTART
+
+
+def test_literal_backslash_before_n_is_not_turned_into_a_newline():
+    ics = _feed(
+        "BEGIN:VEVENT\nUID:bs-1\nSUMMARY:C:\\\\new folder\n"
+        "DTSTART:20261221T120000\nDTEND:20261221T130000\nEND:VEVENT\n"
+    )
+    events = icalfeed.parse_ics(ics, calendar="cal")
+    assert events[0].title == "C:\\new folder"
+
+
+def test_windows_timezone_names_are_understood():
+    # Outlook: TZID=Eastern Standard Time — раньше пояс молча считался местным
+    ics = _feed(
+        "BEGIN:VEVENT\nUID:win-tz\nSUMMARY:Из Outlook\n"
+        "DTSTART;TZID=Eastern Standard Time:20261221T150000\n"
+        "DTEND;TZID=Eastern Standard Time:20261221T160000\nEND:VEVENT\n"
+    )
+    events = icalfeed.parse_ics(ics, calendar="cal")
+    assert events[0].start.endswith("-05:00")  # декабрь в Нью-Йорке — EST

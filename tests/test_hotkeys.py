@@ -30,10 +30,18 @@ def test_parse_accepts_mac_and_windows_names():
     assert chord_to_string(parse_chord("cmd+shift+alt+ctrl+f5")) == "ctrl+alt+shift+cmd+f5"
 
 
-@pytest.mark.parametrize("bad", ["", "r", "f5", "ctrl+banana", "ctrl+a+b", "+"])
+@pytest.mark.parametrize(
+    "bad", ["", "r", "f5", "ctrl+banana", "ctrl+a+b", "+", "ctrl+shift+", "ctrl+ ", "+ctrl", "ctrl++r"]
+)
 def test_parse_rejects_nonsense(bad):
     with pytest.raises(ValueError):
         parse_chord(bad)
+
+
+def test_parse_rejects_non_text_without_attribute_error():
+    # битая строка настроек (None числом) должна ловиться там же, где ValueError, а не ронять проверку
+    with pytest.raises(ValueError, match="текстом"):
+        parse_chord(None)  # type: ignore[arg-type]
 
 
 def test_chord_is_shown_in_platform_words():

@@ -66,11 +66,13 @@ class Chord:
 
 def parse_chord(text: str) -> Chord:
     """'ctrl+shift', 'Option + Command', 'ctrl+alt+r' -> Chord. ValueError, если не получилось."""
+    if not isinstance(text, str):
+        raise ValueError("Комбинация клавиш должна быть текстом")
     mods: set[str] = set()
     key: str | None = None
     for raw in text.lower().replace(" ", "").split("+"):
-        if not raw:
-            continue
+        if not raw:  # «ctrl+», «ctrl++r», «+ctrl»: пустая часть — битая комбинация, а не пропуск
+            raise ValueError(f"Не понял «{text}» как комбинацию клавиш")
         name = ALIASES.get(raw, raw)
         if name in MODIFIERS:
             mods.add(name)

@@ -92,11 +92,12 @@ def test_prepare_explains_a_folder_without_write_access(tmp_path, monkeypatch):
     current = tmp_path / "Govorilka.exe"
 
     def denied(self, *a, **k):
-        raise PermissionError("отказано")
+        raise PermissionError("Permission denied")
 
     monkeypatch.setattr(Path, "write_bytes", denied)
-    with pytest.raises(installer.InstallError, match="нельзя записывать"):
+    with pytest.raises(installer.InstallError, match="нельзя записывать") as caught:
         installer.prepare(info_for(EXE), current, lambda _s: None)
+    assert "Permission denied" not in str(caught.value)
 
 
 def run_script(tmp_path, *, lock=False, max_wait=20, script_dir=None):
