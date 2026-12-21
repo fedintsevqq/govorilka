@@ -29,10 +29,15 @@ DOCUMENT = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 </w:document>"""
 
 
+# Символы, запрещённые в XML 1.0: escape() их не убирает, а Word такой файл не открывает
+_ILLEGAL_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
+
+
 def _runs(text: str, *, bold: bool = False, italic: bool = False, size: int | None = None) -> str:
     """Текст с **выделением** — в куски Word: нечётные куски между звёздочками становятся жирными."""
     out = []
-    for index, piece in enumerate(re.split(r"\*\*(.+?)\*\*", text)):
+    for index, raw_piece in enumerate(re.split(r"\*\*(.+?)\*\*", text)):
+        piece = _ILLEGAL_XML.sub(" ", raw_piece)
         if not piece:
             continue
         props = ""

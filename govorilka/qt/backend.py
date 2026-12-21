@@ -733,7 +733,7 @@ class Backend(QObject):
         if self.controller.set_summary(updated):
             self.summaryChanged.emit()
         else:
-            self.toast.emit("Не сохранилось в файл — отметка живёт до перезапуска", "error")
+            self.toast.emit("Не получилось отметить: файл не сохранился", "error")
 
     @Slot()
     @safe_slot
@@ -891,6 +891,9 @@ class Backend(QObject):
         folder = asr_models.parse(key).local_dir
         freed = model_files.folder_bytes(folder) // model_files.MB if folder.exists() else 0
         shutil.rmtree(folder, ignore_errors=True)
+        if folder.exists():  # файлы заняты другим процессом: папка осталась — не врём ни в каталоге, ни в плашке
+            self.toast.emit(f"{entry.title} не удалилась: папку с файлами не получилось освободить", "error")
+            return
         self._downloaded[key] = False
         self.catalogChanged.emit()
         self.toast.emit(f"{entry.title} удалена" + (f": освобождено {freed} МБ" if freed else ""), "success")
@@ -1576,6 +1579,10 @@ class Backend(QObject):
         """Правка или удаление встречи уходит на сервер фоном; не вышло — человек узнает из плашки."""
         entry = self._caldav_entry_for(event.calendar.removeprefix("caldav:"))
         if entry is None:
+            # календарь отключили после записи правки: молчание означало бы потерю правки при следующем обновлении
+            self._caldav_note_in.emit("Правка не ушла в календарь: он больше не подключён" if method == "put"
+                                      else "Удаление не ушло в календарь: он больше не подключён")
+            self._caldav_resync_in.emit(event.calendar)
             return
         password = secrets_store.get_secret(f"caldav:{entry['url']}")
 
@@ -1608,6 +1615,8 @@ class Backend(QObject):
     def addGlossaryPair(self, variant: str, canonical: str) -> None:  # noqa: N802
         if self.controller.glossary_add(variant, canonical):
             self.toast.emit("Записал в словарь", "info")
+        else:  # пара после чистки оказалась пустой (например, вариант из одних запятых)
+            self.toast.emit("Не записал в словарь: проверьте поля", "error")
 
     @Slot(str)
     @safe_slot
@@ -1787,6 +1796,8 @@ class Backend(QObject):
             self._refresh()
             if saved:  # не записалось в файл — ошибку уже показал контроллер, вторым тостом не врём
                 self.toast.emit("Реплика обновлена, в файле тоже", "success")
+        else:  # реплика уже изменилась: контроллер объяснил причину, окно покажет актуальную
+            self._refresh()
 
     # ---------- подсветка неуверенных мест ----------
 
@@ -1828,6 +1839,9 @@ class Backend(QObject):
         if old_word == word:
             return
         changed, saved = self.controller.edit_utterance(rows[row].key, text[:start] + word + text[end:])
+        if not changed:  # реплика уже изменилась: контроллер объяснил причину, окно покажет актуальную
+            self._refresh()
+            return
         if changed:
             self._refresh()
             if not saved:  # в файл правка не легла: словарь по ней не учим и успехом не хвастаемся
@@ -2032,7 +2046,7 @@ class Backend(QObject):
             return
         actions = {
             "record": self.controller.toggle_recording,
-            "pause": self.controller.toggle_pause,
+            "pause": self.togglePause,  # через слот: без записи пауза объясняет себя, а не молчит
             "stop": self.controller.stop_recording,
             "mark": self.addMark,
             "claude": self.sendToAi,

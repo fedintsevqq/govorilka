@@ -49,7 +49,7 @@ def test_linux_get_without_secret_is_empty(monkeypatch):
 
 def test_empty_value_deletes_secret(monkeypatch):
     deleted = []
-    monkeypatch.setattr(secrets_store, "delete_secret", deleted.append)
+    monkeypatch.setattr(secrets_store, "delete_secret", lambda name, strict=False: deleted.append(name))
     secrets_store.set_secret("key", "")
     assert deleted == ["key"]
 
@@ -70,3 +70,25 @@ def test_missing_store_is_not_an_error_with_traceback(monkeypatch, caplog):
     assert "libsecret" in caplog.text
     assert "Traceback" not in caplog.text
     assert all(record.levelname != "ERROR" for record in caplog.records)
+
+
+def test_slow_store_is_a_secret_error_not_an_english_timeout(monkeypatch):
+    # зависший secret-tool: человеку достанется русская SecretError, а не «timed out» из subprocess
+    def slow(args, value=None):
+        raise subprocess.TimeoutExpired(args, 20)
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(secrets_store, "_linux_tool", slow)
+    with pytest.raises(secrets_store.SecretError, match="не ответило"):
+        secrets_store.set_secret("key", "секрет")
+
+
+def test_deleting_through_set_secret_reports_a_broken_store(monkeypatch):
+    # пустое значение — удаление: если хранилище отказало, вызывающий это должен узнать, а не услышать «удалено»
+    def broken(name):
+        raise secrets_store.SecretError("Хранилище паролей недоступно")
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(secrets_store, "_linux_delete", broken)
+    with pytest.raises(secrets_store.SecretError):
+        secrets_store.set_secret("key", "")

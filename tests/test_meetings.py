@@ -63,3 +63,15 @@ def test_find_meeting_takes_the_last_mention():
 
 def test_no_hint_without_both_parts():
     assert find_meeting(["Привет", "Как дела?", "До завтра"], TODAY) is None
+
+
+def test_explicit_past_date_is_not_proposed():
+    # «была 5 мая 2025» — встречу в прошлом создавать нечего: предложение только о будущем
+    assert hint_from_line("Встреча была 5 мая 2025 в 15:00, всё уже прошло", TODAY) is None
+    assert hint_from_line("Созванивались 24.11.2026 в 10:00", TODAY) is None
+    assert hint_from_line("В этом году встреча уже прошла: 3 марта 2026 в 11:30", TODAY) is None
+
+
+def test_past_date_in_line_does_not_hide_a_future_one():
+    hint = hint_from_line("Сначала было 5 мая 2025 в 15:00, а потом решили собраться 24 декабря в 12:00", TODAY)
+    assert hint is not None and hint.date == "24.12.2026" and hint.time == "12:00"

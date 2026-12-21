@@ -794,6 +794,7 @@ def test_finishing_the_tour_is_remembered(backend, qapp, monkeypatch):
 
 def test_radial_actions_call_the_controller(backend, qapp):
     calls = []
+    backend.controller.session = object()  # пауза уходит в контроллер только во время записи (слот togglePause)
     backend.controller.toggle_pause = lambda: calls.append("pause")
     backend.controller.stop_recording = lambda: calls.append("stop")
     backend.controller.toggle_recording = lambda title="": calls.append("record")
@@ -1667,6 +1668,27 @@ def test_catalog_refuses_to_delete_the_chosen_model_and_deletes_another(backend,
     assert not folder.exists() and "освобождено 1 МБ" in toasts[-1]
 
 
+def test_delete_model_does_not_claim_success_when_the_folder_stays(backend, monkeypatch, tmp_path):
+    # файлы заняты другим процессом (Windows): rmtree не справился — каталог и плашка не должны врать
+    import govorilka.qt.backend as backend_module
+    from govorilka import asr_models
+
+    folder = tmp_path / "vosk"
+    folder.mkdir()
+    (folder / "model.onnx").write_bytes(b"0" * 2_000_000)
+    real_parse = asr_models.parse
+    monkeypatch.setattr(asr_models, "parse", lambda key: real_parse(key).__class__(**{**real_parse(key).__dict__, "local_dir": folder}))
+    monkeypatch.setattr(backend_module.shutil, "rmtree", lambda *args, **kwargs: None)
+    key = "alphacep/vosk-model-small-ru@int8"
+    backend._downloaded[key] = True
+    toasts = []
+    backend.toast.connect(lambda text, kind: toasts.append((text, kind)))
+    backend.deleteModel(key)
+    assert folder.exists()
+    assert backend._downloaded[key] is True  # не «удалена», пока папка на диске
+    assert toasts[-1][1] == "error" and "не удалилась" in toasts[-1][0]
+
+
 # ---------- подпись отметки ----------
 
 
@@ -1913,6 +1935,28 @@ def test_summary_actions_list_and_checkbox_survive_into_the_file(backend):
     assert backend.summaryActions[0]["done"] is False
 
 
+def test_toggle_action_rolls_back_when_the_file_cannot_be_written(backend, tmp_path, monkeypatch):
+    # отметка «сделано» живёт в файле: не записалось — в памяти она тоже откатывается, а не висит до перезапуска
+    from govorilka import controller as controller_module
+    from govorilka.transcript import Transcript
+
+    transcript = Transcript(datetime(2026, 1, 1), "Тема")
+    transcript.summary = "### Задачи\n- Иван — подготовить стенды — до пятницы\n"
+    backend.controller.transcript = transcript
+    backend.controller.last_file = tmp_path / "a.md"
+    backend._on_transcript(transcript, tmp_path / "a.md")
+
+    def broken(path, text):
+        raise OSError("диск полон")
+
+    monkeypatch.setattr(controller_module, "write_atomic", broken)
+    toasts = []
+    backend.toast.connect(lambda text, kind: toasts.append((text, kind)))
+    backend.toggleAction(0)
+    assert backend._transcript.summary == "### Задачи\n- Иван — подготовить стенды — до пятницы\n"
+    assert any(kind == "error" for _, kind in toasts)
+
+
 def test_word_info_offers_dictionary_fix_and_fix_word_applies_it(backend, monkeypatch):
     from govorilka import words
     from govorilka.confidence import Mark
@@ -1938,6 +1982,23 @@ def test_word_info_offers_dictionary_fix_and_fix_word_applies_it(backend, monkey
     assert rows[0].text == "Ольга придёт" and rows[0].marks == ()  # после правки подсветки нет
 
 
+def test_fix_word_on_a_replaced_replica_explains(backend, monkeypatch):
+    # реплику уже уточнило распознавание: клик по старому месту не должен молчать
+    from govorilka.transcript import Transcript, Utterance
+
+    monkeypatch.setattr("govorilka.transcript.textclean.tidy", lambda text, names=(): text)  # add() сам правит «Олга»
+    transcript = Transcript(datetime(2026, 1, 1), "Тема")
+    transcript.add(Utterance("Я", 0, "Олга придёт", 2, "mic", "Я"))
+    backend.controller.transcript = transcript
+    backend._on_transcript(transcript, Path("a.md"))
+    backend._refresh()
+    transcript.edit_utterance(transcript.utterances[0], "Ольга придёт")  # реплика уже другая
+    toasts = []
+    backend.toast.connect(lambda text, kind: toasts.append((text, kind)))
+    backend.fixWord(0, 0, 4, "Ольга")
+    assert any("уже изменилась" in text for text, _ in toasts)
+
+
 def test_live_text_follows_partials_and_clears_with_state(backend):
     from govorilka.pipeline import TextEvent
 
@@ -1957,3 +2018,36 @@ def test_glossary_pairs_slot_matches_the_qml_call(backend, tmp_path, monkeypatch
     assert backend.glossaryPairs() == []
     backend.controller.glossary_add("джирой", "Jira")
     assert backend.glossaryPairs() == [{"variant": "джирой", "canonical": "Jira"}]
+
+
+def test_glossary_pair_that_sanitizes_to_empty_is_reported(backend, tmp_path, monkeypatch):
+    # вариант из одной запятой после чистки пуст: молча «не добавилось» — человек не поймёт, что не так
+    from govorilka import glossary
+
+    monkeypatch.setattr(glossary, "PERSONAL_FILE", tmp_path / "glossary.txt")
+    toasts = []
+    backend.toast.connect(lambda text, kind: toasts.append((text, kind)))
+    backend.addGlossaryPair(",", "Kubernetes")
+    assert any(kind == "error" for _, kind in toasts)
+
+
+def test_radial_pause_without_recording_explains(backend):
+    # радиальное меню зовёт контроллер напрямую — отказ паузы без записи обязан объясниться, как в слоте
+    toasts = []
+    backend.toast.connect(lambda text, kind: toasts.append((text, kind)))
+    backend.radialAction("pause")
+    assert any("Пауза работает во время записи" in text for text, _ in toasts)
+
+
+def test_caldav_edit_for_a_disconnected_calendar_is_reported(backend, qapp):
+    # календарь отключили между записью правки и отправкой: она не должна раствориться молча
+    from govorilka.eventcal import CalEvent
+
+    event = CalEvent(uid="e1", title="Встреча", start="2026-12-21T15:00:00+03:00",
+                     end="2026-12-21T16:00:00+03:00", source="caldav", calendar="caldav:https://dav.example/cal/",
+                     href="https://dav.example/cal/e1.ics")
+    toasts = []
+    backend.toast.connect(lambda text, kind: toasts.append((text, kind)))
+    backend._caldav_send(event, "put")
+    assert pump(qapp, lambda: bool(toasts))
+    assert any("не ушла в календарь" in text for text, _ in toasts)

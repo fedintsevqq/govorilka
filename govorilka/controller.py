@@ -606,6 +606,10 @@ class Controller:
             self.listener.on_error("Идёт обработка записи. Поправьте реплику через секунду.")
             return False, False
         changed = self.transcript.edit_utterance(utterance, text)  # type: ignore[arg-type]
+        if not changed:
+            # реплику уже заменили (уточнение распознавания): молча не применять — человек должен знать
+            self.listener.on_error("Эта реплика уже изменилась. Список обновится — попробуйте ещё раз")
+            return False, False
         saved = changed and self.save_now()
         if changed and not saved:
             self.listener.on_error("Реплика изменилась в ленте, но файл сохранить не получилось: проверьте место на диске.")
@@ -827,6 +831,7 @@ class Controller:
         transcript = self.transcript
         if transcript is None:
             return False
+        previous = transcript.summary
         transcript.summary = text
         path = self.last_file
         if path is None:
@@ -834,6 +839,7 @@ class Controller:
         try:
             write_atomic(path, transcript.to_markdown())
         except OSError:
+            transcript.summary = previous  # память не должна расходиться с файлом
             return False
         return True
 
@@ -1195,12 +1201,22 @@ class Controller:
 
 
 def open_path(path: Path) -> None:
-    """Открывает файл или папку программой по умолчанию."""
-    if sys.platform == "darwin":
-        subprocess.run(["open", str(path)], check=False)
-    elif sys.platform == "win32":
+    """Открывает файл или папку программой по умолчанию.
+
+    Не получилось — OSError по-русски: check=False прятал и отсутствие программы открытия,
+    и её отказ, а человек видел «ничего не произошло»."""
+    if sys.platform == "win32":
         import os
 
-        os.startfile(path)  # noqa: S606 — проводник или программа для .md
-    else:
-        subprocess.run(["xdg-open", str(path)], check=False)
+        try:
+            os.startfile(path)  # noqa: S606 — проводник или программа для .md
+        except OSError as exc:
+            raise OSError(f"Не удалось открыть файл: {exc.strerror or exc}") from exc
+        return
+    command = ["open", str(path)] if sys.platform == "darwin" else ["xdg-open", str(path)]
+    try:
+        result = subprocess.run(command, check=False)
+    except OSError as exc:
+        raise OSError(f"Не нашлась программа, чтобы открыть файл ({command[0]})") from exc
+    if result.returncode != 0:
+        raise OSError("Программа по умолчанию не открыла файл")

@@ -1,5 +1,6 @@
 """Контроллер приложения: состояния, запись, пауза, отметки — без интерфейса и без звука."""
 
+import sys
 import threading
 import time
 from datetime import datetime
@@ -203,6 +204,63 @@ def test_edit_utterance_reports_whether_the_file_was_saved(app, tmp_path, monkey
     assert c.edit_utterance(c.transcript.utterances[0], "ещё новее") == (True, True)
 
 
+def test_editing_a_replaced_replica_says_so(app):
+    # реплику уже заменили (уточнение распознавания): правка по старому объекту не применяется молча
+    from govorilka.transcript import Utterance
+
+    c, events = app
+    c.transcript = Transcript(datetime(2026, 1, 1), "Тема")
+    c.transcript.add(Utterance("Я", 0, "старый текст", 2, "mic", "Я"))
+    gone = c.transcript.utterances[0]
+    c.transcript.edit_utterance(gone, "уточнённый распознаванием")
+    assert c.edit_utterance(gone, "ещё правка") == (False, False)
+    assert any("уже изменилась" in text for text in events.errors)
+
+
+def test_set_summary_rolls_back_when_the_file_cannot_be_written(app, tmp_path, monkeypatch):
+    # память не должна расходиться с файлом: не записалось — прежние итоги на месте
+    c, _ = app
+    c.transcript = Transcript(datetime(2026, 1, 1), "Тема")
+    c.transcript.summary = "прежние итоги"
+    c.last_file = tmp_path / "call.md"
+
+    def broken(path, text):
+        raise OSError("диск полон")
+
+    monkeypatch.setattr(controller_module, "write_atomic", broken)
+    assert c.set_summary("новые итоги") is False
+    assert c.transcript.summary == "прежние итоги"
+
+
+@pytest.mark.skipif(__import__("sys").platform == "win32", reason="на Windows открытие файла идёт через os.startfile")
+def test_open_transcript_reports_a_missing_opener(app, tmp_path, monkeypatch):
+    c, _ = app
+    path = tmp_path / "call.md"
+    path.write_text("# Тема\n", encoding="utf-8")
+    c.last_file = path
+
+    def no_opener(*args, **kwargs):
+        raise FileNotFoundError("нет такой программы")
+
+    monkeypatch.setattr(controller_module.subprocess, "run", no_opener)
+    with pytest.raises(OSError, match="программа"):
+        c.open_transcript()
+
+
+@pytest.mark.skipif(__import__("sys").platform == "win32", reason="на Windows открытие файла идёт через os.startfile")
+def test_open_transcript_reports_a_refusing_opener(app, tmp_path, monkeypatch):
+    import subprocess
+
+    c, _ = app
+    path = tmp_path / "call.md"
+    path.write_text("# Тема\n", encoding="utf-8")
+    c.last_file = path
+    monkeypatch.setattr(controller_module.subprocess, "run",
+                        lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 1))
+    with pytest.raises(OSError, match="не открыла"):
+        c.open_transcript()
+
+
 def test_pause_and_mark_without_recording_do_nothing(app):
     c, _ = app
     c.toggle_pause()
@@ -264,6 +322,25 @@ def test_save_as_word_makes_a_readable_document(app, tmp_path):
     text = "".join(root.itertext())
     assert "Планёрка" in text and "Начинаем." in text
     assert not (tmp_path / "разговор.docx.part").exists()  # временный файл после записи убран
+
+
+def test_save_as_word_keeps_control_characters_out_of_the_xml(app, tmp_path):
+    # управляющий символ в тексте реплики невалиден в XML: без чистки Word откажется открывать файл
+    import zipfile
+    from dataclasses import replace
+    from xml.etree import ElementTree
+
+    from govorilka.transcript import Utterance
+
+    c, _ = app
+    c.transcript = Transcript(datetime(2026, 1, 1), "Планёрка")
+    c.transcript.add(Utterance("Я", 1.0, "Начинаем.", 2.0, "mic", "Я"))
+    c.transcript._items[0] = replace(c.transcript.utterances[0], text="слово\x01слово и\x0bещё")
+    target = tmp_path / "разговор.docx"
+    c.save_as(target)
+    with zipfile.ZipFile(target) as archive:
+        root = ElementTree.fromstring(archive.read("word/document.xml"))  # разбирается строго — как в Word
+    assert "слово" in "".join(root.itertext())
 
 
 def test_save_as_without_text_refuses(app, tmp_path):

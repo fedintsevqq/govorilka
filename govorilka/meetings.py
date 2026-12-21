@@ -46,15 +46,22 @@ def _blank(text: str, spans: list[tuple[int, int]]) -> str:
 
 
 def _find_date(prepared: str, today: date) -> tuple[str, list[tuple[int, int]]] | None:
-    """Дата в строке: сначала «24 декабря», потом «24.12.2026» и «24.12». Возвращает «дд.мм.гггг» и занятые места."""
-    match = _WORD_DATE_RE.search(prepared)
-    if match:
+    """Дата в строке: сначала «24 декабря», потом «24.12.2026» и «24.12». Возвращает «дд.мм.гггг» и занятые места.
+
+    Прошедшую дату пропускаем: встречу в прошлом создавать нечего («была 5 мая 2025»), а если
+    дальше в той же фразе названа будущая — берём её."""
+    years = [(m.start(), int(m.group(1))) for m in _YEAR_RE.finditer(prepared)]
+    for match in _WORD_DATE_RE.finditer(prepared):
         day, month = int(match.group(1)), _MONTHS[match.group(2).lower()]
-        year = _year_for(month, day, today, int(_YEAR_RE.search(prepared).group(1)) if _YEAR_RE.search(prepared) else None)
+        # год относится к дате, только если назван рядом с ней («5 мая 2025»), а не в другом месте фразы
+        explicit_year = next((y for start, y in years if 0 <= start - match.end() <= 12), None)
+        year = _year_for(month, day, today, explicit_year)
         try:
-            date(year, month, day)  # «31 февраля» — не бывает, такую строку пропускаем
+            resolved = date(year, month, day)  # «31 февраля» — не бывает, такую строку пропускаем
         except ValueError:
-            return None
+            continue
+        if resolved < today:
+            continue
         return f"{day:02d}.{month:02d}.{year}", [match.span()]
     for match in _NUM_DATE_RE.finditer(prepared):
         day, month = int(match.group(1)), int(match.group(2))
@@ -62,8 +69,10 @@ def _find_date(prepared: str, today: date) -> tuple[str, list[tuple[int, int]]] 
             continue  # «15.30» — это время, а не день с месяцем
         year = _year_for(month, day, today, int(match.group(3)) if match.group(3) else None)
         try:
-            date(year, month, day)
+            resolved = date(year, month, day)
         except ValueError:
+            continue
+        if resolved < today:
             continue
         return f"{day:02d}.{month:02d}.{year}", [match.span()]
     return None
@@ -91,7 +100,10 @@ def hint_from_line(line: str, today: date | None = None) -> MeetingHint | None:
     if found is None:
         return None
     day_text, date_spans = found
-    time_text = _find_time(_blank(prepared, date_spans))
+    blanked = _blank(prepared, date_spans)
+    # время обычно называют сразу после даты («24 декабря в 12:00»): сначала ищем там,
+    # иначе время чужой (уже прошедшей) даты из той же фразы уедет в предложение
+    time_text = _find_time(blanked[date_spans[0][1]:]) or _find_time(blanked)
     if time_text is None:
         return None
     title = " ".join(line.split())[:100]
