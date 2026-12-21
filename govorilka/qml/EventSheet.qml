@@ -93,6 +93,22 @@ Popup {
     }
 
     background: Bezel {}
+
+    // поле ввода в стиле приложения: тёмное, с рамкой, которая загорается при фокусе
+    component Field: TextField {
+        color: Theme.text
+        placeholderTextColor: Theme.textTertiary
+        leftPadding: 12
+        rightPadding: 12
+        selectByMouse: true
+        background: Rectangle {
+            radius: 8
+            color: Theme.core
+            border.color: parent.activeFocus ? Theme.accent : Theme.shellLine
+            border.width: 1
+        }
+    }
+
     contentItem: ColumnLayout {
         spacing: 12
         Item { Layout.preferredHeight: 14 }
@@ -120,7 +136,7 @@ Popup {
             rowSpacing: 6
 
             Text { text: "Название"; font.pixelSize: 12; color: Theme.textTertiary; Layout.columnSpan: 3 }
-            TextField {
+            Field {
                 id: titleField
                 Layout.fillWidth: true
                 Layout.columnSpan: 3
@@ -130,24 +146,24 @@ Popup {
             Text { text: "Дата"; font.pixelSize: 12; color: Theme.textTertiary }
             Text { text: "Начало"; font.pixelSize: 12; color: Theme.textTertiary }
             Text { text: "Конец"; font.pixelSize: 12; color: Theme.textTertiary }
-            TextField {
+            Field {
                 id: dateField
                 Layout.fillWidth: true
                 placeholderText: "21.12.2026"
             }
-            TextField {
+            Field {
                 id: startField
                 Layout.fillWidth: true
                 placeholderText: "15:00"
             }
-            TextField {
+            Field {
                 id: endField
                 Layout.fillWidth: true
                 placeholderText: "16:00"
             }
 
             Text { text: "Где"; font.pixelSize: 12; color: Theme.textTertiary; Layout.columnSpan: 3 }
-            TextField {
+            Field {
                 id: placeField
                 Layout.fillWidth: true
                 Layout.columnSpan: 3
@@ -162,7 +178,17 @@ Popup {
                 TextArea {
                     id: notesField
                     wrapMode: TextEdit.Wrap
+                    color: Theme.text
                     placeholderText: "О чём договорились — необязательно"
+                    placeholderTextColor: Theme.textTertiary
+                    topPadding: 10
+                    leftPadding: 12
+                    background: Rectangle {
+                        radius: 8
+                        color: Theme.core
+                        border.color: notesField.activeFocus ? Theme.accent : Theme.shellLine
+                        border.width: 1
+                    }
                 }
             }
         }
@@ -200,13 +226,13 @@ Popup {
                 }
             }
             Item { Layout.fillWidth: true }
-            Button {
+            PillButton {
                 text: "Отмена"
                 onClicked: sheet.close()
             }
-            Button {
+            PillButton {
                 text: "Сохранить"
-                highlighted: true
+                variant: "primary"
                 onClicked: sheet.commit()
             }
         }

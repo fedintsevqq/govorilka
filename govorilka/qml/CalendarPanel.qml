@@ -236,17 +236,31 @@ ColumnLayout {
                             Layout.fillWidth: true
                         }
                         Text {
+                            id: linkLabel
+                            // ссылка выглядит ссылкой и открывается по клику; обычное место — как раньше
+                            readonly property bool isLink: row.ev.location.indexOf("http://") === 0
+                                                        || row.ev.location.indexOf("https://") === 0
                             text: row.ev.location
                             visible: row.ev.location !== ""
                             elide: Text.ElideRight
                             font.pixelSize: 13
-                            color: Theme.textTertiary
+                            font.underline: isLink
+                            color: isLink ? Theme.accent : Theme.textTertiary
                             Layout.maximumWidth: 160
                         }
                     }
                     MouseArea {
+                        id: rowMouse
                         anchors.fill: parent
-                        onClicked: sheet.ask(row.ev, panel.selected)
+                        onClicked: (mouse) => {
+                            // клик ровно по ссылке — открываем страницу; по остальной строке — карточку встречи
+                            if (linkLabel.visible && linkLabel.isLink
+                                    && linkLabel.contains(linkLabel.mapFromItem(rowMouse, mouse.x, mouse.y))) {
+                                Qt.openUrlExternally(linkLabel.text)
+                            } else {
+                                sheet.ask(row.ev, panel.selected)
+                            }
+                        }
                     }
                 }
             }
