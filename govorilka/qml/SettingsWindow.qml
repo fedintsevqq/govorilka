@@ -518,7 +518,7 @@ Window {
                 ToggleRow { title: "Микрофон"; hint: "Ваш голос — «Я»"; checked: win.draft.capture_mic === true; onToggled: (v) => win.setValue("capture_mic", v) }
                 ToggleRow { title: "Звук компьютера"; hint: "Собеседники из Zoom, Teams, Телемоста, браузера"; checked: win.draft.capture_system === true; onToggled: (v) => win.setValue("capture_system", v) }
                 ToggleRow { title: "Убирать эхо колонок"; hint: "Эхоподавление: без наушников слова собеседника не попадут в ваш микрофон"; checked: win.draft.echo_filter === true; onToggled: (v) => win.setValue("echo_filter", v) }
-                ToggleRow { title: "Различать голоса"; hint: "«Собеседник 1», «Собеседник 2»… у каждого свой цвет. После созвона подписи уточняются по всем фразам сразу. Нажмите на имя в ленте, чтобы подписать человека."; checked: win.draft.split_speakers === true; onToggled: (v) => win.setValue("split_speakers", v) }
+                ToggleRow { title: "Различать голоса"; hint: "«Собеседник 1», «Собеседник 2»… у каждого свой цвет. После созвона подписи уточняются по всем фразам сразу. Список участников Говорилка читает из окна Zoom или Телемоста сама. Нажмите на имя в ленте, чтобы подписать человека."; checked: win.draft.split_speakers === true; onToggled: (v) => win.setValue("split_speakers", v) }
                 ToggleRow {
                     title: "Запоминать голоса знакомых"
                     hint: "Подписав человека именем, вы больше не будете делать это снова: Говорилка узнает его в следующих созвонах. Хранится только числовой отпечаток голоса (не запись), локально на этом компьютере, никуда не отправляется."
@@ -533,6 +533,13 @@ Window {
                 }
                 Label { text: "Участники созвона" }
                 FieldBox { id: participantsField; placeholder: "Например: Аня Орлова, Петя Ким. Реплики подписываются их именами с самого начала" }
+                Text {
+                    text: "Не вписываете — Говорилка прочитает список участников из окна созвона сама."
+                    font.pixelSize: 12
+                    color: Theme.textSecondary
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                }
             }
 
             Section {

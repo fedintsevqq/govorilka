@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from govorilka import autostart, single_instance
+from govorilka import autostart, hotkeys, single_instance
 from govorilka.hotkeys import (
     Chord,
     ChordRecorder,
@@ -345,3 +345,37 @@ def test_mac_mode_polls_only_when_the_window_ticks():
         watcher.tick()
     assert fired == [1] and keyboard.calls == 5
     watcher.stop()
+
+
+# ---------- «не засыпать» на Mac ----------
+
+
+def test_watcher_asks_mac_not_to_nap_when_it_starts(monkeypatch):
+    # без этого опрос клавиш засыпался вместе с программой, когда окно не на виду (полноэкранный Chrome)
+    called = []
+    monkeypatch.setattr(hotkeys, "keep_awake", lambda: called.append("awake"))
+    watcher = HotkeyWatcher(lambda: None, external_ticks=True)
+    watcher.start()
+    assert called == ["awake"]
+    watcher.stop()
+
+
+def test_keep_awake_is_silent_off_mac(monkeypatch):
+    from govorilka import objc_bridge
+
+    monkeypatch.setattr(hotkeys, "IS_MAC", False)
+    monkeypatch.setattr(objc_bridge, "runtime", lambda: pytest.fail("вне macOS трогать NSProcessInfo нельзя"))
+    hotkeys.keep_awake()  # просто выходит
+
+
+def test_keep_awake_failure_is_not_fatal(monkeypatch):
+    from govorilka import objc_bridge
+
+    def no_macos():
+        raise OSError("нет macOS-библиотек")
+
+    monkeypatch.setattr(hotkeys, "IS_MAC", True)
+    monkeypatch.setattr(hotkeys, "_activity", None)
+    monkeypatch.setattr(objc_bridge, "runtime", no_macos)
+    hotkeys.keep_awake()  # не получилось — молча сдаёмся, наблюдатель работает как раньше
+    assert hotkeys._activity is None

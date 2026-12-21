@@ -25,6 +25,7 @@ from govorilka.names import assign_participants, suggest_names
 from govorilka.pipeline import LevelCallback, PhraseProcessor, SourcePipeline, TextEvent
 from govorilka.speakers import Diarizer
 from govorilka.transcript import AutoSaver, Transcript, Utterance
+from govorilka import windownames
 
 log = logging.getLogger(__name__)
 
@@ -34,6 +35,7 @@ RETRY_AFTER_S = 10.0  # как часто пробовать вернуть уп
 PERMISSION_RETRY_S = 60.0  # нет доступа — пробуем реже: каждый запуск помощника мог бы дёргать человека
 MIC_SILENT_WARN_S = 20.0  # микрофон столько отдаёт только нули — говорим об этом
 WATCHER_JOIN_S = 5.0
+WINDOW_NAMES_RETRY_S = 10.0  # список участников открывают не сразу: вторая попытка прочитать окно через десять секунд
 
 
 @dataclass
@@ -114,6 +116,9 @@ class Session:
             raise
         self._watcher = threading.Thread(target=self._watch_devices, name="device-watcher", daemon=True)
         self._watcher.start()
+        if self._settings.split_speakers and self._settings.capture_system and not self.transcript.names:
+            # имена участников из окна созвона читаем в фоне: запись не ждёт ни окна, ни разрешений
+            threading.Thread(target=self._read_window_names, name="window-names", daemon=True).start()
         self.saver.save()
 
     def diarizers(self) -> dict[str, Diarizer]:
@@ -290,8 +295,31 @@ class Session:
             self.saver.save()
         self._on_text(event)
 
+    def _read_window_names(self) -> None:
+        """Имена участников из окна созвона (Zoom, Телемост…): голоса подписываются без представлений.
+
+        Удобство, а не условие записи: окно может быть закрыто или список не открыт — тогда просто молчим
+        и работаем как раньше. Список открывают не сразу, поэтому пробуем дважды.
+        """
+        for attempt in range(2):
+            if attempt and self._watch_stop.wait(WINDOW_NAMES_RETRY_S):
+                return  # запись остановили, пока ждали повторной попытки
+            try:
+                app, names = windownames.read()
+            except Exception:  # noqa: BLE001 — чтение чужого окна не должно ломать запись
+                log.exception("Не прочитал список участников из окна")
+                return
+            if not names:
+                continue
+            with self._lock:
+                if self._closed or self.transcript.names:  # имена уже есть (из настроек) — не затираем
+                    return
+                self.transcript.names = tuple(names)
+            self._notify(f"Прочитал участников из окна {app}: {', '.join(names)}. Если имя не то — нажмите на него в ленте")
+            return
+
     def _assign_participants(self) -> None:
-        """Имена участников из настроек — новым голосам по порядку появления (с самого начала, без представлений)."""
+        """Имена участников из списка (настройки или окно созвона) — новым голосам по порядку появления."""
         if not self.transcript.names:
             return
         items, aliases, _user = self.transcript.snapshot()
@@ -299,7 +327,7 @@ class Session:
             assign_participants(items, {SOURCE_SYSTEM}, aliases, self.transcript.names)
         )
         if named:
-            self._notify(f"Участники из настроек: {', '.join(named)}. Если перепутал — нажмите на имя в ленте")
+            self._notify(f"Участники из списка: {', '.join(named)}. Если перепутал — нажмите на имя в ленте")
 
     def _name_from_speech(self) -> list[str]:
         items, aliases, _user = self.transcript.snapshot()

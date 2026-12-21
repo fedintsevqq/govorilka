@@ -1,4 +1,5 @@
-"""Специальные возможности macOS (Accessibility API) для автовставки разговора в чат нейросети.
+"""Специальные возможности macOS (Accessibility API): автовставка разговора в чат нейросети и чтение надписей
+в окнах приложений (список участников созвона).
 
 Раньше вставка на Mac шла через AppleScript и System Events: это требовало два разрешения («Универсальный доступ»
 и «Автоматизация»), а курсор в поле ввода не ставился вовсе. В чатах, которые не ставят курсор сами (DeepSeek),
@@ -229,7 +230,7 @@ def focus_chat_input() -> bool:
             target = pick_input(nodes)
             if target is None:
                 return False
-            return api.set_attr(target, api.name("AXFocused"), api.true) == 0
+            return bool(api.set_attr(target, api.name("AXFocused"), api.true) == 0)
         finally:
             for array in arrays:
                 api.release(array)
@@ -251,3 +252,81 @@ def press_paste() -> None:
             api.post(HID_TAP, event)
         finally:
             api.release(event)
+
+
+# ---------- участники созвона: надписи в окнах приложения ----------
+
+
+def running_apps() -> list[tuple[int, str]]:
+    """Все запущенные приложения: (номер процесса, имя). Среди них ищем окно созвона — Zoom, Телемост и похожие."""
+    from govorilka import objc_bridge
+
+    ctypes.cdll.LoadLibrary("/System/Library/Frameworks/AppKit.framework/AppKit")
+    objc = objc_bridge.runtime()
+    workspace = objc_bridge.send(objc, objc.objc_getClass(b"NSWorkspace"), "sharedWorkspace")
+    apps = objc_bridge.send(objc, workspace, "runningApplications")
+    if not apps:
+        return []
+    api = _get_api()
+    if api.type_id(apps) != api.array_type:
+        return []
+    result: list[tuple[int, str]] = []
+    for index in range(api.count(apps)):
+        app = api.at(apps, index)
+        pid = objc_bridge.send(objc, app, "processIdentifier", ctypes.c_int32)
+        name = objc_bridge.send(objc, app, "localizedName")
+        result.append((int(pid), api.text(name) if name else ""))
+    return result
+
+
+def window_lines(pid: int, budget_s: float = 3.0) -> list[str]:
+    """Надписи-текст (AXStaticText) во всех окнах приложения — так читаем список участников созвона.
+
+    Заголовки окон и кнопки не берём: в них названия встреч и подписи интерфейса, а не имена. Нужен
+    «Универсальный доступ»: без него NotTrustedError — вызывающий пропускает попытку и молчит.
+    """
+    api = _get_api()
+    if not api.trusted():
+        raise NotTrustedError("нет «Универсального доступа»")
+    app = api.create_app(pid)
+    lines: list[str] = []
+    arrays: list[object] = []
+    windows: int | None = None
+    try:
+        api.set_timeout(app, AX_TIMEOUT_S)
+        windows = api.attr(app, "AXWindows")
+        if not windows or api.type_id(windows) != api.array_type:
+            return lines
+        # стек наполняется в обратном порядке: pop() отдаёт первый элемент дерева первым — имена идут сверху вниз
+        stack: list[tuple[int, int]] = [
+            (api.at(windows, index), 0) for index in range(api.count(windows) - 1, -1, -1)
+        ]
+        seen = 0
+        deadline = time.monotonic() + budget_s
+        while stack and seen < MAX_NODES and time.monotonic() < deadline:
+            element, depth = stack.pop()
+            seen += 1
+            if api.string_attr(element, "AXRole") == "AXStaticText":
+                for name in ("AXValue", "AXTitle"):
+                    text = api.string_attr(element, name)
+                    if text and text not in lines and len(lines) < 500:
+                        lines.append(text)
+            if depth >= MAX_DEPTH:
+                continue
+            children = api.attr(element, "AXChildren")
+            if not children:
+                continue
+            if api.type_id(children) != api.array_type:
+                api.release(children)
+                continue
+            arrays.append(children)
+            stack.extend(
+                (api.at(children, index), depth + 1) for index in range(api.count(children) - 1, -1, -1)
+            )
+    finally:
+        for array in arrays:
+            api.release(array)
+        if windows:
+            api.release(windows)
+        api.release(app)
+    return lines

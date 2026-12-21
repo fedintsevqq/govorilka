@@ -51,11 +51,13 @@ def test_features_after_an_update_are_only_what_came_since_then():
     assert {f.key for f in new} >= {"dictation", "summary", "catalog", "update", "select", "autostart"}
     assert all(f.since == "0.3.3" for f in new if f.key not in {"search", "summary-api", "lexicon", "glossary", "clean-text", "hints-topic", "participants",
                                                                 "voice-hints", "edit-utterance", "glossary-editor", "search-filters", "summary-templates", "dictation-clean",
-                                                                "action-items", "confidence-marks", "live-transcript", "linux-recording"})
-    assert [f.key for f in features.new_since("0.4.0")] == ["action-items", "confidence-marks", "live-transcript", "linux-recording",
+                                                                "action-items", "confidence-marks", "live-transcript", "linux-recording", "window-participants"})
+    assert [f.key for f in features.new_since("0.4.0")] == ["window-participants",
+                                                             "action-items", "confidence-marks", "live-transcript", "linux-recording",
                                                              "voice-hints", "edit-utterance", "glossary-editor", "search-filters", "summary-templates", "dictation-clean",
                                                              "lexicon", "glossary", "clean-text", "hints-topic", "participants"]  # новое в 0.5.0–0.7.0
-    assert [f.key for f in features.new_since("0.3.3")] == ["action-items", "confidence-marks", "live-transcript", "linux-recording",
+    assert [f.key for f in features.new_since("0.3.3")] == ["window-participants",
+                                                             "action-items", "confidence-marks", "live-transcript", "linux-recording",
                                                              "voice-hints", "edit-utterance", "glossary-editor", "search-filters", "summary-templates", "dictation-clean",
                                                              "lexicon", "glossary", "clean-text", "hints-topic", "participants", "summary-api", "search"]  # новое в 0.4.0–0.7.0
     assert len(features.new_since("0.0.0")) == len(features.FEATURES)

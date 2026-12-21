@@ -19,7 +19,7 @@ from dataclasses import asdict, fields, replace
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import Property, QMimeData, QObject, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import Property, QMimeData, QObject, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QCursor, QDesktopServices, QGuiApplication, QWindow
 
 from govorilka import actions, confidence, words
@@ -322,8 +322,11 @@ class Backend(QObject):
     def start(self) -> None:
         self.controller.start()
         if getattr(self.controller.hotkeys, "needs_ticks", False):
-            # Mac: горячую клавишу опрашиваем из главного потока — из фонового macOS прерывает программу
+            # Mac: горячую клавишу опрашиваем из главного потока — из фонового macOS прерывает программу.
+            # Таймер без запаса на «примерно»: зажатие длиной в четверть секунды видно всегда
             self._hotkey_timer = _repeating(self, HOTKEY_TICK_MS, self._tick_hotkeys)
+            self._hotkey_timer.setTimerType(Qt.PreciseTimer)
+            self._hotkey_timer.setTimerTolerance(0)
             self._hotkey_timer.start()
         self._startup_notices = self.controller.startup_notices()
         if self.controller.check_signing_change():

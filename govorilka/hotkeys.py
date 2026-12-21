@@ -231,6 +231,40 @@ _CORE_GRAPHICS = "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
 INPUT_MONITORING_URL = "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent"
 
 
+_activity: int | None = None  # токен «не засыпать» на Mac: живёт всю жизнь программы, без него система снова усыпит таймеры
+
+
+def keep_awake() -> None:
+    """macOS: пока окно не на виду (другое приложение на весь экран), система замедляет таймеры программы (App Nap) —
+    опрос клавиш пропускает короткое зажатие, и диктовка не стартует. Просим систему считать эту работу
+    пользовательской: таймеры идут как обычно, а спать компьютеру по-прежнему можно."""
+    global _activity
+    if not IS_MAC or _activity is not None:
+        return
+    try:
+        from govorilka import objc_bridge
+
+        objc = objc_bridge.runtime()
+        process_info = objc_bridge.send(objc, objc.objc_getClass(b"NSProcessInfo"), "processInfo")
+        reason = objc_bridge.send(
+            objc, objc.objc_getClass(b"NSString"), "stringWithUTF8String:",
+            ctypes.c_void_p, (ctypes.c_char_p,), (b"Govorilka hotkeys",),
+        )
+        # NSActivityUserInitiatedAllowingIdleSystemSleep: не спать и не засыпать по App Nap, но компьютеру спать можно
+        token = objc_bridge.send(
+            objc, process_info, "beginActivityWithOptions:reason:",
+            ctypes.c_void_p, (ctypes.c_uint64, ctypes.c_void_p), (0x00EFFFFF, reason),
+        )
+        if not token:
+            return
+        retain = objc.objc_retain  # токен обязан жить у нас: без ссылки система сама снимет activity
+        retain.restype = ctypes.c_void_p
+        retain.argtypes = (ctypes.c_void_p,)
+        _activity = int(retain(token))
+    except Exception:  # noqa: BLE001 — это только удобство: сбой не должен помешать запуску горячей клавиши
+        log.warning("Не получилось отключить усыпление таймеров — диктовка может не срабатывать в фоне", exc_info=True)
+
+
 def input_monitoring_status() -> bool | None:
     """macOS: разрешила ли система читать клавиатуру («Мониторинг ввода»). None — не Mac или проверить нельзя.
 
@@ -469,6 +503,7 @@ class HotkeyWatcher:
         self._retry_at = 0.0
 
     def start(self) -> None:
+        keep_awake()  # Mac: без этого опрос клавиш засыпает вместе с программой, когда окно не на виду
         if not self.needs_ticks:
             self._thread.start()
 
