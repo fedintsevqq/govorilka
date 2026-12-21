@@ -52,6 +52,16 @@ def speech(who, start, text, source="system"):
     return Utterance(who, start, text, start + 2, source)
 
 
+def test_summary_ready_reaches_the_tray_when_the_window_is_hidden(backend):
+    notices: list[tuple[str, str]] = []
+    backend.trayNotice.connect(lambda title, text: notices.append((title, text)))
+    backend._on_summary_done("ok", "")
+    assert notices == []  # окно на виду — в трее молчим, в окне показывается плашка
+    backend.setTrayMode(True)
+    backend._on_summary_done("ok", "")
+    assert notices and notices[0][0] == "Итоги готовы"
+
+
 def test_save_as_extension_follows_the_chosen_filter(backend, tmp_path, monkeypatch):
     seen: list[Path] = []
     monkeypatch.setattr(backend.controller, "save_as", lambda path: seen.append(path) or "Сохранено")

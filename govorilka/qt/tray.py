@@ -53,7 +53,7 @@ class Tray(QObject):
         self._hint_shown = False
         backend.stateChanged.connect(self._on_state)
         backend.hiddenToTray.connect(self._explain_once)
-        backend.reminderRequested.connect(self._show_reminder)
+        backend.trayNotice.connect(self._show_notice)
         backend.elapsedChanged.connect(self._update_tooltip)
         self._rebuild()
 
@@ -128,6 +128,6 @@ class Tray(QObject):
             6000,
         )
 
-    def _show_reminder(self, title: str, text: str) -> None:
-        """Напоминание о записи: видно даже когда окно свёрнуто — ради этого случая оно и нужно."""
+    def _show_notice(self, title: str, text: str) -> None:
+        """Уведомление в трей: напоминание о записи или готовые итоги — видно, даже когда окно спрятано."""
         self._icon.showMessage(title, text, QSystemTrayIcon.MessageIcon.Information, 10_000)

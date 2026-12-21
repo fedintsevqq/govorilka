@@ -255,7 +255,7 @@ class Backend(QObject):
     captureChanged = Signal()  # noqa: N815
     liveKeysChanged = Signal()  # noqa: N815
     toast = Signal(str, str)  # текст, вид: info / success / error
-    reminderRequested = Signal(str, str)  # noqa: N815 — напоминание о записи: заголовок и текст для уведомления в трее
+    trayNotice = Signal(str, str)  # noqa: N815 — уведомление в трей, когда окно спрятано: напоминание, готовые итоги
     permissionRequested = Signal(str, str, bool)  # noqa: N815 — текст, служба, можно ли сбросить
     radialRequested = Signal(int, int)  # noqa: N815 — где открыть круговое меню
     hotkeyReleased = Signal()  # noqa: N815
@@ -326,6 +326,7 @@ class Backend(QObject):
         self._whats_new_since = ""
         self._install_error = ""
         self._reminder_fired = ""  # слот напоминания, о котором уже напомнили: «2026-12-21 10:00»
+        self._window_hidden = False  # окно спрятано в трей: плашки в нём никто не видит
 
         for signal, slot in (
             (self._state_in, self._on_state),
@@ -668,6 +669,8 @@ class Backend(QObject):
         self.llmChanged.emit()  # модель могла скачаться
         if result == "ok":
             self.toast.emit("Итоги готовы и сохранены в файл транскрипта", "success")
+            if self._window_hidden:  # окно спрятано — плашку в нём никто не увидит, сообщаем в трей
+                self.trayNotice.emit("Итоги готовы", "Кратко, решения и задачи — во вкладке «Итоги».")
         elif message != "Отменено":
             self.toast.emit(message, "error")
 
@@ -1567,6 +1570,7 @@ class Backend(QObject):
     @safe_slot
     def setTrayMode(self, hidden: bool) -> None:  # noqa: N802
         """Окно спрятано в трей — на Mac это приложение строки меню без значка в Dock; окно показано — обычное."""
+        self._window_hidden = hidden
         if sys.platform == "darwin" and QGuiApplication.platformName() == "cocoa":
             mac_overlay.set_activation_policy(accessory=hidden)
 
@@ -1751,7 +1755,7 @@ class Backend(QObject):
             return
         text = (f"В {settings.reminder_time} встреча. Нажмите большую кнопку или горячую клавишу — "
                 "Говорилка начнёт писать разговор.")
-        self.reminderRequested.emit("Пора начать запись", text)
+        self.trayNotice.emit("Пора начать запись", text)
         self.toast.emit(text, "info")
 
     def _start_hotkey_timer(self) -> None:
