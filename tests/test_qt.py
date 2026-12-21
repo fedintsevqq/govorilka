@@ -77,6 +77,31 @@ def test_calendar_slot_saves_edits_and_deletes(backend):
     assert backend.calendarEvents == []
 
 
+def test_meeting_proposal_comes_once_and_only_with_a_visible_window(backend):
+    from datetime import datetime
+
+    from govorilka.transcript import Transcript, Utterance
+
+    seen: list[tuple[str, str]] = []
+    backend.meetingProposal.connect(lambda date_text, time_text, title: seen.append((date_text, time_text)))
+    backend._transcript = Transcript(datetime.now())
+    backend._transcript.add(Utterance("Я", 1.0, "Созвонимся 24 декабря 2030 года в 15:00", 3.0, "system"))
+    backend._maybe_propose_meeting()
+    assert seen == [("24.12.2030", "15:00")]
+    backend._maybe_propose_meeting()
+    assert len(seen) == 1  # одну и ту же встречу дважды не предлагаем
+    backend._meeting_proposed = ""
+    backend._window_hidden = True  # окно спрятано — в трей лезть с предложением не будем
+    backend._maybe_propose_meeting()
+    assert len(seen) == 1
+    backend._window_hidden = False
+    backend._meeting_proposed = ""
+    backend._transcript = Transcript(datetime.now())  # другой разговор — без дат и времён
+    backend._transcript.add(Utterance("Я", 5.0, "Просто поболтать", 6.0, "system"))
+    backend._maybe_propose_meeting()
+    assert len(seen) == 1  # без даты и времени — не о чём спрашивать
+
+
 def test_calendar_slot_explains_mistakes_in_russian(backend):
     assert "Не разобрал дату" in backend.saveEvent(
         {"title": "x", "date": "послезавтра", "startTime": "10:00", "endTime": "11:00"}

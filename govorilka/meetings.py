@@ -1,0 +1,108 @@
+"""Разговор о встрече: в репликах нашли дату и время — предлагаем создать встречу в календаре."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import date
+from typing import Iterable
+
+from govorilka import textclean
+
+_MONTHS = {
+    "января": 1, "февраля": 2, "марта": 3, "апреля": 4, "мая": 5, "июня": 6,
+    "июля": 7, "августа": 8, "сентября": 9, "октября": 10, "ноября": 11, "декабря": 12,
+}
+# «24 декабря»: день и месяц словом — как их произносят в разговоре
+_WORD_DATE_RE = re.compile(r"\b(\d{1,2})\s+(" + "|".join(_MONTHS) + r")\b", re.IGNORECASE)
+# «24.12.2026» и «24.12»: цифрами; «в 15.30» датой не считаем — перед ними предлог «в»
+_NUM_DATE_RE = re.compile(r"(?<![\d.])(?<!в )(\d{1,2})\.(\d{1,2})(?:\.(20\d{2}))?(?![\d.])")
+_TIME_RE = re.compile(r"\b(\d{1,2}):(\d{2})\b")
+_DOT_TIME_RE = re.compile(r"(?:^|[\s,])в\s+(\d{1,2})\.(\d{2})(?!\d)")
+_HOURS_RE = re.compile(r"(?:^|[\s,])в\s+(\d{1,2})\s+час(?:ов|а)?\b", re.IGNORECASE)
+_YEAR_RE = re.compile(r"\b(20\d{2})\b")
+
+
+@dataclass
+class MeetingHint:
+    date: str  # «24.12.2026»
+    time: str  # «15:00»
+    text: str  # фраза, в которой названы дата и время — из неё делаем заголовок встречи
+
+
+def _year_for(month: int, day: int, today: date, explicit: int | None) -> int:
+    if explicit is not None:
+        return explicit
+    # дата ещё впереди — этот год, уже прошла — следующий («5 января» в декабре)
+    return today.year + ((month, day) < (today.month, today.day))
+
+
+def _blank(text: str, spans: list[tuple[int, int]]) -> str:
+    """Совпавшие куски убираем из текста пробелами: одна и та же «24.12» не должна быть и датой, и временем."""
+    chars = list(text)
+    for start, end in spans:
+        chars[start:end] = " " * (end - start)
+    return "".join(chars)
+
+
+def _find_date(prepared: str, today: date) -> tuple[str, list[tuple[int, int]]] | None:
+    """Дата в строке: сначала «24 декабря», потом «24.12.2026» и «24.12». Возвращает «дд.мм.гггг» и занятые места."""
+    match = _WORD_DATE_RE.search(prepared)
+    if match:
+        day, month = int(match.group(1)), _MONTHS[match.group(2).lower()]
+        year = _year_for(month, day, today, int(_YEAR_RE.search(prepared).group(1)) if _YEAR_RE.search(prepared) else None)
+        try:
+            date(year, month, day)  # «31 февраля» — не бывает, такую строку пропускаем
+        except ValueError:
+            return None
+        return f"{day:02d}.{month:02d}.{year}", [match.span()]
+    for match in _NUM_DATE_RE.finditer(prepared):
+        day, month = int(match.group(1)), int(match.group(2))
+        if not (1 <= month <= 12 and 1 <= day <= 31):
+            continue  # «15.30» — это время, а не день с месяцем
+        year = _year_for(month, day, today, int(match.group(3)) if match.group(3) else None)
+        try:
+            date(year, month, day)
+        except ValueError:
+            continue
+        return f"{day:02d}.{month:02d}.{year}", [match.span()]
+    return None
+
+
+def _find_time(prepared: str) -> str | None:
+    """Время в строке: «15:00», «в 15.30» или «в 15 часов». Неверные значения — не время."""
+    match = _TIME_RE.search(prepared)
+    if match and int(match.group(1)) <= 23 and int(match.group(2)) <= 59:
+        return f"{int(match.group(1)):02d}:{int(match.group(2)):02d}"
+    match = _DOT_TIME_RE.search(prepared)
+    if match and int(match.group(1)) <= 23 and int(match.group(2)) <= 59:
+        return f"{int(match.group(1)):02d}:{int(match.group(2)):02d}"
+    match = _HOURS_RE.search(prepared)
+    if match and int(match.group(1)) <= 23:
+        return f"{int(match.group(1)):02d}:00"
+    return None
+
+
+def hint_from_line(line: str, today: date | None = None) -> MeetingHint | None:
+    """Одна реплика: есть и дата, и время — значит, речь о встрече. Иначе None."""
+    today = today or date.today()
+    prepared = textclean.dates(line.strip())  # «двадцать четвёртое декабря» → «24 декабря”
+    found = _find_date(prepared, today)
+    if found is None:
+        return None
+    day_text, date_spans = found
+    time_text = _find_time(_blank(prepared, date_spans))
+    if time_text is None:
+        return None
+    title = " ".join(line.split())[:100]
+    return MeetingHint(date=day_text, time=time_text, text=title)
+
+
+def find_meeting(lines: Iterable[str], today: date | None = None) -> MeetingHint | None:
+    """Последняя фраза с датой и временем: о встрече, решённой в конце разговора, и говорили."""
+    today = today or date.today()
+    for line in reversed(list(lines)):
+        hint = hint_from_line(line, today)
+        if hint is not None:
+            return hint
+    return None

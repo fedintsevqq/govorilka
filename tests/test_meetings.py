@@ -1,0 +1,65 @@
+"""Встреча из разговора: дата и время в репликах находятся, мусор — нет."""
+
+from datetime import date
+
+from govorilka.meetings import find_meeting, hint_from_line
+
+TODAY = date(2026, 12, 19)
+
+
+def test_date_and_time_in_one_line_make_a_hint():
+    hint = hint_from_line("Давайте созвонимся 24 декабря в 15:00", TODAY)
+    assert hint is not None
+    assert hint.date == "24.12.2026"  # год впереди — текущий
+    assert hint.time == "15:00"
+    assert "24 декабря" in hint.text
+
+
+def test_spoken_date_is_understood_too():
+    hint = hint_from_line("Встречаемся в двадцать четвёртое декабря в 15:00", TODAY)
+    assert hint is not None and hint.date == "24.12.2026"
+
+
+def test_date_already_past_moves_to_next_year():
+    hint = hint_from_line("Собираемся 5 января в 10:00", TODAY)  # 5 января после 19 декабря — в следующем году
+    assert hint is not None and hint.date == "05.01.2027"
+
+
+def test_explicit_year_in_line_wins():
+    hint = hint_from_line("Созвон 3 марта 2027 года в 11:30", TODAY)
+    assert hint is not None and hint.date == "03.03.2027" and hint.time == "11:30"
+
+
+def test_numeric_date_and_hours_forms():
+    assert hint_from_line("Созвон 24.12.2026 в 15:00", TODAY).date == "24.12.2026"
+    assert hint_from_line("Созвон 24.12 в 15:00", TODAY).date == "24.12.2026"
+    hint = hint_from_line("Созвон 24.12 в 15 часов", TODAY)
+    assert hint is not None and hint.time == "15:00"
+    hint = hint_from_line("Созвон 24.12 в 15.30", TODAY)
+    assert hint is not None and hint.time == "15:30"
+
+
+def test_time_is_not_taken_from_a_date():
+    # «24.12.2026» не должен разобраться как время 12:20
+    assert hint_from_line("Созвон 24.12.2026", TODAY) is None
+    assert hint_from_line("Созвон 24.12", TODAY) is None  # дата есть, времени нет
+    assert hint_from_line("Созвон в 15:00", TODAY) is None  # время есть, даты нет
+
+
+def test_impossible_dates_and_times_are_ignored():
+    assert hint_from_line("Созвон 31 февраля в 15:00", TODAY) is None
+    assert hint_from_line("Созвон 24 декабря в 25:00", TODAY) is None
+
+
+def test_find_meeting_takes_the_last_mention():
+    lines = [
+        "Сначала думали о встрече 20 декабря в 10:00",
+        "Нет, лучше 24 декабря в 15:00",
+        "Тогда переносим обед",
+    ]
+    hint = find_meeting(lines, TODAY)
+    assert hint is not None and hint.date == "24.12.2026" and hint.time == "15:00"
+
+
+def test_no_hint_without_both_parts():
+    assert find_meeting(["Привет", "Как дела?", "До завтра"], TODAY) is None

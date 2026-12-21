@@ -729,6 +729,12 @@ ApplicationWindow {
     PermissionSheet { id: permissionSheet }
     RenameSheet { id: renameSheet }
     MarkSheet { id: markSheet }
+    EventSheet { id: eventSheet }
+    // из разговора предложили встречу (дата, время, фраза) — открываем окно с уже подставленными полями
+    Connections {
+        target: backend
+        function onMeetingProposal(dateText, timeText, title) { eventSheet.askProposal(dateText, timeText, title) }
+    }
     SpeechSheet { id: speechSheet }
 
     Onboarding { id: tour }

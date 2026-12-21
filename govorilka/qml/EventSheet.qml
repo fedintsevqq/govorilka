@@ -38,6 +38,21 @@ Popup {
         open()
     }
 
+    // Из разговора: речь шла о встрече — подставляем дату и время, человек правит и сохраняет
+    function askProposal(dateStr, timeStr, title) {
+        ev = null
+        errorLabel.text = ""
+        titleField.text = title
+        dateField.text = dateStr
+        startField.text = timeStr
+        var parts = timeStr.split(":")
+        var endTotal = parseInt(parts[0], 10) * 60 + parseInt(parts[1], 10) + 60  // встреча — на час
+        endField.text = ("0" + (Math.floor(endTotal / 60) % 24)).slice(-2) + ":" + ("0" + (endTotal % 60)).slice(-2)
+        placeField.text = ""
+        notesField.text = ""
+        open()
+    }
+
     function panelFmtDate(d) {
         return ("0" + d.getDate()).slice(-2) + "." + ("0" + (d.getMonth() + 1)).slice(-2) + "." + d.getFullYear()
     }

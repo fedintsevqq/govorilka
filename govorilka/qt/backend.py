@@ -46,6 +46,7 @@ from govorilka.pipeline import TextEvent
 from govorilka import ai, asr_models, assistant, features, installer, model_catalog, permissions, secrets_store, updates, version
 from govorilka import models as model_files  # имя models занято свойством со списком моделей
 from govorilka import summary
+from govorilka import meetings
 from govorilka.eventcal import CalendarStore, parse_fields
 from govorilka.qt import autopaste, capture_guard, mac_overlay
 from govorilka.qt.foreground import allow_foreground_handoff, bring_to_front
@@ -329,6 +330,7 @@ class Backend(QObject):
         self._reminder_fired = ""  # слот напоминания, о котором уже напомнили: «2026-12-21 10:00»
         self._window_hidden = False  # окно спрятано в трей: плашки в нём никто не видит
         self._calendar = CalendarStore(DATA_DIR / "calendar.json")
+        self._meeting_proposed = ""  # какую встречу уже предлагали: «24.12.2026 15:00»
 
         for signal, slot in (
             (self._state_in, self._on_state),
@@ -673,6 +675,7 @@ class Backend(QObject):
             self.toast.emit("Итоги готовы и сохранены в файл транскрипта", "success")
             if self._window_hidden:  # окно спрятано — плашку в нём никто не увидит, сообщаем в трей
                 self.trayNotice.emit("Итоги готовы", "Кратко, решения и задачи — во вкладке «Итоги».")
+            self._maybe_propose_meeting()
         elif message != "Отменено":
             self.toast.emit(message, "error")
 
@@ -1121,6 +1124,8 @@ class Backend(QObject):
         if self.controller.state == AppState.STARTING:
             self.toast.emit("Подождите, запись запускается: при первом запуске загружается модель", "info")
             return
+        if self.controller.state == AppState.IDLE:
+            self._meeting_proposed = ""  # новая запись — о встрече спросим заново
         self.controller.toggle_recording(title)
 
     @Slot(str)
@@ -1128,6 +1133,7 @@ class Backend(QObject):
     def startRecording(self, title: str = "") -> None:  # noqa: N802
         """Только начать (не переключать): кнопка «Начать запись» не должна останавливать уже идущую."""
         if self.controller.state == AppState.IDLE:
+            self._meeting_proposed = ""
             self.controller.start_recording(title)
 
     @Slot()
@@ -1142,6 +1148,8 @@ class Backend(QObject):
     @safe_slot
     def stopRecording(self) -> None:  # noqa: N802
         self.controller.stop_recording()
+        # реплики дописываются ещё пару секунд после стопа — вот ими и проверяем, не шла ли речь о встрече
+        QTimer.singleShot(2500, self._maybe_propose_meeting)
 
     @Slot()
     @safe_slot
@@ -1229,6 +1237,20 @@ class Backend(QObject):
             self.toast.emit("Транскрипта пока нет", "info")
 
     calendarChanged = Signal()
+    meetingProposal = Signal(str, str, str)  # дата, время, фраза — QML открывает окно встречи
+
+    def _maybe_propose_meeting(self) -> None:
+        """В репликах названы дата и время — предложим создать встречу. Один раз на встречу, окно должно быть на виду."""
+        if self._window_hidden or self._transcript is None:
+            return
+        hint = meetings.find_meeting(utterance.text for utterance in self._transcript.utterances)
+        if hint is None:
+            return
+        key = f"{hint.date} {hint.time}"
+        if key == self._meeting_proposed:
+            return
+        self._meeting_proposed = key
+        self.meetingProposal.emit(hint.date, hint.time, hint.text)
 
     @Property("QVariantList", notify=calendarChanged)
     def calendarEvents(self) -> list:  # noqa: N802
