@@ -201,7 +201,7 @@ def suggest(lines: Iterable[str]) -> list[tuple[str, str]]:
     for line in lines:
         for word in _WORDS.findall(line):
             low = norm(word)
-            if len(low) >= 4:
+            if len(low) >= 3:
                 counts[low] += 1
                 spellings.setdefault(low, Counter())[word] += 1
     from govorilka.names import known_name  # отложенный импорт: names → transcript → glossary
@@ -221,13 +221,16 @@ def suggest(lines: Iterable[str]) -> list[tuple[str, str]]:
             if not lexicon.distance_one(word, rare):
                 continue
             named, name_rare = known_name(word), known_name(rare)
-            if words.known(rare) and words.known(word):
-                continue  # два настоящих слова рядом — это не ошибка распознавания, а разные слова
+            if min(len(word), len(rare)) < 4 and not (named and not name_rare):
+                continue  # короткие пары без настоящего имени рядом — слишком много случайных совпадений
             if named and not name_rare:  # настоящее имя — истина в последней инстанции, даже если реже
-                # осечку рядом с именем ловим и по двум репликам: «марына» — не слово, «Марина» — имя
+                # осечку рядом с именем ловим и по двум репликам: «марына» — не слово, «Марина» — имя;
+                # «ана» при этом — слово словаря, но рядом с настоящим именем «Анна» это всё равно осечка
                 ok = rare_count + count >= (MIN_LEARN_COUNT if words.known(rare) else 2)
             elif name_rare and not named:
                 continue  # каноном должно быть имя, а не наоборот
+            elif words.known(rare) and words.known(word):
+                continue  # два настоящих слова рядом — это не ошибка распознавания, а разные слова
             else:
                 ok = count > rare_count and count >= MIN_LEARN_DOMINANT
             score = (count, word)

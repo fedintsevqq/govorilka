@@ -165,6 +165,16 @@ def test_colon_after_owner_is_a_separator():
     assert actions.extract("### Задачи\n- 10:30 созвон с командой\n")[0].owner == ""
 
 
+def test_bare_due_is_found_without_a_dash_between_text_and_date():
+    # срок в конце задачи без предлога и без тире: «созвониться в пятницу», «отчёт завтра»
+    assert actions._parse_line("Мария — созвониться в пятницу") == ("Мария", "созвониться", "в пятницу")
+    assert actions._parse_line("Иван — отправить отчёт к концу недели") == ("Иван", "отправить отчёт", "к концу недели")
+    assert actions._parse_line("Подготовить отчёт завтра") == ("", "Подготовить отчёт", "завтра")
+    assert actions._parse_line("Отправить смету 25 декабря") == ("", "Отправить смету", "25 декабря")
+    assert actions._parse_line("Сдать отчёт в конце мая") == ("", "Сдать отчёт", "в конце мая")
+    assert actions._parse_line("Позвонить клиенту послезавтра") == ("", "Позвонить клиенту", "послезавтра")
+
+
 def test_tasks_inside_code_fences_are_examples_not_tasks():
     # «- [ ]» внутри ```-блока итогов — пример кода: как задача он попадал в чек-лист,
     # а переключение отметки правило код вместо задачи
@@ -175,3 +185,17 @@ def test_tasks_inside_code_fences_are_examples_not_tasks():
     assert "- [ ] настоящая задача" in toggled
     assert "- [x] вторая задача" in toggled
     assert "- [ ] это код" in toggled  # код не тронут
+
+
+def test_nested_fence_inside_a_longer_fence_does_not_close_it():
+    # ограда из четырёх тиков: вложенные три тика — просто строка примера, блок ещё не закрыт
+    md = (
+        "## Задачи\n"
+        "````\n"
+        "- [ ] это тоже код\n"
+        "```\n"
+        "- [ ] код между оградами\n"
+        "````\n"
+        "- [ ] настоящая задача\n"
+    )
+    assert [item.text for item in actions.extract(md)] == ["настоящая задача"]

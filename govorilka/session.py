@@ -279,8 +279,12 @@ class Session:
             return
         utterance = Utterance(event.speaker, event.start, event.text, event.end, event.source, event.speaker,
                               marks=event.marks)
+        echoes: list[Utterance] = []  # старые реплики микрофона, оказавшиеся эхом этой фразы
         with self._lock:
-            if self._settings.echo_filter and self._drop_echo(utterance):
+            dropped = False
+            if self._settings.echo_filter:
+                dropped, echoes = self._drop_echo(utterance)
+            if dropped:
                 self._on_text(replace(event, kind="discard", text=""))
                 return
             self.transcript.add(utterance)
@@ -293,6 +297,9 @@ class Session:
                 if heard:
                     self._notify(f"Узнал по разговору: {', '.join(heard)}. Если ошибся — нажмите на имя в ленте")
             self.saver.save()
+        for old in echoes:
+            # лента и подсказки уже видели эту реплику: отзываем её явно, иначе в окне останется эхо
+            self._on_text(TextEvent(old.source, old.speaker, "discard", old.text, old.start, old.end))
         self._on_text(event)
 
     def _read_window_names(self) -> None:
@@ -339,21 +346,22 @@ class Session:
             if self.transcript.relabel(source, labels):
                 self.saver.save()
 
-    def _drop_echo(self, utterance: Utterance) -> bool:
-        """True — реплика микрофона оказалась эхом колонок и не нужна.
+    def _drop_echo(self, utterance: Utterance) -> tuple[bool, list[Utterance]]:
+        """(текущую отбросить, уже убранные старые): реплика микрофона оказалась эхом колонок.
 
         Финалы приходят из двух потоков в любом порядке, поэтому проверяем в обе стороны:
         новую фразу микрофона против собеседников и старые фразы микрофона против новой фразы собеседника.
+        Старые эхи возвращаем: их оператор уже показал, и отзыв нужен отдельным discard-событием.
         """
         current = self.transcript.utterances
         others = [u for u in current if u.source == SOURCE_SYSTEM]
         if utterance.source == SOURCE_MIC:
-            return is_echo(utterance, others)
+            return is_echo(utterance, others), []
         others.append(utterance)
         echoes = [u for u in current if u.source == SOURCE_MIC and is_echo(u, others)]
         if echoes:
             self.transcript.remove(echoes)
-        return False
+        return False, echoes
 
     # ---------- пауза и отметки ----------
 

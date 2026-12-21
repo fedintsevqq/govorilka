@@ -18,8 +18,13 @@ _WORD_DATE_RE = re.compile(r"\b(\d{1,2})\s+(" + "|".join(_MONTHS) + r")\b", re.I
 # «24.12.2026» и «24.12»: цифрами; «в 15.30» датой не считаем — перед ними предлог «в» (в начале фразы — «В»)
 _NUM_DATE_RE = re.compile(r"(?<![\d.])(?<![вВ] )(\d{1,2})\.(\d{1,2})(?:\.(20\d{2}))?(?![\d.])")
 _TIME_RE = re.compile(r"\b(\d{1,2}):(\d{2})\b")
+_TIME_DAYPART_RE = re.compile(r"\b(\d{1,2}):(\d{2})\s+(утра|дня|вечера|ночи)\b", re.IGNORECASE)
 _DOT_TIME_RE = re.compile(r"(?:^|[\s,])в\s+(\d{1,2})\.(\d{2})(?!\d)", re.IGNORECASE)
 _HOURS_RE = re.compile(r"(?:^|[\s,])в\s+(\d{1,2})\s+час(?:ов|а)?(?:\s+(утра|дня|вечера|ночи))?\b", re.IGNORECASE)
+_HOURS_MINUTES_RE = re.compile(
+    r"(?:^|[\s,])в\s+(\d{1,2})\s+час(?:ов|а)?\s+(\d{1,2})\s+(?:минут(?:ы|у)?|минуту|минута)(?:\s+(утра|дня|вечера|ночи))?\b",
+    re.IGNORECASE,
+)
 _RELATIVE_DAY_RE = re.compile(r"\b(сегодня|завтра|послезавтра)\b", re.IGNORECASE)
 _RELATIVE_DAYS = {"сегодня": 0, "завтра": 1, "послезавтра": 2}
 _WEEKDAYS = {
@@ -114,7 +119,7 @@ def _find_date(prepared: str, today: date) -> tuple[str, list[tuple[int, int]]] 
 _DAYPART_HOURS_RE = re.compile(r"(?:^|[\s,])в\s+(\d{1,2})\s+(утра|дня|вечера|ночи)\b", re.IGNORECASE)
 # «без пятнадцати час» — пятнадцать минут до часа: цифрами или словом в родительном падеже
 _BEFORE_WORD_MINUTES = {
-    "пяти": 5, "десяти": 10, "пятнадцати": 15, "двадцати": 20, "двадцати пяти": 25,
+    "пяти": 5, "десяти": 10, "пятнадцати": 15, "четверти": 15, "двадцати": 20, "двадцати пяти": 25,
     "тридцати": 30, "тридцати пяти": 35, "сорока": 40, "сорока пяти": 45,
     "пятидесяти": 50, "пятидесяти пяти": 55,
 }
@@ -134,12 +139,21 @@ def _with_daypart(hour: int, part: str) -> int:
 
 def _numeric_time(text: str) -> str | None:
     """Время цифрами в строке: «15:00», «в 15.30», «в 15 часов», «в семь вечера» (уже цифрами)."""
+    for match in _TIME_DAYPART_RE.finditer(text):
+        hour, minute = int(match.group(1)), int(match.group(2))
+        if hour <= 23 and minute <= 59:
+            return f"{_with_daypart(hour, match.group(3).lower()):02d}:{minute:02d}"  # «3:15 дня» — 15:15
     for match in _TIME_RE.finditer(text):
         if int(match.group(1)) <= 23 and int(match.group(2)) <= 59:
             return f"{int(match.group(1)):02d}:{int(match.group(2)):02d}"
     for match in _DOT_TIME_RE.finditer(text):
         if int(match.group(1)) <= 23 and int(match.group(2)) <= 59:
             return f"{int(match.group(1)):02d}:{int(match.group(2)):02d}"
+    for match in _HOURS_MINUTES_RE.finditer(text):
+        hour, minute = int(match.group(1)), int(match.group(2))
+        if hour > 23 or minute > 59:
+            continue
+        return f"{_with_daypart(hour, (match.group(3) or '').lower()):02d}:{minute:02d}"  # «в 3 часа 15 минут дня»
     for match in _HOURS_RE.finditer(text):
         hour = int(match.group(1))
         if hour > 23:

@@ -171,6 +171,27 @@ def test_phrases_are_recognised_while_speaking_and_the_last_one_after_release():
     assert max(levels) > 0.1 and audio.capture.stopped.is_set()
 
 
+def test_one_failed_phrase_does_not_lose_the_rest_of_the_dictation():
+    # последняя фраза оборвалась на отпускании клавиши и модель на ней упала:
+    # уже распознанный текст всё равно должен дойти до вставки
+    class FlakyRecognizer(FakeRecognizer):
+        def transcribe(self, audio, skip_if_busy=False):
+            self.calls.append(len(audio))
+            if len(self.calls) == 2:
+                raise RuntimeError("модель споткнулась")
+            return f"фраза {len(self.calls)}."
+
+    engines = FakeEngines()
+    engines.recognizer = FlakyRecognizer()
+    audio = FakeAudio(speech_script(("silence", 0.5), ("speech", 1.5), ("silence", 1.2), ("speech", 1.0)))
+    dictation = Dictation(engines, audio)
+    dictation.start()
+    assert wait_for(lambda: len(engines.recognizer.calls) == 1)
+    time.sleep(0.4)
+    assert dictation.finish() == "фраза 1."
+    assert len(engines.recognizer.calls) == 2
+
+
 def test_silence_gives_empty_text():
     dictation = Dictation(FakeEngines(), FakeAudio(speech_script(("silence", 1.0))))
     dictation.start()

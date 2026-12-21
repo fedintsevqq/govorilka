@@ -113,10 +113,19 @@ class Dictation:
         try:
             for event in self._segmenter.flush():
                 self._submit(event.audio)
-            texts = [part.result() or "" for part in self._parts]
+            texts = [self._part_text(part) for part in self._parts]
         finally:  # ошибка распознавания не должна оставлять поток диктовки висеть до выхода из программы
             self._recognize.shutdown(wait=False, cancel_futures=True)
         return join_phrases(texts)
+
+    @staticmethod
+    def _part_text(part: Future[str | None]) -> str:
+        """Текст одной фразы. Упавшая фраза пропускается: остальные уже распознаны — терять их нельзя."""
+        try:
+            return part.result() or ""
+        except Exception:  # noqa: BLE001 — одна фраза не должна стоить всего текста диктовки
+            log.exception("Не распозналась фраза при завершении диктовки")
+            return ""
 
     def cancel(self) -> None:
         self._close()

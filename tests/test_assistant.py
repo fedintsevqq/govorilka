@@ -25,6 +25,14 @@ from govorilka import assistant
     # просьба и разёрнутый вопрос в середине фразы — тоже вопрос
     ("По поводу сметы подскажите, пожалуйста, итог", True),
     ("Хочу узнать, когда дедлайн.", True),
+    ("Который час", True),
+    ("Можно ли перенести встречу", True),
+    ("Нельзя ли перенести встречу", True),
+    ("Возможно ли это сделать сегодня", True),
+    ("Следует ли нам торопиться", True),
+    ("Стоит ли брать этот проект", True),
+    ("А если мы перенесём на пятницу", True),
+    ("Давай обсудим сроки", True),
     ("Вы не могли бы уточнить сроки", True),
     ("Что значит ретеншн", True),
     # обычные фразы вопросом не считаем
@@ -88,6 +96,17 @@ def test_assistant_answers_questions_from_the_other_side_only(sse_server):
     helper.stop()
     assert ("question", "Когда релиз?") in events and ("done", "Срок — пятница.") in events
     assert not any(k == "question" and t == "Как дела у команды?" for k, t in events)
+
+
+def test_retract_removes_a_line_from_the_context():
+    # реплика-эхо сначала попала в контекст как своя, потом её убрали из транскрипта —
+    # из разговора подсказок она тоже должна исчезнуть
+    helper = assistant.CallAssistant(lambda _cancelled: assistant.ChatEndpoint("http://127.0.0.1:1/v1", "m"), "",
+                                     lambda _kind, _text: None)
+    helper.feed("Я", "Когда релиз?", from_other=False)
+    helper.feed("Собеседник 1", "В пятницу.", from_other=True)
+    helper.retract("Я", "Когда релиз?")
+    assert list(helper._context) == ["Собеседник 1: В пятницу."]
 
 
 def test_profile_and_context_reach_the_model():

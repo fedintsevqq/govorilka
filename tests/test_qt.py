@@ -2222,3 +2222,16 @@ def test_safe_slot_os_error_toast_is_russian(backend, monkeypatch):
     backend.toast.connect(lambda text, kind: errors.append(text) if kind == "error" else None)
     backend.applySettings({}, False)
     assert errors and "Permission denied" not in errors[-1]
+
+
+def test_safe_slot_other_errors_toast_is_russian_too(backend, monkeypatch):
+    # не-OSError раньше показывал сырой {exc} из библиотеки пользователю; теперь детали — только в журнал.
+    # Наши ValueError с русским объяснением («Не разобрал дату…») при этом не прячем.
+    def exploded(settings, autostart_on=None):
+        raise RuntimeError("keyring backend exploded token=secret")
+
+    monkeypatch.setattr(backend.controller, "update_settings", exploded)
+    errors = []
+    backend.toast.connect(lambda text, kind: errors.append(text) if kind == "error" else None)
+    backend.applySettings({}, False)
+    assert errors and "exploded" not in errors[-1] and "secret" not in errors[-1]

@@ -119,6 +119,13 @@ def test_noon_midnight_and_hour_of_day():
     assert hint_from_line("24 декабря без пятнадцати час", TODAY).time == "12:45"
 
 
+def test_colon_time_with_a_daypart_and_minutes_words():
+    # «3:15 дня» — это 15:15, а не 03:15; минуты словами после «часа» тоже часть времени
+    assert hint_from_line("Встреча в пятницу в 3:15 дня", TODAY).time == "15:15"
+    assert hint_from_line("Встреча в пятницу в 3 часа 15 минут дня", TODAY).time == "15:15"
+    assert hint_from_line("Встреча во вторник без четверти час", TODAY).time == "12:45"
+
+
 def test_weekday_words_make_a_date():
     # TODAY — суббота 19.12.2026: ближайший названный день недели, сегодня — если назван сегодня
     assert hint_from_line("Созвон в понедельник в 10:00", TODAY).date == "21.12.2026"

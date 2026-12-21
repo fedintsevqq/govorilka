@@ -60,6 +60,16 @@ def refine_transcript(
             label = f"{base} {cluster + 1}"
             label_for[(source, sample.key)] = label
             centroids[label] = means[cluster]
+        # Короткие фразы в кластеры не входят, но отпечаток у них есть (diarizer.short) и подпись по ходу
+        # записи выдана ближайшим голосом. Переносим её на новый номер через ту же подпись длинных фраз:
+        # иначе короткая реплика уезжала к предыдущему говорящему, даже если голос её был другим.
+        counts = Counter((s.label, label_for[(source, s.key)]) for s in samples if s.label)
+        refined_for_online: dict[int, str] = {}
+        for (online, label), _count in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0][0], kv[0][1])):
+            refined_for_online.setdefault(online, label)
+        for sample in diarizer.short:
+            if (mapped := refined_for_online.get(sample.label)) is not None:
+                label_for[(source, sample.key)] = mapped
     if not label_for:
         return RefineResult(0, 0, [])
 

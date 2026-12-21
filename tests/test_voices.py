@@ -164,6 +164,24 @@ def test_refine_merges_a_person_who_got_two_numbers_and_renumbers_by_appearance(
     assert result.speakers == 2 and result.changed == 1  # поменялась подпись у одной реплики
 
 
+def test_refine_keeps_the_online_label_of_a_short_phrase_with_an_embedding():
+    a, b = base_voices(2)
+    layout = [
+        (0, "system", "длинная A", 0),
+        (10, "system", "длинная B", 1),
+        (20, "system", "короткая A", None),
+        (30, "system", "ещё длинная A", 0),
+    ]
+    transcript, diarizer = make_call(layout, [a, b], online_labels=[1, 2, 1])
+    # короткая реплика на ходу всё же получила отпечаток и подпись «Собеседник 1» (diarizer.short);
+    # уточнение не должно переподписывать её в предыдущего говорящего B
+    diarizer.short.append(Sample(20.0, noisy(a), 0.5, 1))
+    refine_transcript(transcript, {"system": diarizer}, {"system": "Собеседник"})
+    by_text = {u.text: u for u in transcript.utterances}
+    assert by_text["Короткая A"].speaker == "Собеседник 1"
+    assert by_text["Длинная B"].speaker == "Собеседник 2"
+
+
 def test_refine_leaves_microphone_marks_and_notes_alone_and_short_replies_follow_the_previous_speaker():
     a, b = base_voices(2)
     layout = [

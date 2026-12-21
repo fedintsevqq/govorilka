@@ -488,8 +488,12 @@ class Controller:
     def _on_session_text(self, event: TextEvent) -> None:
         self.listener.on_text(event)
         helper = self._assistant
-        if helper is not None and event.kind == "final":
+        if helper is None:
+            return
+        if event.kind == "final":
             helper.feed(event.speaker, event.text, from_other=event.source == SOURCE_SYSTEM)
+        elif event.kind == "discard" and event.text:
+            helper.retract(event.speaker, event.text)  # эхо, убранное задним числом из транскрипта
 
     def _start_assistant(self) -> None:
         settings = self.settings

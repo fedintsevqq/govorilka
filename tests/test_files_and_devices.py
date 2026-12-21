@@ -153,6 +153,30 @@ def test_only_the_dead_source_is_reopened(session):
     assert "пропало" in notices[-1]
 
 
+def test_late_system_phrase_retracts_the_mic_echo_it_explains(monkeypatch, tmp_path):
+    # микрофон услышал колонки раньше, чем их фраза дошла из системного источника:
+    # поздняя реплика собеседника отзывает уже показанную реплику-эхо отдельным discard-событием
+    from govorilka.pipeline import TextEvent
+
+    monkeypatch.setattr(session_module, "AudioSystem", FakeAudio)
+    FakeAudio.signature = ("out-1", "in-1")
+    FakeAudio.opened = []
+    engines = type("E", (), {"recognizer": None, "vad": type("V", (), {"detector": lambda self: FakeDetector()})(),
+                             "speakers": type("S", (), {"embed": lambda self, a: a})()})()
+    events = []
+    s = session_module.Session(
+        Settings(transcripts_dir=str(tmp_path)), engines, "t", events.append, lambda *a: None
+    )
+    echo_text = "собака лает громко сегодня"
+    s._handle_text(TextEvent("mic", "Я", "final", echo_text, 0.0, 2.0))
+    s._handle_text(TextEvent("system", "Собеседник 1", "final", echo_text, 0.5, 2.5))
+    assert [u.source for u in s.transcript.utterances] == ["system"]
+    kinds = [(e.kind, e.text) for e in events]
+    assert kinds[0] == ("final", echo_text)
+    assert any(kind == "discard" and text.casefold() == echo_text for kind, text in kinds)
+    assert kinds[-1] == ("final", echo_text)  # discard эха приходит раньше самой фразы собеседника
+
+
 def test_nothing_happens_when_devices_are_the_same(session):
     s, notices = session
     s._check_devices()

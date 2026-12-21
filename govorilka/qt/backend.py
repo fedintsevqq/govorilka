@@ -83,9 +83,17 @@ def safe_slot(func):  # noqa: ANN001, ANN201
             self.toast.emit("Не получилось выполнить действие: проверьте место на диске и права на папку. "
                             "Подробности — в журнале govorilka.log", "error")
             return False if func.__annotations__.get("return") is bool else None
-        except Exception as exc:  # noqa: BLE001
+        except ValueError as exc:  # noqa: BLE001 — наши проверки («Не разобрал дату…») написаны по-русски для человека
             log.exception("Ошибка в действии %s", func.__name__)
-            self.toast.emit(f"Не получилось: {exc}", "error")
+            detail = str(exc).strip()
+            if detail and re.search(r"[а-яё]", detail, re.IGNORECASE):
+                self.toast.emit(f"Не получилось: {detail}", "error")
+            else:  # английский текст библиотеки в тост не показываем: только в журнал
+                self.toast.emit("Не получилось выполнить действие. Подробности — в журнале govorilka.log", "error")
+            return False if func.__annotations__.get("return") is bool else None
+        except Exception:  # noqa: BLE001 — сырой текст исключения человеку не показываем: только в журнал
+            log.exception("Ошибка в действии %s", func.__name__)
+            self.toast.emit("Не получилось выполнить действие. Подробности — в журнале govorilka.log", "error")
             return False if func.__annotations__.get("return") is bool else None
 
     return wrapper

@@ -61,6 +61,14 @@ _WHEN = re.compile(
     re.IGNORECASE,
 )
 
+# тот же срок в хвосте строки без начального якоря: «созвониться в пятницу», «отчёт завтра»
+_WHEN_TAIL = re.compile(rf"(?:^|\s)({_WHEN.pattern[1:-1]})(?=\s*[,.]?\s*$)", re.IGNORECASE)
+
+
+def _trailing_when(text: str) -> "re.Match[str] | None":
+    return _WHEN_TAIL.search(text)
+
+
 # часть строки похожа на имя исполнителя: «Я», «Иван», «Мария Петрова», «кто-то». Не больше двух слов:
 # три слова с заглавных — скорее всего начало фразы («Сдать Отчёт Ивану»), а не имя
 _OWNER = re.compile(
@@ -112,6 +120,11 @@ def _parse_line(text: str) -> tuple[str, str, str]:
             if head:
                 return parts[0], head, parts[1][match.start() :].strip(" ,.")  # «Иван — подготовить стенды до пятницы»
             return parts[0], "", parts[1]  # «Иван — до пятницы»: срока без текста задачи не бывает
+        when = _trailing_when(parts[1])
+        if when and when.start() > 0:
+            head = parts[1][: when.start()].strip(" ,—–-")
+            if head:
+                return parts[0], head, when.group(1).strip(" ,.")  # «Мария — созвониться в пятницу»
         return parts[0], parts[1], ""
     due = ""
     body = text.strip()
@@ -123,16 +136,25 @@ def _parse_line(text: str) -> tuple[str, str, str]:
         head, tail = body[: match.start()].rstrip(" ,—–-"), body[match.start():].strip(" ,.")
         if head:
             return "", head, tail
+    when = _trailing_when(body)
+    if when and when.start() > 0:
+        head = body[: when.start()].strip(" ,—–-")
+        if head:
+            return "", head, when.group(1).strip(" ,.")  # «Подготовить отчёт завтра»
     return "", body, ""
 
 
 def _fence_marker(line: str) -> str | None:
-    """Маркер ограды ```-блока («```» или «~~~» в начале строки), если строка его открывает/закрывает."""
+    """Маркер ограды блока кода (серия тиков или тильд в начале строки) с её длиной.
+
+    Длина важна: ограда из четырёх тиков закрывается только четырьмя и больше, вложенные
+    три тика внутри неё — просто строка примера (правило CommonMark), а не конец блока.
+    """
     stripped = line.strip()
-    for marker in ("```", "~~~"):
-        if stripped.startswith(marker):
-            return marker
-    return None
+    if not stripped or stripped[0] not in ("`", "~"):
+        return None
+    marker = stripped[0] * (len(stripped) - len(stripped.lstrip(stripped[0])))
+    return marker if len(marker) >= 3 else None
 
 
 def extract(summary: str) -> list[ActionItem]:
@@ -142,10 +164,12 @@ def extract(summary: str) -> list[ActionItem]:
     fence: str | None = None
     for number, line in enumerate(summary.splitlines()):
         marker = _fence_marker(line)
-        if marker:
-            fence = None if fence == marker else marker
-            continue  # внутри ```-блока «- [ ]» — пример кода, а не задача рабочего созвона
         if fence:
+            if marker and marker[0] == fence[0] and len(marker) >= len(fence):
+                fence = None  # закрыла ограда той же длины или длиннее; вложенная короче — строка примера
+            continue  # внутри ```-блока «- [ ]» — пример кода, а не задача рабочего созвона
+        if marker:
+            fence = marker
             continue
         heading = _HEADING.match(line)
         if heading:

@@ -52,6 +52,12 @@ def test_suggest_prefers_a_real_name_when_counts_are_equal():
     assert glossary.suggest(lines) == [("марына", "Марина")]
 
 
+def test_suggest_finds_a_short_name_misspelling_next_to_the_real_name():
+    # «Ана» — всего три буквы и раньше пропускалась: рядом с настоящим именем это осечка, а не слово
+    lines = ["Ана пришла", "Анна ушла", "Ана сказала", "Анна пришла"]
+    assert glossary.suggest(lines) == [("ана", "Анна")]
+
+
 def test_suggest_ignores_word_forms_and_rare_pairs():
     # «теста»/«тесте» — формы одного слова, стеммер их не трогает
     assert glossary.suggest(["теста было два", "тесте сказали", "тесты упали", "теста хватит"]) == []

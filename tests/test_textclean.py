@@ -51,6 +51,14 @@ def test_mixed_fractions_become_one_number():
     assert textclean.numbers("два целых стакана") == "2 целых стакана"
 
 
+def test_standalone_fractions_and_oblique_number_cases_become_digits():
+    assert textclean.numbers("пять десятых") == "0,5"
+    assert textclean.numbers("три сотых") == "0,03"
+    assert textclean.numbers("от двух до пяти") == "от 2 до 5"
+    assert textclean.numbers("к двум часам") == "к 2 часам"
+    assert textclean.numbers("полутора часов") == "1,5 часов"
+
+
 def test_dates_become_numeric():
     assert textclean.dates("встреча двадцать третье марта") == "встреча 23 марта"
     assert textclean.dates("созвон третье марта") == "созвон 3 марта"
