@@ -41,6 +41,16 @@ CI на Linux, Mac и Windows ([tests.yml](../.github/workflows/tests.yml)) — 
 - `Govorilka --selftest tests/fixtures/speech_ru.wav` — файл через весь путь (декодер, детектор речи, распознавание, голоса, эхоподавление), результат в `selftest.txt`;
 - `Govorilka --selftest-ui` — окна QML грузятся без ошибок и рисуют не пустоту, иконки на месте, результат в `selftest-ui.txt`.
 
+Замер точности для сайта и обзоров: рядом с каждой записью `.wav` положите `.txt` с правильной расшифровкой
+и запустите (модели должны быть скачаны):
+
+```bash
+.venv/bin/python tools/benchmark_accuracy.py папка-с-записями --model gigaam-v3-e2e-rnnt
+```
+
+Печатает CER и WER — долю символов и слов, которые пришлось поправить: чем меньше, тем точнее. Сравнивать
+модели имеет смысл на одном и том же наборе записей.
+
 Снимки интерфейса для проверки глазами: `python tools/shots.py <папка> [dark|light]`. Иконки пересобираются командой `python tools/make_icons.py` (нужен Pillow).
 
 Сборка `.exe`, `.dmg` и linux-бинарника (`.AppImage`, `.tar.gz` и `.deb`) идёт в GitHub Actions ([release.yml](../.github/workflows/release.yml)). Каждый push в `main` и каждый pull request собирает все версии и проверяет их на реальной модели (то же самое можно запустить вручную). Тег `v*` дополнительно публикует релиз:
