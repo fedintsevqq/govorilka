@@ -16,7 +16,7 @@ from PySide6.QtGui import QColor  # noqa: E402
 from govorilka.config import Settings  # noqa: E402
 from govorilka.controller import AppState, Controller  # noqa: E402
 from govorilka.pipeline import TextEvent  # noqa: E402
-from govorilka.qt.backend import Backend, map_to_settings, sector_for, settings_to_map, to_path  # noqa: E402
+from govorilka.qt.backend import HOTKEY_TICK_MS, Backend, map_to_settings, sector_for, settings_to_map, to_path  # noqa: E402
 from govorilka.qt.icons import ICONS, IconProvider, render, svg  # noqa: E402
 from govorilka.qt.models import ME, SpeakerColors, TranscriptModel, build_rows  # noqa: E402
 from govorilka.transcript import SOURCE_MARK, SOURCE_NOTE, Transcript, Utterance  # noqa: E402
@@ -50,6 +50,14 @@ def backend(qapp, tmp_path):
 
 def speech(who, start, text, source="system"):
     return Utterance(who, start, text, start + 2, source)
+
+
+def test_hotkey_timer_uses_only_apis_this_pyside6_has(backend):
+    # Ветка опроса клавиш исполняется на Mac: вызов несуществующего у PySide6 метода ронял запуск там же,
+    # где о нём нельзя было узнать (на серверах Linux ветка вообще не выполняется).
+    backend._start_hotkey_timer()
+    assert backend._hotkey_timer.isActive()
+    assert backend._hotkey_timer.interval() == HOTKEY_TICK_MS
 
 
 # ---------- иконки ----------

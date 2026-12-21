@@ -322,12 +322,7 @@ class Backend(QObject):
     def start(self) -> None:
         self.controller.start()
         if getattr(self.controller.hotkeys, "needs_ticks", False):
-            # Mac: горячую клавишу опрашиваем из главного потока — из фонового macOS прерывает программу.
-            # Таймер без запаса на «примерно»: зажатие длиной в четверть секунды видно всегда
-            self._hotkey_timer = _repeating(self, HOTKEY_TICK_MS, self._tick_hotkeys)
-            self._hotkey_timer.setTimerType(Qt.PreciseTimer)
-            self._hotkey_timer.setTimerTolerance(0)
-            self._hotkey_timer.start()
+            self._start_hotkey_timer()
         self._startup_notices = self.controller.startup_notices()
         if self.controller.check_signing_change():
             self._startup_notices.append(
@@ -1664,6 +1659,15 @@ class Backend(QObject):
 
     def _tick_hotkeys(self) -> None:
         self.controller.hotkeys.tick()
+
+    def _start_hotkey_timer(self) -> None:
+        # Mac: горячую клавишу опрашиваем из главного потока — из фонового macOS прерывает программу.
+        # Таймер без запаса на «примерно»: зажатие длиной в четверть секунды видно всегда.
+        # Отдельным методом, чтобы проверка интерфейса выполняла эти вызовы на любом сервере: ветка живёт
+        # только на Mac, и несуществующий у PySide6 метод ронял запуск прямо там, где проверить было нечем.
+        self._hotkey_timer = _repeating(self, HOTKEY_TICK_MS, self._tick_hotkeys)
+        self._hotkey_timer.setTimerType(Qt.PreciseTimer)
+        self._hotkey_timer.start()
 
     def _tick_capture(self) -> None:
         if "nocapture" in os.environ.get("GOVORILKA_LIVE_FLAGS", ""):  # поиск сбоя в CI: без опроса клавиш в настройках
