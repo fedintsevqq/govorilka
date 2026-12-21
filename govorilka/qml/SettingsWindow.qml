@@ -1013,6 +1013,21 @@ Window {
                     checked: win.draft.check_updates === true
                     onToggled: (v) => win.setValue("check_updates", v)
                 }
+                PillButton {
+                    text: "Сообщить о проблеме"
+                    iconName: "edit"
+                    tip: "Открыть форму на GitHub: версия и журнал подставятся сами, вы дописываете, что случилось"
+                    onClicked: backend.reportProblem()
+                }
+                Text {
+                    text: "В сообщение попадёт журнал: версия, система, последние записи. Текста разговоров в нём "
+                          + "нет, но есть пути и имя пользователя — просмотрите перед отправкой."
+                    font.pixelSize: 12
+                    color: Theme.textTertiary
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    lineHeight: 1.2
+                }
             }
 
             Section {

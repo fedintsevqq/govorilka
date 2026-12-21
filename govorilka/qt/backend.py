@@ -18,6 +18,7 @@ import time
 from datetime import datetime, timedelta
 from dataclasses import asdict, fields, replace
 from pathlib import Path
+from urllib.parse import urlencode
 
 import numpy as np
 from PySide6.QtCore import Property, QMimeData, QObject, Qt, QTimer, QUrl, Signal, Slot
@@ -25,7 +26,7 @@ from PySide6.QtGui import QCursor, QDesktopServices, QGuiApplication, QWindow
 
 from govorilka import actions, confidence, words
 from govorilka.audio_base import PermissionDeniedError
-from govorilka.config import CHOICES, MODELS_DIR, SAMPLE_RATE, SOURCE_MIC, SOURCE_SYSTEM, Settings
+from govorilka.config import CHOICES, DATA_DIR, MODELS_DIR, SAMPLE_RATE, SOURCE_MIC, SOURCE_SYSTEM, Settings
 from govorilka.controller import AppState, ClaudeResult, Controller, Listener
 from govorilka.engines import LOADING
 from govorilka.recognizer import Recognizer
@@ -174,6 +175,20 @@ def reminder_due(time_text: str, days: str, now: datetime, fired: str) -> bool:
     if not (timedelta(0) <= now - scheduled < timedelta(minutes=2)):
         return False
     return fired != f"{now.date()} {hour:02d}:{minute:02d}"
+
+
+def problem_report(log_path: Path, lines: int = 50) -> str:
+    """Отчёт для сообщения об ошибке: версия, система и хвост журнала. Текста разговоров в журнале нет,
+    но есть пути — об этом предупреждение стоит и в форме на GitHub."""
+    head = f"Говорилка {version.VERSION}, {sys.platform}"
+    try:
+        tail = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-lines:]
+    except OSError:
+        tail = ["(журнал прочитать не получился: он лежит в папке данных рядом с программой)"]
+    tail_text = "\n".join(tail)
+    if len(tail_text) > 2600:  # адрес страницы с формой ограничен: хвост держим свежим, старое отсекаем
+        tail_text = "… (середина хвоста обрезана)\n" + tail_text[-2600:]
+    return f"{head}\n\n{tail_text}"
 
 
 def sector_for(dx: float, dy: float, count: int, dead_zone: float) -> int:
@@ -1019,6 +1034,29 @@ class Backend(QObject):
     def openReleasePage(self) -> None:  # noqa: N802
         if self._update is not None:
             QDesktopServices.openUrl(QUrl(self._update.page_url))
+
+    @Slot()
+    @safe_slot
+    def reportProblem(self) -> None:  # noqa: N802
+        """Форма сообщения об ошибке на GitHub: версия и журнал подставляются сами, человек дописывает суть."""
+        report = problem_report(DATA_DIR / "govorilka.log")
+        params = urlencode({
+            "template": "bug.yml",
+            "version": version.VERSION,
+            "what-happened": "Что сделали:\n\nЧто ожидали:\n\nЧто получили:\n\n",
+            "log": report,
+        })
+        if QDesktopServices.openUrl(QUrl(f"https://github.com/fedintsevqq/govorilka/issues/new?{params}")):
+            self.toast.emit(
+                "Форма сообщения открыта на GitHub: журнал уже в поле «Журнал» — допишите, что случилось, и отправьте",
+                "info",
+            )
+        else:
+            QGuiApplication.clipboard().setText(report)
+            self.toast.emit(
+                "Страницу открыть не получилось. Отчёт скопирован в буфер обмена — вставьте его в обсуждения на GitHub",
+                "error",
+            )
 
     @Slot()
     @safe_slot

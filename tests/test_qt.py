@@ -52,6 +52,35 @@ def speech(who, start, text, source="system"):
     return Utterance(who, start, text, start + 2, source)
 
 
+def test_problem_report_carries_version_and_the_fresh_end_of_the_journal(tmp_path):
+    from govorilka.qt.backend import problem_report
+
+    log = tmp_path / "govorilka.log"
+    log.write_text("\n".join(f"строка {i}" for i in range(100)), encoding="utf-8")
+    report = problem_report(log, lines=5)
+    assert "Говорилка" in report and sys.platform in report
+    assert "строка 99" in report and "строка 94" not in report
+    missing = problem_report(tmp_path / "нет-такого.log")
+    assert "журнал" in missing
+
+
+def test_report_problem_opens_a_prefilled_form_and_falls_back_to_the_clipboard(backend, monkeypatch):
+    from PySide6.QtGui import QDesktopServices, QGuiApplication
+
+    opened: dict[str, str] = {}
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.update(url=url.toString()) or True)
+    toasts: list[tuple[str, str]] = []
+    backend.toast.connect(lambda text, kind: toasts.append((text, kind)))
+    backend.reportProblem()
+    assert "template=bug.yml" in opened["url"] and "govorilka" in opened["url"]
+    assert toasts and "Форма сообщения" in toasts[0][0]
+
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: False)
+    backend.reportProblem()
+    assert "Говорилка" in QGuiApplication.clipboard().text()
+    assert "не получилось" in toasts[-1][0]
+
+
 def test_reminder_fires_on_the_chosen_day_and_time_and_only_once():
     from govorilka.qt.backend import reminder_due
 
