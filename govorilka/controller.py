@@ -24,7 +24,7 @@ from govorilka.audio import AudioError
 from govorilka.audio_base import PermissionDeniedError
 from urllib.parse import quote
 
-from govorilka import ai, assistant, desktop_apps, features, glossary, models, search, secrets_store, summary, textclean, tts, updates, version, words
+from govorilka import ai, assistant, desktop_apps, docx_export, features, glossary, models, search, secrets_store, summary, textclean, tts, updates, version, words
 from govorilka.claude_bridge import ClaudeNotFoundError, build_prompt, open_in_claude
 from govorilka.dictation import Dictation, SpeechGate
 from govorilka.config import FROZEN, DATA_DIR, SOURCE_SYSTEM, SPEAKER_FILE, SPEAKER_OTHERS, Settings, load_settings, save_settings
@@ -763,6 +763,9 @@ class Controller:
     def save_as(self, target: Path) -> str:
         if not self.transcript or not self.transcript.utterances:
             raise ValueError("Пока нечего сохранять")
+        if target.suffix.lower() == ".docx":  # Word: zip с XML внутри, обычной записью текста тут не обойтись
+            docx_export.write(target, self.transcript.to_markdown())
+            return f"Сохранено: {target}"
         text = self.transcript.to_plain_text() if target.suffix.lower() == ".txt" else self.transcript.to_markdown()
         write_atomic(target, text)
         return f"Сохранено: {target}"

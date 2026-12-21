@@ -223,6 +223,24 @@ def test_send_to_claude_without_cli_offers_the_prompt(app, tmp_path, monkeypatch
     assert not result.ok and str(c.last_file) in result.clipboard
 
 
+def test_save_as_word_makes_a_readable_document(app, tmp_path):
+    import zipfile
+    from xml.etree import ElementTree
+
+    from govorilka.transcript import Utterance
+
+    c, _ = app
+    c.transcript = Transcript(datetime(2026, 1, 1), "Планёрка")
+    c.transcript.add(Utterance("Я", 1.0, "Начинаем.", 2.0, "mic", "Я"))
+    target = tmp_path / "разговор.docx"
+    assert c.save_as(target).startswith("Сохранено")
+    with zipfile.ZipFile(target) as archive:
+        root = ElementTree.fromstring(archive.read("word/document.xml"))
+    text = "".join(root.itertext())
+    assert "Планёрка" in text and "Начинаем." in text
+    assert not (tmp_path / "разговор.docx.part").exists()  # временный файл после записи убран
+
+
 def test_save_as_without_text_refuses(app, tmp_path):
     c, _ = app
     with pytest.raises(ValueError):

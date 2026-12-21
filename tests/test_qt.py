@@ -52,6 +52,15 @@ def speech(who, start, text, source="system"):
     return Utterance(who, start, text, start + 2, source)
 
 
+def test_save_as_extension_follows_the_chosen_filter(backend, tmp_path, monkeypatch):
+    seen: list[Path] = []
+    monkeypatch.setattr(backend.controller, "save_as", lambda path: seen.append(path) or "Сохранено")
+    backend.saveAs(str(tmp_path / "разговор"), "Word (*.docx)")  # без точки в имени
+    backend.saveAs(str(tmp_path / "разговор.md"), "Word (*.docx)")  # диалог дописал .md, формат — Word
+    backend.saveAs(str(tmp_path / "разговор"), "Текст (*.txt)")
+    assert [path.suffix for path in seen] == [".docx", ".docx", ".txt"]
+
+
 def test_problem_report_carries_version_and_the_fresh_end_of_the_journal(tmp_path):
     from govorilka.qt.backend import problem_report
 

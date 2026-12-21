@@ -715,8 +715,9 @@ ApplicationWindow {
         title: "Сохранить транскрипт"
         fileMode: FileDialog.SaveFile
         defaultSuffix: "md"
-        nameFilters: ["Markdown (*.md)", "Текст (*.txt)"]
-        onAccepted: backend.saveAs(selectedFile)
+        nameFilters: ["Markdown (*.md)", "Текст (*.txt)", "Word (*.docx)"]
+        // расширение приводит программа к выбранному формату: «Word» без точки в имени — файл будет .docx
+        onAccepted: backend.saveAs(selectedFile, selectedNameFilter)
     }
 
     PermissionSheet { id: permissionSheet }

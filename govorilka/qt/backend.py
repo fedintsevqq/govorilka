@@ -1285,9 +1285,14 @@ class Backend(QObject):
 
     @Slot(str)
     @safe_slot
-    def saveAs(self, url: str) -> None:  # noqa: N802
+    @Slot(str, str)
+    def saveAs(self, url: str, name_filter: str = "") -> None:  # noqa: N802
         try:
-            self.toast.emit(self.controller.save_as(to_path(url)), "success")
+            path = to_path(url)
+            suffix = ".docx" if "docx" in name_filter else ".txt" if "*.txt" in name_filter else ".md"
+            if path.suffix.lower() != suffix:  # выбран формат — расширение ему и следует, даже если диалог дописал другое
+                path = path.with_suffix(suffix)
+            self.toast.emit(self.controller.save_as(path), "success")
         except (OSError, ValueError) as exc:
             self.toast.emit(f"Не сохранил: {exc}", "error")
 
