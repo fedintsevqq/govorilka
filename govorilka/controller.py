@@ -948,6 +948,14 @@ class Controller:
         folder = self.settings.claude_path
         folder.mkdir(parents=True, exist_ok=True)
         link = f"claude://code/new?q={quote(prompt, safe='')}&folder={quote(str(folder), safe='')}"
+        if len(link) > desktop_apps.MAX_LINK:  # Windows не открывает ссылки длиннее ~2000 знаков
+            # запрос (его правит человек в настройках) длиннее ссылки: открываем папку, текст оставляем в буфере
+            desktop_apps.open_link(f"claude://code/new?folder={quote(str(folder), safe='')}")
+            return ClaudeResult(
+                True,
+                "Открыл Claude Code: запрос длинный, поэтому он в буфере обмена — вставьте его (Ctrl+V или ⌘V) и нажмите Enter",
+                clipboard=prompt,
+            )
         desktop_apps.open_link(link)
         return ClaudeResult(
             True,

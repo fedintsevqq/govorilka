@@ -376,3 +376,20 @@ def test_mac_chat_input_is_the_widest_text_area_not_the_address_bar():
     assert pick_input([("логин", "AXTextField", 280.0, "Email")]) is None  # узкое поле на странице входа — не туда
     assert pick_input([("однострочное", "AXTextField", 640.0, "Ask anything")]) == "однострочное"
 
+
+
+def test_long_claude_code_prompt_goes_to_the_clipboard_instead_of_the_link(tmp_path, monkeypatch):
+    # Windows не открывает ссылки длиннее ~2000 знаков: длинный запрос из настроек уехал бы в никуда,
+    # а человек увидел бы «открыл» при пустом окне
+    from govorilka import desktop_apps
+
+    opened, _ = fake_apps(monkeypatch, {"claude"})
+    c, _ = make_controller(tmp_path, "claude_code", "DE")
+    c.settings = replace_settings(c.settings, claude_prompt="Подробно разбери разговор. " * 200)
+    c.last_file = tmp_path / "call.md"
+    c.last_file.write_text("# Созвон", encoding="utf-8")
+    result = c.send_to_ai()
+    assert result.ok and opened
+    assert len(opened[0]) <= desktop_apps.MAX_LINK
+    assert "q=" not in opened[0]  # запрос не в ссылке, а в буфере
+    assert "буфер" in result.message and "⌘V" in result.message

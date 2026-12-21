@@ -12,7 +12,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 # Строки транскрипта в Markdown (см. transcript.format_line)
-_UTTERANCE = re.compile(r"^\*\*\[(\d{1,2}:\d{2}(?::\d{2})?)\]\s+([^:*\n]+):\*\*\s*(.*)$")
+# имя говорящего может содержать двоеточие («Марина: менеджер») — поэтому группы не жадные до конца строки
+_UTTERANCE = re.compile(r"^\*\*\[(\d{1,2}:\d{2}(?::\d{2})?)\]\s+(.+?):\*\*\s*(.*)$")
 _MARK = re.compile(r"^\*\*\[(\d{1,2}:\d{2}(?::\d{2})?)\]\s+★\s*(.*?)\*\*$")
 _NOTE = re.compile(r"^_\[(\d{1,2}:\d{2}(?::\d{2})?)\]\s+(.*?)_$")
 _DATE = re.compile(r"^Дата:\s*(.+)$", re.MULTILINE)
