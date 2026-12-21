@@ -117,7 +117,8 @@ def availability_hint(country: str | None) -> str:
 
 def resolve(choice: str) -> str:
     """Неизвестное или устаревшее значение (например, прежнее «auto») — просто скопировать."""
-    return choice if choice in TARGETS else CLIPBOARD
+    key = choice.strip().lower()  # регистр и пробелы из ручной правки настроек не должны терять выбор
+    return key if key in TARGETS else CLIPBOARD
 
 
 def chat_text(template: str, markdown: str) -> str:

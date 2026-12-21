@@ -33,7 +33,11 @@ class EnergyDetector:
         self._noise = min_threshold / factor
 
     def is_speech(self, frame: np.ndarray) -> bool:
+        if frame.size == 0:
+            return False  # пустой кусок в начале потока: среднее по пустому — предупреждение в журнал
         rms = float(np.sqrt(np.mean(frame * frame)))
+        if not np.isfinite(rms):
+            return False  # NaN/Inf от битого драйвера не должны травить оценку шума навсегда
         speech = rms > max(self._min, self._noise * self._factor)
         if not speech:
             self._noise += (rms - self._noise) * self._adapt

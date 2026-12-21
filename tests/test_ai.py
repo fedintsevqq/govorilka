@@ -21,6 +21,8 @@ def test_default_is_copy_and_unknown_choices_fall_back_to_it():
     assert Settings().ai_target == ai.CLIPBOARD
     assert ai.resolve("gemini") == "gemini"
     assert ai.resolve("auto") == ai.CLIPBOARD  # прежнее значение по умолчанию
+    assert ai.resolve(" ChatGPT ") == "chatgpt"  # ручная правка настроек: регистр и пробелы не теряют выбор
+    assert ai.resolve("GEMINI") == "gemini"
     assert {key for key, _ in ai.CHOICES} == set(ai.TARGETS) and ai.CHOICES[0][0] == ai.CLIPBOARD
 
 

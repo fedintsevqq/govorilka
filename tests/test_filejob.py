@@ -78,12 +78,24 @@ def test_audio_is_decoded_in_chunks_with_times(monkeypatch):
     assert container.closed  # файл закрыт: иначе он занят до сборки мусора
 
 
-def test_broken_file_is_explained(monkeypatch):
+def test_broken_file_is_explained(monkeypatch, tmp_path):
     module = fake_av(monkeypatch)
     fake_av(monkeypatch, open_error=FakeFFmpegError("не медиа"))
+    broken = tmp_path / "заметка.txt"
+    broken.write_text("это не медиа", encoding="utf-8")
     with pytest.raises(filejob.FileJobError) as caught:
-        filejob.decode_audio(Path("заметка.txt"))
-    assert "Не открыл файл" in str(caught.value)
+        filejob.decode_audio(broken)
+    assert "Не открыл файл" in str(caught.value) and "не медиа" not in str(caught.value)  # английский ffmpeg — в журнал
+
+
+def test_missing_and_folder_paths_are_explained_in_russian(tmp_path, monkeypatch):
+    fake_av(monkeypatch, open_error=FakeFFmpegError("No such file"))
+    with pytest.raises(filejob.FileJobError) as caught:
+        filejob.decode_audio(tmp_path / "пропал.mp3")
+    assert "Не нашёл файл" in str(caught.value) and "No such file" not in str(caught.value)
+    with pytest.raises(filejob.FileJobError) as caught:
+        filejob.decode_audio(tmp_path)
+    assert "папка" in str(caught.value)
 
 
 def test_file_without_audio_track_is_explained(monkeypatch):

@@ -367,6 +367,18 @@ def test_an_accidental_press_does_not_load_models_and_pastes_nothing(monkeypatch
     assert listener.texts == [] and loaded == [] and c._dictation_run is None  # модели не тронуты
 
 
+def test_energy_detector_survives_empty_and_broken_frames():
+    import numpy as np
+
+    detector = EnergyDetector()
+    assert detector.is_speech(np.zeros(0, dtype=np.float32)) is False  # без RuntimeWarning в журнал
+    assert detector.is_speech(np.full(1600, np.nan, dtype=np.float32)) is False
+    assert detector.is_speech(np.full(1600, np.inf, dtype=np.float32)) is False
+    # шум не отравлен: после битого куска детектор по-прежнему слышит речь и тишину различает
+    assert detector.is_speech(np.full(1600, 0.5, dtype=np.float32)) is True
+    assert detector.is_speech(np.zeros(1600, dtype=np.float32)) is False
+
+
 def test_the_sound_before_the_models_loaded_reaches_dictation(monkeypatch, controller):
     from govorilka import controller as controller_module
 

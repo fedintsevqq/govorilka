@@ -91,6 +91,13 @@ def test_discover_finds_calendar_collections():
     assert collections[0].name == "Основной"
 
 
+def test_discover_survives_a_server_answering_garbage():
+    # сервер (или прокси перед ним) отвечает не XML: раньше ParseError пробивал discover насквозь
+    server = FakeServer({("PROPFIND", "https://dav.example/"): "<not xml"})
+    collections = caldav.discover("https://dav.example", "user", "pw", open_url=server)
+    assert [c.url for c in collections] == ["https://dav.example/"]  # запасной вариант: сам адрес как календарь
+
+
 def test_fetch_events_keeps_the_address_of_each_event():
     server = FakeServer({("REPORT", "https://dav.example/calendars/user/main/"): EVENTS_XML})
     collection = caldav.CalCollection(url="https://dav.example/calendars/user/main/", name="Основной")

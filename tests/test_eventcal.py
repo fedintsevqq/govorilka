@@ -53,6 +53,20 @@ def test_broken_file_does_not_break_the_store(tmp_path):
     assert CalendarStore(path).events() == []
 
 
+def test_wrong_field_types_in_file_do_not_break_the_store(tmp_path):
+    path = tmp_path / "calendar.json"
+    path.write_text(json.dumps([
+        {"uid": 123, "title": "Битый uid", "start": "2026-12-21T15:00:00", "end": "2026-12-21T16:00:00"},
+        {"uid": "none-start", "title": "Без начала", "start": None, "end": "2026-12-21T16:00:00"},
+        {"uid": "int-start", "title": "Число вместо даты", "start": 5, "end": "2026-12-21T16:00:00"},
+        {"uid": "ok", "title": "Нормальная", "start": "2026-12-21T15:00:00", "end": "2026-12-21T16:00:00",
+         "notes": 42, "href": None},
+    ]), encoding="utf-8")
+    events = CalendarStore(path).events()
+    assert [event.uid for event in events] == ["ok"]  # битые строки пропущены, сортировка не падает
+    assert events[0].notes == "" and events[0].href == ""  # чужие типы в необязательных полях — пустые строки
+
+
 def test_parse_fields_explains_mistakes_in_russian():
     with pytest.raises(ValueError, match="Не разобрал дату"):
         parse_fields({"title": "x", "date": "завтра", "startTime": "10:00", "endTime": "11:00"})

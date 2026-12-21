@@ -50,6 +50,14 @@ def test_suggest_catches_a_name_misspelling_quickly():
     assert glossary.suggest(["Марына сказала", "марына пришла", "Марина ушла"]) == [("марына", "Марина")]
 
 
+def test_absurdly_long_token_does_not_hang_correction():
+    # мусорное «слово» из тысяч букв: перебор правок строил миллионы строк и вешал чистку текста
+    token = "а" * 5000
+    assert words.correction(token) is None
+    assert words.candidates(token) == []
+    assert words.correct(token) == token
+
+
 def test_unload_frees_the_dictionary_for_later():
     assert words.known("света")
     words.unload()          # модели выгружены — словарь отдыхает

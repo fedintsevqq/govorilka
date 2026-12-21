@@ -47,6 +47,7 @@ def _data_dir() -> Path:
 _CYRILLIC = "абвгдеёжзийклмнопрстуфхцчшщъыьэюя"
 _ALPHABET = _CYRILLIC + _CYRILLIC.upper()
 MIN_LEN = 4  # короткие слова не трогаем: «уд», «сад» править нельзя
+MAX_LEN = 64  # длиннее — не слово, а мусор распознавания: перебор правок строит O(n²) строк и вешает чистку
 
 # Замены, которые распознавание путает чаще всего: безударные о/а, ы/и после согласных, е/и/я.
 _CONFUSABLE = {frozenset(pair) for pair in (("ы", "и"), ("о", "а"), ("е", "и"), ("е", "я"), ("а", "я"), ("у", "ю"), ("э", "е"), ("ё", "е"))}
@@ -131,7 +132,7 @@ def correction(word: str) -> str | None:
     по звучанию замена. Остальное не трогаем: лучше осечка, чем выдуманное слово.
     """
     morph = _analyzer()
-    if morph is None or len(word) < MIN_LEN or not all(c in _ALPHABET for c in word):
+    if morph is None or not MIN_LEN <= len(word) <= MAX_LEN or not all(c in _ALPHABET for c in word):
         return None
     low = word.lower()
     if morph.word_is_known(low):
@@ -170,7 +171,7 @@ def candidates(word: str, limit: int = 3) -> list[str]:
     поэтому в подсказку идут и «почти подходит» (имена и звуковые пары — первыми).
     """
     morph = _analyzer()
-    if morph is None or len(word) < MIN_LEN or not all(c in _ALPHABET for c in word):
+    if morph is None or not MIN_LEN <= len(word) <= MAX_LEN or not all(c in _ALPHABET for c in word):
         return []
     low = word.lower()
     if morph.word_is_known(low):

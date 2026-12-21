@@ -64,7 +64,12 @@ def decode_audio(path: Path) -> DecodedAudio:
     try:
         container = av.open(str(path))
     except av.FFmpegError as exc:
-        raise FileJobError(f"Не открыл файл: {exc}") from exc
+        log.info("Не открыл %s: %s", path, exc)  # подробности ffmpeg — только в журнал, человеку — по-русски
+        if not path.exists():
+            raise FileJobError(f"Не нашёл файл «{path.name}»: возможно, его переместили или удалили") from exc
+        if path.is_dir():
+            raise FileJobError(f"«{path.name}» — это папка, а не аудиофайл") from exc
+        raise FileJobError("Не открыл файл: похоже, это не аудио и не видео, или файл повреждён") from exc
     if not container.streams.audio:
         container.close()
         raise FileJobError("В файле нет звуковой дорожки")
@@ -85,7 +90,8 @@ def decode_audio(path: Path) -> DecodedAudio:
                 yield DecodedChunk(samples, position / SAMPLE_RATE)
                 position += len(samples)
         except av.FFmpegError as exc:
-            raise FileJobError(f"Файл повреждён или не читается: {exc}") from exc
+            log.info("Чтение %s прервалось: %s", path, exc)
+            raise FileJobError("Файл повреждён или не читается до конца: что успели распознать, то сохраним") from exc
         finally:
             container.close()
 

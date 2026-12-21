@@ -106,8 +106,8 @@ def discover(url: str, user: str, password: str, open_url: Callable | None = Non
         seen.add(absolute)
         try:
             elems = list(_propfind(absolute, user, password, "0", open_url))
-        except ValueError:
-            continue  # отдельный адрес не открыл — пропускаем, общая картина важнее
+        except (ValueError, ET.ParseError):
+            continue  # отдельный адрес не открыл (или ответил не XML) — пропускаем, общая картина важнее
         resource_type = ""
         name = ""
         for elem in elems:

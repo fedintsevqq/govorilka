@@ -72,6 +72,22 @@ def test_network_failures_become_update_errors(monkeypatch):
         updates.fetch_latest()
 
 
+def test_broken_release_shapes_do_not_crash_the_parser():
+    # зеркало или прокси может отдать не объект и не тот список файлов: это «не наш формат», а не падение проверки
+    assert updates.parse_release(None) is None  # type: ignore[arg-type]
+    assert updates.parse_release([]) is None  # type: ignore[arg-type]
+    assert updates.parse_release("релиз") is None  # type: ignore[arg-type]
+    assert updates.parse_release({**RELEASE, "assets": "не список"}, "windows-x64.exe") is not None
+    info = updates.parse_release(
+        {**RELEASE, "assets": [42, {**RELEASE["assets"][0], "size": "большой"}]}, "windows-x64.exe"
+    )
+    assert info is not None and info.size == 0
+    info = updates.parse_release(
+        {**RELEASE, "assets": [{**RELEASE["assets"][0], "size": -5}]}, "windows-x64.exe"
+    )
+    assert info is not None and info.size == 0  # отрицательный размер не бывает: в UI он выглядел бы дико
+
+
 def test_the_real_github_answers_in_the_format_we_expect():
     """Живой запрос: если GitHub недоступен, тест пропускается, а не падает."""
     try:

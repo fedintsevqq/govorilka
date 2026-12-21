@@ -5,6 +5,7 @@ from __future__ import annotations
 import itertools
 import json
 import logging
+import re
 import urllib.error
 import urllib.request
 import uuid
@@ -118,6 +119,20 @@ def _parse_dt(params: dict[str, str], value: str) -> datetime | None:
     return None
 
 
+_DURATION_RE = re.compile(
+    r"^([+-])?P(?:(\d+)W|(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?)$"
+)
+
+
+def _parse_duration(value: str) -> timedelta | None:
+    """Длительность RFC 5545: «P1DT8H», «PT30M», «P2W». Минус и мусор — None."""
+    match = _DURATION_RE.match(value.strip())
+    if not match or match.group(1) == "-":
+        return None
+    weeks, days, hours, minutes, seconds = (int(group) if group else 0 for group in match.groups()[1:])
+    return timedelta(weeks=weeks, days=days, hours=hours, minutes=minutes, seconds=seconds)
+
+
 def _to_event(parts: dict[str, tuple[dict[str, str], str]], calendar: str) -> CalEvent | None:
     if "DTSTART" not in parts:
         return None
@@ -129,6 +144,13 @@ def _to_event(parts: dict[str, tuple[dict[str, str], str]], calendar: str) -> Ca
     end = None
     if "DTEND" in parts:
         end = _parse_dt(*parts["DTEND"])
+    if (end is None or end <= start) and "DURATION" in parts:
+        span = _parse_duration(parts["DURATION"][1])
+        if span is not None:
+            try:
+                end = start + span
+            except OverflowError:
+                end = start
     if end is None or end <= start:
         try:
             end = start + (timedelta(days=1) if all_day else timedelta(hours=1))  # конец не назван — час или весь день

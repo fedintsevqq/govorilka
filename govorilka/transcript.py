@@ -236,7 +236,7 @@ class Transcript:
         return f"{stamp}_{suffix}.md" if suffix else f"{stamp}.md"
 
     def to_markdown(self) -> str:
-        heading = self.title.strip() or "Созвон"
+        heading = _one_line(self.title) or "Созвон"  # перевод строки в теме разорвал бы заголовок файла
         lines = [
             f"# {heading}",
             "",
@@ -268,7 +268,8 @@ def format_line(u: Utterance, markdown: bool) -> str:
         return f"**{stamp} ★ {text}**" if markdown else f"{stamp} ★ {text}"
     if u.source == SOURCE_NOTE:
         return f"_{stamp} {text}_" if markdown else f"{stamp} {text}"
-    return f"**{stamp} {u.speaker}:** {text}" if markdown else f"{stamp} {u.speaker}: {text}"
+    speaker = _one_line(u.speaker)  # имя с переводом строки разорвало бы строку файла на две
+    return f"**{stamp} {speaker}:** {text}" if markdown else f"{stamp} {speaker}: {text}"
 
 
 _WRITE_LOCKS: dict[Path, threading.Lock] = {}

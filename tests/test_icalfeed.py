@@ -220,6 +220,21 @@ def test_events_at_year_9999_boundary_are_parsed():
     assert titles == {"Самая далёкая", "Далёкая целый день"}
 
 
+def test_duration_is_used_when_dtend_is_absent():
+    ics = _feed(
+        "BEGIN:VEVENT\nUID:dur-1\nSUMMARY:Долгая\n"
+        "DTSTART:20261221T120000\nDURATION:P1DT8H\nEND:VEVENT\n"
+        "BEGIN:VEVENT\nUID:dur-2\nSUMMARY:Короткая\n"
+        "DTSTART:20261221T120000\nDURATION:PT30M\nEND:VEVENT\n"
+        "BEGIN:VEVENT\nUID:dur-3\nSUMMARY:Битый срок\n"
+        "DTSTART:20261221T120000\nDURATION:мусор\nEND:VEVENT\n"
+    )
+    events = {event.uid: event for event in icalfeed.parse_ics(ics, calendar="https://cal.example/f.ics")}
+    assert events["dur-1"].end.startswith("2026-12-22T20:00")  # сутки и восемь часов, а не час по умолчанию
+    assert events["dur-2"].end.startswith("2026-12-21T12:30")
+    assert events["dur-3"].end.startswith("2026-12-21T13:00")  # мусорный срок — прежний запасной час
+
+
 def test_cancelled_recurring_event_shows_nothing():
     from datetime import timedelta
 

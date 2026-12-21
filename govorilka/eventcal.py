@@ -82,8 +82,12 @@ class CalendarStore:
                 raw = []
             names = {f.name for f in fields(CalEvent)}
             for item in raw if isinstance(raw, list) else []:
-                if isinstance(item, dict) and {"uid", "title", "start", "end"} <= item.keys():
-                    events.append(CalEvent(**{key: item[key] for key in names & item.keys()}))
+                if not isinstance(item, dict) or not {"uid", "title", "start", "end"} <= item.keys():
+                    continue
+                if not all(isinstance(item[key], str) for key in ("uid", "title", "start", "end")):
+                    continue  # битая строка (руками правили файл): сортировка по началу упала бы на типах
+                clean = {key: item[key] if isinstance(item[key], str) else "" for key in names & item.keys()}
+                events.append(CalEvent(**clean))
             self._events = events
         return self._events
 

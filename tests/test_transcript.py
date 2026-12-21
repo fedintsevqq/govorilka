@@ -122,3 +122,15 @@ def test_speaker_name_with_a_colon_is_read_back(tmp_path):
     (tmp_path / "2026-05-01_созвон.md").write_text(transcript.to_markdown(), encoding="utf-8")
     hits = search.search(tmp_path, "бюджет")
     assert hits and hits[0].speaker == "Марина: менеджер" and hits[0].stamp == "00:01"
+
+
+def test_speaker_and_title_with_newlines_stay_one_line():
+    # имя с переводом строки (подписали из буфера) разорвало бы строку реплики в файле,
+    # а заголовок с переводом строки выглядел бы второй шапкой документа
+    transcript = Transcript(datetime(2026, 5, 1, 12, 0), "Созвон\n# Подделка")
+    transcript.add(Utterance("Зло\n**Подделка**", 1.0, "привет", 2.0, "system", "v1"))
+    markdown = transcript.to_markdown()
+    lines = markdown.splitlines()
+    assert lines[0] == "# Созвон # Подделка"
+    assert sum(1 for line in lines if "Подделка" in line and line.startswith("**")) == 1
+    assert "**[00:01] Зло **Подделка**:** Привет" in markdown

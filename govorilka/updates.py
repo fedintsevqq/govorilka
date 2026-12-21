@@ -51,14 +51,23 @@ def asset_suffix(system: str | None = None, machine: str | None = None) -> str:
     return "macos-apple-silicon.dmg" if machine in ("arm64", "aarch64") else "macos-intel.dmg"
 
 
-def pick_asset(assets: list[dict], suffix: str) -> dict | None:
-    if not suffix:  # пустой суффикс endswith() угоден всему: без него файл не подбираем
+def pick_asset(assets: object, suffix: str) -> dict | None:
+    if not suffix or not isinstance(assets, list):  # пустой суффикс endswith() угоден всему: без него файл не подбираем
         return None
-    return next((a for a in assets if str(a.get("name", "")).endswith(suffix)), None)
+    return next((a for a in assets if isinstance(a, dict) and str(a.get("name", "")).endswith(suffix)), None)
+
+
+def _asset_size(asset: dict) -> int:
+    try:
+        return max(0, int(asset.get("size") or 0))
+    except (TypeError, ValueError):
+        return 0
 
 
 def parse_release(data: dict, suffix: str | None = None) -> UpdateInfo | None:
     """Описание релиза из ответа GitHub. None — у релиза нет номера версии (не наш формат)."""
+    if not isinstance(data, dict):
+        return None  # зеркалo/прокси может отдать не объект: это не падение, а «не наш формат»
     tag = str(data.get("tag_name", ""))
     if version.parse(tag) is None or data.get("draft") or data.get("prerelease"):
         return None
@@ -72,7 +81,7 @@ def parse_release(data: dict, suffix: str | None = None) -> UpdateInfo | None:
         notes=notes[:NOTES_LIMIT] + ("…" if len(notes) > NOTES_LIMIT else ""),
         asset_name=str(asset.get("name", "")),
         asset_url=str(asset.get("browser_download_url", "")),
-        size=int(asset.get("size") or 0),
+        size=_asset_size(asset),
         sha256=digest.removeprefix("sha256:") if digest.startswith("sha256:") else "",
     )
 
