@@ -95,6 +95,12 @@ def test_personal_pairs_can_be_added_and_removed(tmp_path, monkeypatch):
     assert not glossary.add_pair("", "Kubernetes")     # пустую пару не пишем
 
 
+def test_lexicon_survives_non_string_names():
+    from govorilka import lexicon
+
+    assert lexicon.correct("марина сказала", [None, 42, "Марина"]) == "марина сказала"
+
+
 def test_lexicon_does_not_rewrite_another_real_name():
     # «Маша» в одну правку от «Миши»: чужое настоящее имя не должно превращаться в имя из списка
     from govorilka import lexicon

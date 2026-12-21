@@ -25,6 +25,8 @@ def test_markdown_contains_title_date_and_lines():
 
 def test_format_offset_with_hours():
     assert format_offset(3725) == "1:02:05"
+    assert format_offset(float("inf")) == "00:00"  # битое время — начало ленты, а не OverflowError
+    assert format_offset(float("nan")) == "00:00"
     assert format_offset(-3) == "00:00"
 
 

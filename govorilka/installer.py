@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import http.client
 import logging
@@ -27,6 +28,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
@@ -144,7 +146,12 @@ def download(
         raise InstallError("Скачивание оборвалось: связь с сервером прервалась. Попробуйте ещё раз") from exc
     except OSError as exc:
         part.unlink(missing_ok=True)
-        raise InstallError(f"Не удалось скачать файл: {exc}") from exc
+        log.info("Скачивание %s не удалось: %s", url, exc)  # английский текст ОС — в журнал, не человеку
+        if isinstance(exc, urllib.error.URLError):
+            raise InstallError("Не удалось скачать файл: проверьте соединение с интернетом и попробуйте ещё раз") from exc
+        if exc.errno == errno.ENOSPC:
+            raise InstallError("Не удалось скачать файл: на диске кончилось место") from exc
+        raise InstallError("Не удалось скачать файл: попробуйте ещё раз чуть позже") from exc
 
 
 def verify(path: Path, info: UpdateInfo, windows_exe: bool = True) -> None:

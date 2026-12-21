@@ -255,6 +255,21 @@ def _month_candidate_days(year: int, month: int, bymonthday: list[int],
     return [date(year, month, day) for day in sorted(days)]
 
 
+def _bysetpos(rule: dict[str, str]) -> list[int]:
+    """Позиции BYSETPOS: «-1» — последний в периоде, «2» — второй. Мусор и нули — мимо."""
+    return [n for n in _int_list(rule.get("BYSETPOS", "")) if n != 0 and -366 <= n <= 366]
+
+
+def _pick_positions(items: list, positions: list[int]) -> list:
+    """Выбрать из упорядоченного набора элементы по позициям BYSETPOS (1-based, отрицательные — с конца)."""
+    picked = []
+    for position in positions:
+        index = position - 1 if position > 0 else len(items) + position
+        if 0 <= index < len(items) and items[index] not in picked:
+            picked.append(items[index])
+    return sorted(picked)
+
+
 def _add_months(year: int, month: int, offset: int) -> tuple[int, int]:
     total = year * 12 + (month - 1) + offset
     return total // 12, total % 12 + 1
@@ -271,35 +286,42 @@ def _occurrence_candidates(freq: str, interval: int, start: datetime,
             day += timedelta(days=interval)
     elif freq == "WEEKLY":
         weekdays = sorted({weekday for _, weekday in _weekday_codes(rule.get("BYDAY", ""))} or {start.weekday()})
+        positions = _bysetpos(rule)
         monday = start.date() - timedelta(days=start.weekday())
         week = 0
         while True:
-            for weekday in weekdays:
-                yield datetime.combine(monday + timedelta(weeks=week, days=weekday), time_of_day)
+            days = [monday + timedelta(weeks=week, days=weekday) for weekday in weekdays]
+            for day in _pick_positions(days, positions) if positions else days:
+                yield datetime.combine(day, time_of_day)
             week += interval
     elif freq == "MONTHLY":
         bymonthday = _int_list(rule.get("BYMONTHDAY", ""))
         byday = _weekday_codes(rule.get("BYDAY", ""))
+        positions = _bysetpos(rule)
         step = 0
         # Битое правило (BYMONTHDAY=0, 32…) не даёт ни одного дня: без предела генератор крутил бы месяцы вечно
         while step <= 12 * 250:
             year, month = _add_months(start.year, start.month, step * interval)
             if year > 9999:
                 break
-            for day in _month_candidate_days(year, month, bymonthday, byday, start.day):
+            days = _month_candidate_days(year, month, bymonthday, byday, start.day)
+            for day in _pick_positions(days, positions) if positions else days:
                 yield datetime.combine(day, time_of_day)
             step += 1
     else:  # YEARLY
         bymonth = sorted({month for month in _int_list(rule.get("BYMONTH", "")) if 1 <= month <= 12} or {start.month})
         bymonthday = _int_list(rule.get("BYMONTHDAY", ""))
         byday = _weekday_codes(rule.get("BYDAY", ""))
+        positions = _bysetpos(rule)
         year = start.year
         for _ in range(250):  # та же защита от битого правила, что и у MONTHLY выше
             if year > 9999:
                 break
-            for month in bymonth:
-                for day in _month_candidate_days(year, month, bymonthday, byday, start.day):
-                    yield datetime.combine(day, time_of_day)
+            days = [day for month in bymonth
+                    for day in _month_candidate_days(year, month, bymonthday, byday, start.day)]
+            # BYSETPOS у YEARLY выбирает из всего набора года, а не по месяцам
+            for day in _pick_positions(days, positions) if positions else days:
+                yield datetime.combine(day, time_of_day)
             year += interval
 
 
@@ -343,12 +365,12 @@ def _expand_recurring(parts: dict[str, tuple[dict[str, str], str]], master: CalE
     horizon = now + timedelta(days=_RECURRENCE_FUTURE_DAYS)
     events: list[CalEvent] = []
     seen = 0
-    previous: datetime | None = None
+    seen_at: set[datetime] = set()
     stream = itertools.chain([start], _occurrence_candidates(freq, interval, start, rule))
     for occurrence in stream:
-        if occurrence == previous:
-            continue  # DTSTART совпал с первым кандидатом правила — не дублируем
-        previous = occurrence
+        if occurrence in seen_at:
+            continue  # DTSTART совпал с кандидатом правила (правило могло дать дни раньше старта) — не дублируем
+        seen_at.add(occurrence)
         if occurrence < start:
             continue
         if until_date is not None and occurrence.date() > until_date:
@@ -375,6 +397,35 @@ def _expand_recurring(parts: dict[str, tuple[dict[str, str], str]], master: CalE
         ))
         if len(events) >= _RECURRENCE_MAX_EVENTS:
             break
+    if "RDATE" in parts and len(events) < _RECURRENCE_MAX_EVENTS:
+        # Дополнительные даты из RDATE: те же проверки окна и исключений, что у экземпляров правила
+        rd_params, rd_value = parts["RDATE"]
+        taken = {event.start for event in events}
+        extras: list[CalEvent] = []
+        for token in rd_value.split(","):
+            moment = _parse_dt(rd_params, token)
+            if moment is None or moment < start or moment.isoformat() in taken:
+                continue
+            if until_date is not None and moment.date() > until_date:
+                continue
+            if until_moment is not None and moment > until_moment:
+                continue
+            if moment < window_open or moment > horizon or moment in replaced or moment in excluded \
+                    or moment.date() in excluded_dates:
+                continue
+            taken.add(moment.isoformat())
+            extras.append(CalEvent(
+                uid=f"{master.uid}#{moment.isoformat()}",
+                title=master.title,
+                start=moment.isoformat(),
+                end=(moment + duration).isoformat(),
+                notes=master.notes,
+                location=master.location,
+                source=master.source,
+                calendar=master.calendar,
+            ))
+        if extras:
+            events = sorted([*events, *extras], key=lambda event: event.start)[:_RECURRENCE_MAX_EVENTS]
     return events
 
 

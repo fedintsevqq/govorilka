@@ -343,3 +343,19 @@ def test_broken_connection_mid_download_is_a_clear_error_without_leftovers(tmp_p
         installer.download("https://github.com/a/b", target, 1000, lambda _: None, allowed=("github.com",))
     assert not target.exists()
     assert list(tmp_path.glob("*.part")) == []  # половинка файла не осталась
+
+
+def test_network_failure_is_explained_without_english_text(tmp_path, monkeypatch):
+    import urllib.error
+
+    from govorilka import installer
+
+    def refused(*a, **k):
+        raise urllib.error.URLError("Connection refused")
+
+    monkeypatch.setattr("urllib.request.urlopen", refused)
+    with pytest.raises(installer.InstallError) as caught:
+        installer.download("https://github.com/a/b", tmp_path / "f.exe", 100, lambda _: None, allowed=("github.com",))
+    message = str(caught.value)
+    assert "соединение с интернетом" in message and "Connection refused" not in message
+    assert list(tmp_path.glob("*.part")) == []

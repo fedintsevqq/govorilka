@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
 import re
 import tempfile
@@ -43,7 +44,7 @@ class Utterance:
 
 
 def format_offset(seconds: float) -> str:
-    total = max(0, int(seconds))
+    total = max(0, int(seconds)) if math.isfinite(seconds) else 0  # битое время — начало ленты, а не падение
     hours, rest = divmod(total, 3600)
     minutes, secs = divmod(rest, 60)
     return f"{hours:d}:{minutes:02d}:{secs:02d}" if hours else f"{minutes:02d}:{secs:02d}"

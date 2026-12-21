@@ -67,6 +67,22 @@ def test_wrong_field_types_in_file_do_not_break_the_store(tmp_path):
     assert events[0].notes == "" and events[0].href == ""  # чужие типы в необязательных полях — пустые строки
 
 
+def test_duplicate_uids_collapse_to_one_event(tmp_path):
+    # фид с двумя VEVENT с одним UID: раньше в календаре жили две строки, а правилась всегда первая
+    path = tmp_path / "calendar.json"
+    path.write_text(json.dumps([
+        {"uid": "dup", "title": "Первая", "start": "2026-12-21T10:00:00", "end": "2026-12-21T11:00:00"},
+        {"uid": "dup", "title": "Вторая", "start": "2026-12-21T12:00:00", "end": "2026-12-21T13:00:00"},
+    ]), encoding="utf-8")
+    store = CalendarStore(path)
+    assert [(e.uid, e.title) for e in store.events()] == [("dup", "Вторая")]  # последняя копия побеждает
+    store.replace_calendar("caldav:X", [
+        CalEvent(uid="d", title="Раз", start="2026-12-22T10:00:00", end="2026-12-22T11:00:00", calendar="caldav:X"),
+        CalEvent(uid="d", title="Два", start="2026-12-22T12:00:00", end="2026-12-22T13:00:00", calendar="caldav:X"),
+    ])
+    assert [e.title for e in store.events() if e.uid == "d"] == ["Два"]
+
+
 def test_parse_fields_explains_mistakes_in_russian():
     with pytest.raises(ValueError, match="Не разобрал дату"):
         parse_fields({"title": "x", "date": "завтра", "startTime": "10:00", "endTime": "11:00"})

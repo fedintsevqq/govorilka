@@ -253,6 +253,31 @@ def test_copy_summary_and_glossary_remove_explain_failure_and_no_text(backend, m
     assert toasts == [("Не удалось убрать слово из словаря", "error")]
 
 
+def test_unknown_model_key_is_explained_not_silent(backend):
+    # каталог обновился из сети между рендером списка и кликом: кнопка не должна молчать
+    toasts: list[tuple[str, str]] = []
+    backend.toast.connect(lambda text, kind: toasts.append((text, kind)))
+    backend.downloadModel("нет-такой-модели")
+    backend.deleteModel("нет-такой-модели")
+    backend.downloadLlm("нет-такой-модели")
+    backend.deleteLlm("нет-такой-модели")
+    assert [kind for _text, kind in toasts] == ["error"] * 4
+    assert all("каталоге" in text for text, _kind in toasts)
+
+
+def test_assistant_check_answers_even_on_unexpected_failure(backend, qapp, monkeypatch):
+    # раньше непредвиденная ошибка в потоке проверки убивала его молча: кнопка «Проверить» висела вечно
+    def boom():
+        raise RuntimeError("странный сбой")
+
+    monkeypatch.setattr(backend.controller, "assistant_endpoint", boom, raising=False)
+    toasts: list[tuple[str, str]] = []
+    backend.toast.connect(lambda text, kind: toasts.append((text, kind)))
+    backend.checkAssistantApi()
+    assert pump(qapp, lambda: bool(toasts), timeout=3.0)
+    assert toasts[0][1] == "error" and "странный сбой" not in toasts[0][0]
+
+
 def test_foreign_feed_event_cannot_be_edited_or_deleted(backend):
     # чужая встреча по ссылке: правка выглядела сохранённой, но при обновлении фида молча откатывалась
     from govorilka.eventcal import CalEvent

@@ -59,6 +59,14 @@ def test_exec_with_spaces_stays_one_command(linux, monkeypatch):
     autostart.set_enabled(True)
     entry = autostart.registered_command()
     assert "Мои программы" in entry and entry.endswith("--background")
+    # формат .desktop понимает двойные кавычки XDG, а не shell-одинарные от shlex
+    assert entry == '"/home/user/Мои программы/govorilka" --background'
+
+
+def test_exec_line_doubles_percents_and_escapes_quotes():
+    assert autostart._linux_exec_line(["/путь/100%/gov", "--background"]) == '"/путь/100%%/gov" --background'
+    assert autostart._linux_exec_line(['/путь/"x"/gov']) == '"/путь/\\"x\\"/gov"'
+    assert autostart._linux_exec_line(["/usr/bin/gov"]) == "/usr/bin/gov"
 
 
 def test_refresh_repairs_a_stale_path(linux, monkeypatch):

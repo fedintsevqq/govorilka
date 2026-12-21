@@ -8,10 +8,8 @@ macOS: LaunchAgent в ~/Library/LaunchAgents. Linux: XDG-запись в ~/.conf
 
 from __future__ import annotations
 
-import os
-import shlex
-
 import logging
+import os
 import plistlib
 import subprocess
 import sys
@@ -55,8 +53,21 @@ def xdg_autostart_path() -> Path:
     return config / "autostart" / "govorilka.desktop"
 
 
+_DESKTOP_RESERVED = set(" \t\n\"'\\$`>~|&;*?#()")
+
+
+def _desktop_quote(arg: str) -> str:
+    """Аргумент строки Exec в .desktop: формат XDG понимает двойные кавычки, а не shell-одинарные,
+    и требует удваивать процент («%%») везде, включая кавычки."""
+    arg = arg.replace("%", "%%")
+    if any(char in _DESKTOP_RESERVED or char == "%" for char in arg):
+        escaped = arg.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$").replace("`", "\\`")
+        return f'"{escaped}"'
+    return arg
+
+
 def _linux_exec_line(command: list[str]) -> str:
-    return " ".join(shlex.quote(part) for part in command)
+    return " ".join(_desktop_quote(part) for part in command)
 
 
 def launch_agent_plist(command: list[str]) -> bytes:

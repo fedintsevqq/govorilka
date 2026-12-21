@@ -88,7 +88,10 @@ class CalendarStore:
                     continue  # битая строка (руками правили файл): сортировка по началу упала бы на типах
                 clean = {key: item[key] if isinstance(item[key], str) else "" for key in names & item.keys()}
                 events.append(CalEvent(**clean))
-            self._events = events
+            # Один uid — одна встреча: дубли из битого файла или фида ломали правку и удаление
+            # (get() находил первую, а в списке оставались две строки с одним адресом).
+            by_uid = {event.uid: event for event in events}
+            self._events = list(by_uid.values()) if len(by_uid) != len(events) else events
         return self._events
 
     def _save(self) -> None:
@@ -126,5 +129,6 @@ class CalendarStore:
         """Все встречи одного календаря заменить разом — так приходит синхронизация извне."""
         with self._lock:
             kept = [event for event in self._load() if event.calendar != calendar]
-            self._events = kept + list(events)
+            fresh = {event.uid: event for event in events}  # сервер прислал дубль uid — оставляем последнюю копию
+            self._events = kept + list(fresh.values())
             self._save()

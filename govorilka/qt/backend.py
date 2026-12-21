@@ -600,6 +600,9 @@ class Backend(QObject):
                 self._assistant_in.emit("check", f"Подключение работает: {reply[:40] or 'ответ получен'}")
             except assistant.AssistantError as exc:
                 self._assistant_in.emit("check-error", str(exc))
+            except Exception as exc:  # noqa: BLE001 — поток проверки не должен умирать молча: кнопка висела бы вечно
+                log.warning("Проверка подсказок упала: %s", exc)
+                self._assistant_in.emit("check-error", "Не получилось проверить подключение. Проверьте адрес и ключ в настройках")
 
         threading.Thread(target=work, name="assistant-check", daemon=True).start()
 
@@ -676,9 +679,9 @@ class Backend(QObject):
                 self._summary_done_in.emit("ok", "")
             except summary.SummaryError as exc:
                 self._summary_done_in.emit("error", str(exc))
-            except Exception as exc:  # noqa: BLE001 — любая причина должна дойти до человека
+            except Exception:  # noqa: BLE001 — любая причина должна дойти до человека, но не английским текстом
                 log.exception("Итоги не получились")
-                self._summary_done_in.emit("error", f"Итоги не получились: {exc}")
+                self._summary_done_in.emit("error", "Итоги не получились. Подробности записаны в журнал — его можно прислать из настроек")
 
         threading.Thread(target=work, name="summary", daemon=True).start()
 
@@ -751,7 +754,10 @@ class Backend(QObject):
     @safe_slot
     def downloadLlm(self, key: str) -> None:  # noqa: N802
         model = summary.CATALOG_BY_KEY.get(key)
-        if model is None or self._llm_download:
+        if model is None:
+            self.toast.emit("Этой модели больше нет в каталоге: обновите список моделей", "error")
+            return
+        if self._llm_download:
             return
         self._llm_download, self._llm_fraction = key, 0.0
         self._llm_cancel.clear()
@@ -767,9 +773,11 @@ class Backend(QObject):
                 summary.ensure_engine(progress, self._llm_cancel.is_set)
                 summary.ensure_model(model, progress, self._llm_cancel.is_set)
                 self._llm_done_in.emit(key, "")
-            except Exception as exc:  # noqa: BLE001
-                log.warning("Модель итогов %s не скачалась: %s", key, exc)
+            except summary.SummaryError as exc:  # наши сообщения уже по-русски и по делу
                 self._llm_done_in.emit(key, str(exc))
+            except Exception as exc:  # noqa: BLE001 — чужой английский текст в плашке не нужен
+                log.warning("Модель итогов %s не скачалась: %s", key, exc)
+                self._llm_done_in.emit(key, "не удалось скачать: проверьте интернет и место на диске")
 
         threading.Thread(target=work, name="llm-download", daemon=True).start()
 
@@ -799,6 +807,7 @@ class Backend(QObject):
     def deleteLlm(self, key: str) -> None:  # noqa: N802
         model = summary.CATALOG_BY_KEY.get(key)
         if model is None:
+            self.toast.emit("Этой модели больше нет в каталоге: обновите список моделей", "error")
             return
         if self._llm_download == key or self._summary_busy or (self._assist_phase and self._assist_phase != "error"):
             # модель качается или работает: удалённый на ходу файл сломал бы итоги или подсказки
@@ -846,7 +855,10 @@ class Backend(QObject):
     def downloadModel(self, key: str) -> None:  # noqa: N802
         """«Скачать» у модели в каталоге: качаем заранее, чтобы первая запись не ждала."""
         entry = asr_models.CATALOG_BY_KEY.get(key)
-        if entry is None or self._model_download:
+        if entry is None:
+            self.toast.emit("Этой модели больше нет в каталоге: обновите список моделей", "error")
+            return
+        if self._model_download:
             return
         self._model_download, self._model_fraction = key, 0.0
         self.catalogChanged.emit()
@@ -860,9 +872,11 @@ class Backend(QObject):
             try:
                 model_files.ensure_downloaded("asr", key, entry.title, progress)
                 self._model_done_in.emit(key, "")
-            except Exception as exc:  # noqa: BLE001 — нет сети, не хватило места: человек должен узнать
-                log.warning("Модель %s не скачалась: %s", key, exc)
+            except (summary.SummaryError, asr_models.ModelError, installer.InstallError) as exc:  # по-русски уже
                 self._model_done_in.emit(key, str(exc))
+            except Exception as exc:  # noqa: BLE001 — нет сети, не хватило места: человек должен узнать, но не английским текстом библиотеки
+                log.warning("Модель %s не скачалась: %s", key, exc)
+                self._model_done_in.emit(key, "не удалось скачать: проверьте интернет и место на диске")
 
         threading.Thread(target=work, name="model-download", daemon=True).start()
 
@@ -886,6 +900,7 @@ class Backend(QObject):
         """Корзина у скачанной модели: освобождаем место на диске."""
         entry = asr_models.CATALOG_BY_KEY.get(key)
         if entry is None:
+            self.toast.emit("Этой модели больше нет в каталоге: обновите список моделей", "error")
             return
         if key == self.controller.settings.model:
             self.toast.emit("Эта модель сейчас выбрана. Сначала выберите другую и сохраните настройки", "info")

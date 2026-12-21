@@ -50,6 +50,8 @@ def known_forms(names: Iterable[str]) -> dict[str, str]:
     """Основа имени → написание, как назвал человек. Из «Ани Петровой» берутся слова «Аня» и «Петрова»."""
     found: dict[str, str] = {}
     for name in names:
+        if not isinstance(name, str):
+            continue  # список имён мог прийти из битого файла настроек: не наши типы пропускаем молча
         for word in _LETTERS.findall(name):
             if len(norm(word)) < MIN_NAME_LEN:
                 continue
