@@ -545,3 +545,75 @@ def test_normal_lines_are_never_broken():
     lines = ["Реплика номер один", "Реплика номер два", "Реплика номер три"]
     chunks = split_transcript("\n".join(lines), limit=25)
     assert all(chunk in lines for chunk in chunks)
+
+
+# ---------- порт движка занял кто-то другой ----------
+
+def test_busy_port_in_the_engine_log_is_recognised():
+    """llama-server не отдаёт отдельный код возврата: «порт занят» видно только по строке журнала."""
+    assert summary.log_says_port_busy('error: couldn\'t bind HTTP server socket, port 43210')
+    assert summary.log_says_port_busy("E addr in use: Address already in use")
+    assert not summary.log_says_port_busy("error: failed to load model from disk")
+
+
+def test_wait_ready_says_port_is_busy_not_engine_is_broken(tmp_path):
+    """Занятый порт — это не «движок итогов не запустился» с английской строкой, а повод взять другой порт."""
+    log = tmp_path / "llama-server.log"
+    log.write_text("main: error: couldn't bind HTTP server socket, port 43210\n", encoding="utf-8")
+
+    class Dead:
+        returncode = 1
+
+        @staticmethod
+        def poll():
+            return 1
+
+    server = summary.LlamaServer.__new__(summary.LlamaServer)
+    server._port = 43210
+    server._process = Dead()
+    server._log_path = log
+    with pytest.raises(summary.PortBusyError, match="занял кто-то другой"):
+        server.wait_ready(timeout=1)
+
+
+def test_start_server_takes_another_port_when_the_free_one_was_seized(monkeypatch, tmp_path):
+    """Между выбором свободного порта и запуском движка порт может занять любая программа.
+
+    Раньше это заканчивалось сообщением «движок итогов не запустился» с английской строкой вместо итогов,
+    хотя рядом был свободный порт: теперь запуск просто повторяется.
+    """
+    started = []
+
+    class Server:
+        def __init__(self, engine, model, threads=None, gpu=True):
+            self.number = len(started)
+            self.stopped = False
+            started.append(self)
+
+        def wait_ready(self, cancelled=None):
+            if self.number == 0:  # первый порт заняли
+                raise summary.PortBusyError(f"Порт {43210 + self.number} занял кто-то другой")
+
+        def stop(self):
+            self.stopped = True
+
+    monkeypatch.setattr(summary, "LlamaServer", Server)
+    server = summary.start_server(tmp_path, tmp_path)
+
+    assert len(started) == 2 and started[0].stopped and server is started[1]
+
+
+def test_start_server_gives_up_clearly_when_every_port_is_seized(monkeypatch, tmp_path):
+    class Server:
+        def __init__(self, engine, model, threads=None, gpu=True):
+            pass
+
+        def wait_ready(self, cancelled=None):
+            raise summary.PortBusyError("занят")
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr(summary, "LlamaServer", Server)
+    with pytest.raises(summary.SummaryError, match="свободный порт"):
+        summary.start_server(tmp_path, tmp_path)

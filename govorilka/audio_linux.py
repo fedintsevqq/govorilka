@@ -28,6 +28,7 @@ PA_STREAM_RECORD = 2
 PA_SAMPLE_S16LE = 3
 
 _FRAMES = int(SAMPLE_RATE * CHUNK_SECONDS)
+STOP_WAIT_S = 2.0  # сколько ждём поток чтения при остановке: обычное чтение возвращается за кусок (~0,1 с)
 
 
 class _SampleSpec(ctypes.Structure):
@@ -82,6 +83,8 @@ def _default_from_info() -> tuple[str | None, str | None]:
 
 def _default_names() -> tuple[str, str]:
     """(микрофон, динамики) — имена источника и тракта по умолчанию."""
+    source: str | None
+    sink: str | None
     try:
         source = _pactl("get-default-source").strip()
         sink = _pactl("get-default-sink").strip()
@@ -194,7 +197,13 @@ class Capture:
 
     def stop(self) -> None:
         self._stop.set()
-        self._thread.join()  # чтение блокируется не дольше куска: дожидаемся, чтобы не освободить живой handle
+        # ждём поток, но не бесконечно: если сервер звука завис или пропал посреди чтения,
+        # pa_simple_read может не вернуться, и остановка записи подвесила бы всё приложение
+        self._thread.join(timeout=STOP_WAIT_S)
         if self._handle is not None:  # повторная остановка (сессия зовёт и то и другое) не должна падать
+            if self._thread.is_alive():
+                # освобождать handle под живым чтением нельзя: поток обратится к освобождённой памяти
+                log.error("Поток звука «%s» не остановился за %.0f с: оставляю устройство открытым", self.device.name, STOP_WAIT_S)
+                return
             self._pulse.pa_simple_free(self._handle)
             self._handle = None

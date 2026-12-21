@@ -150,3 +150,10 @@ def test_quality_tools_are_pinned():
     for tool in ("ruff", "mypy"):
         pinned = [line for line in dev.splitlines() if line.startswith(tool + "==")]
         assert pinned, f"{tool} не закреплён в requirements-dev.txt: новая версия правил внезапно уронит CI"
+
+
+def test_mypy_covers_the_audio_layer_and_voice_memory():
+    """Запись звука и память голосов — тоже ядро: ошибка типа там теряет звук или подпись, а не косметику."""
+    config = (ROOT / "mypy.ini").read_text(encoding="utf-8")
+    for module in ("govorilka/audio_linux.py", "govorilka/audio_base.py", "govorilka/voices.py"):
+        assert module in config, f"{module} выпал из строгой проверки типов"
