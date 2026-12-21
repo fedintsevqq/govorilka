@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import logging
 import os
 import re
@@ -133,12 +134,17 @@ def download(
                         last_report = time.monotonic()
                         on_status(models.format_progress(label, done, total or None))
         part.replace(target)
-    except OSError as exc:
-        part.unlink(missing_ok=True)
-        raise InstallError(f"Не удалось скачать файл: {exc}") from exc
     except InstallError:
         part.unlink(missing_ok=True)
         raise
+    except http.client.HTTPException as exc:
+        # связь оборвалась на середине ответа (IncompleteRead, RemoteDisconnected): это не OSError,
+        # и без своей ветки человек увидел бы английский текст исключения, а .part остался бы на диске
+        part.unlink(missing_ok=True)
+        raise InstallError("Скачивание оборвалось: связь с сервером прервалась. Попробуйте ещё раз") from exc
+    except OSError as exc:
+        part.unlink(missing_ok=True)
+        raise InstallError(f"Не удалось скачать файл: {exc}") from exc
 
 
 def verify(path: Path, info: UpdateInfo, windows_exe: bool = True) -> None:
