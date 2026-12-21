@@ -85,6 +85,16 @@ def test_helper_that_dies_silently_is_not_blamed_on_permissions(fake_helper):
     assert "помощник завершился" in str(caught.value)
 
 
+def test_missing_helper_binary_is_explained_without_os_text(monkeypatch):
+    def boom(*_args, **_kwargs):
+        raise OSError("secret-boom-123")
+
+    monkeypatch.setattr(audio_mac.subprocess, "Popen", boom)
+    with pytest.raises(audio_mac.AudioError) as caught:
+        open_capture()
+    assert "Не запустил помощника" in str(caught.value) and "secret" not in str(caught.value)
+
+
 def test_working_helper_delivers_audio_chunks(fake_helper):
     samples = np.full(4800, 0.25, dtype=np.float32)
     process = fake_helper(FakeProcess(["ready"], audio=samples.tobytes()))

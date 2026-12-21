@@ -129,6 +129,12 @@ def test_relevant_lines_respects_limit_and_prefers_recent_lines():
     assert picked == list(reversed(lines[-3:]))  # все равны — важнее свежие, они идут первыми
 
 
+def test_relevant_lines_with_nonpositive_limit_returns_nothing():
+    # отрицательный limit резал список с конца («все, кроме последней»), а не отключал выдачу
+    assert relevant_lines("проект", ["проект один", "проект два"], limit=0) == []
+    assert relevant_lines("проект", ["проект один", "проект два"], limit=-1) == []
+
+
 def test_relevant_lines_ignores_words_missing_from_lines():
     assert relevant_lines("отчёт", ["Тут ничего про это"], limit=5) == []
     assert relevant_lines("", ["Что угодно"], limit=5) == []

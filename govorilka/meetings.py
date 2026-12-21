@@ -123,6 +123,29 @@ _BEFORE_WORD_MINUTES = {
     "тридцати": 30, "тридцати пяти": 35, "сорока": 40, "сорока пяти": 45,
     "пятидесяти": 50, "пятидесяти пяти": 55,
 }
+# «пол-одиннадцатого» (10:30), «в половине десятого» (9:30): половина пути к названному часу
+_HALF_HOUR_ORDINALS = {
+    "первого": 1, "второго": 2, "третьего": 3, "четвертого": 4, "пятого": 5, "шестого": 6,
+    "седьмого": 7, "восьмого": 8, "девятого": 9, "десятого": 10, "одиннадцатого": 11, "двенадцатого": 12,
+}
+_HALF_HOUR_RE = re.compile(
+    r"\b(?:пол-|пол\s+|половина\s+|половине\s+)("
+    r"первого|второго|третьего|четвёртого|четвертого|пятого|шестого|седьмого|восьмого|девятого|десятого|одиннадцатого|двенадцатого"
+    r")\b",
+    re.IGNORECASE,
+)
+# разговорные часы без «часов»: «в три пятнадцать» (после textclean.numbers — «в 3 15»)
+_SPOKEN_CLOCK_RE = re.compile(r"(?:^|[\s,])в\s+(\d{1,2})\s+(\d{1,2})(?!\d)", re.IGNORECASE)
+
+
+def _half_hour(text: str) -> str | None:
+    match = _HALF_HOUR_RE.search(text)
+    if not match:
+        return None
+    hour = _HALF_HOUR_ORDINALS[match.group(1).lower().replace("ё", "е")]
+    return f"{hour - 1:02d}:30"
+
+
 _BEFORE_HOUR_RE = re.compile(
     r"\bбез\s+(\d{1,2}|" + "|".join(sorted(_BEFORE_WORD_MINUTES, key=len, reverse=True)) + r")\s+час(?:а|ов)?\b",
     re.IGNORECASE,
@@ -164,6 +187,10 @@ def _numeric_time(text: str) -> str | None:
         if hour > 23:
             continue
         return f"{_with_daypart(hour, match.group(2).lower()):02d}:00"
+    for match in _SPOKEN_CLOCK_RE.finditer(text):
+        hour, minute = int(match.group(1)), int(match.group(2))
+        if hour <= 23 and minute <= 59:
+            return f"{hour:02d}:{minute:02d}"  # «в 3 15» после перевода слов в цифры
     return None
 
 
@@ -174,6 +201,9 @@ def _find_time(prepared: str) -> str | None:
     found = _numeric_time(prepared) or _numeric_time(textclean.numbers(prepared))
     if found:
         return found
+    half = _half_hour(prepared)
+    if half is not None:
+        return half
     low = prepared.lower()
     if re.search(r"полдень", low):
         return "12:00"

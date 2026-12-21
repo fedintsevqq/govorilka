@@ -126,6 +126,13 @@ def test_colon_time_with_a_daypart_and_minutes_words():
     assert hint_from_line("Встреча во вторник без четверти час", TODAY).time == "12:45"
 
 
+def test_half_past_the_hour_and_spoken_clock():
+    # «пол-одиннадцатого» — 10:30, «в половине десятого» — 9:30, «в три пятнадцать» — 3:15
+    assert hint_from_line("Встреча в среду в пол-одиннадцатого", TODAY).time == "10:30"
+    assert hint_from_line("Встреча в четверг в половине десятого", TODAY).time == "09:30"
+    assert hint_from_line("Встреча в пятницу в три пятнадцать", TODAY).time == "03:15"
+
+
 def test_weekday_words_make_a_date():
     # TODAY — суббота 19.12.2026: ближайший названный день недели, сегодня — если назван сегодня
     assert hint_from_line("Созвон в понедельник в 10:00", TODAY).date == "21.12.2026"

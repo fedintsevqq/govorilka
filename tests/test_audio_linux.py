@@ -124,8 +124,9 @@ def test_missing_pulse_says_what_is_needed(monkeypatch):
         raise OSError("no such file")
 
     monkeypatch.setattr(audio_linux.ctypes, "CDLL", boom)
-    with pytest.raises(AudioError, match="PulseAudio"):
+    with pytest.raises(AudioError, match="PulseAudio") as caught:
         audio_linux._load_pulse()
+    assert "no such file" not in str(caught.value)  # английский текст загрузчика — только в журнал
 
 
 def test_default_signature_tracks_device_changes(monkeypatch):

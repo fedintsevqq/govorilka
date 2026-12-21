@@ -75,6 +75,29 @@ def test_clustering_survives_unusable_vectors():
     assert cluster_samples(bad, [2.0, 2.0]) == [0, 1]
 
 
+def test_clustering_survives_mismatched_dimensions():
+    # отпечаток другой размерности (битая модель) раньше ронял vstack и кластеризацию целиком
+    a = np.array([1.0, 0, 0, 0], dtype=np.float32)
+    b = np.array([0, 1.0, 0, 0], dtype=np.float32)
+    odd = np.array([1.0, 0, 0], dtype=np.float32)
+    labels = cluster_samples([a, odd, b, a], [4.0] * 4)
+    assert labels[0] == labels[3] != labels[2]
+    centroids = cluster_centroids([a, odd, b, a], [4.0] * 4, labels)
+    assert set(centroids) == set(labels)
+
+
+def test_diarizer_mismatched_embedding_does_not_poison_history():
+    a = np.array([1.0, 0, 0, 0], dtype=np.float32)
+    b = np.array([0, 1.0, 0, 0], dtype=np.float32)
+    odd = np.array([1.0, 0, 0], dtype=np.float32)
+    vectors = iter([a, odd, b, odd, a])
+    diarizer = Diarizer(embed=lambda _audio: next(vectors))
+    long = np.zeros(SR * 2, dtype=np.float32)
+    got = [diarizer.assign(long, key=float(i)) for i in range(5)]
+    assert got == [1, 1, 2, 2, 1]
+    assert [s.key for s in diarizer.history] == [0.0, 2.0, 4.0]
+
+
 def test_diarizer_bad_embedding_does_not_poison_history():
     # одна пустая фраза отпечатка не должна ломать определение голосов до конца записи
     a = np.array([1.0, 0, 0, 0], dtype=np.float32)

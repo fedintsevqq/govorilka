@@ -148,6 +148,22 @@ def test_self_introduction_without_final_punctuation(text):
     assert suggest_names([line("Собеседник 1", 0, text)], {"system"}, {}) == {"Собеседник 1": "Олег"}
 
 
+def test_self_introduction_with_my_name_is_and_instrumental_case():
+    # «Моё имя — Дмитрий», «меня зовут Олегом» и «Олегом зовут» — те же представления
+    items = [
+        line("Собеседник 1", 0, "Моё имя — Дмитрий, я тимлид."),
+        line("Собеседник 2", 3, "А меня, кстати, Олегом зовут."),
+        line("Собеседник 3", 6, "Меня зовут Анной."),
+    ]
+    assert suggest_names(items, {"system"}, {}) == {"Собеседник 1": "Дмитрий", "Собеседник 2": "Олег", "Собеседник 3": "Анна"}
+    assert known_name("Олегом") == "Олег" and known_name("Игорем") == "Игорь" and known_name("Анны") == "Анна"
+    assert known_name("домом") is None and known_name("новой") is None
+
+
+def test_self_introduction_after_privetstvuyu():
+    assert suggest_names([line("Собеседник 1", 0, "Приветствую всех, я Анна.")], {"system"}, {}) == {"Собеседник 1": "Анна"}
+
+
 def test_self_introduction_in_reversed_word_order():
     # «На связи Дмитрий» и «Иван с вами» — те же представления, что «Дмитрий, на связи» и «с вами Иван»
     items = [

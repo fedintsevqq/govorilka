@@ -235,7 +235,7 @@ def relevant_lines(query: str, lines: list[str], limit: int = 8) -> list[str]:
     обсуждалось то, о чём спрашивают, а не только на последние фразы.
     """
     wanted = words(query)
-    if not wanted:
+    if not wanted or limit <= 0:
         return []
     scored: list[tuple[int, int, str]] = []
     for index, line in enumerate(lines):

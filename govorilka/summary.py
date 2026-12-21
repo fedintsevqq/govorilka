@@ -884,14 +884,17 @@ def _launch(engine: Path, model: Path, cancelled: Callable[[], bool], gpu: bool 
 def safe_markdown(text: str) -> str:
     """Текст нейросети для показа в окне: без картинок, ссылок и HTML. Ответ из интернета или итоги по чужим словам не
     должны ничего подгружать из сети и не должны вести по ссылке, которую подсказал собеседник."""
-    text = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", text)  # картинка → её подпись
-    text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)  # ссылка → её текст
-    text = re.sub(r"</?[A-Za-z][^>\n]{0,200}>", "", text)  # теги HTML; «3 < 5 > 2» не трогаем
+    text = re.sub(r"<!--[\s\S]{0,500}?-->", "", text)  # HTML-комментарии в окно не показываем
+    text = re.sub(r"(?is)<(script|style)\b[^>]*>.*?</\1\s*>", "", text)  # содержимое скриптов и стилей — тоже мусор
+    text = re.sub(r"!\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)", r"\1", text)  # картинка → её подпись
+    text = re.sub(r"\[([^\]]+)\]\((?:[^()]|\([^()]*\))*\)", r"\1", text)  # ссылка → её текст (адрес может содержать скобку)
+    text = re.sub(r"</?[A-Za-z][^>]{0,200}>", "", text)  # теги HTML, и развёрнутые на строки; «3 < 5 > 2» не трогаем
     return re.sub(r"(?i)\b(?:https?|file|ftp)://", "", text)  # голые адреса Markdown тоже делает ссылками
 
 
 def _split_long_line(line: str, limit: int) -> list[str]:
     """Реплика длиннее куска (монолог без точек): режем по словам, а не посреди слова."""
+    limit = max(1, limit)  # limit<=0 иначе зацикливал: кусок пустой, а строка та же
     pieces = []
     while len(line) > limit:
         cut = line.rfind(" ", 0, limit)
@@ -905,6 +908,7 @@ def _split_long_line(line: str, limit: int) -> list[str]:
 
 def split_transcript(text: str, limit: int = CHUNK_CHARS) -> list[str]:
     """Длинный разговор — на куски по строкам: реплика не разрывается, если только она сама не длиннее куска."""
+    limit = max(1, limit)
     chunks, current, size = [], [], 0
     for line in text.splitlines():
         for piece in _split_long_line(line, limit):

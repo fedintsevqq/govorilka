@@ -150,7 +150,7 @@ def test_watcher_triggers_callback_and_can_be_disabled():
 def test_watcher_reports_broken_keyboard_once():
     class Broken:
         def snapshot(self):
-            raise OSError("нет доступа")
+            raise OSError("secret-boom-123")
 
     errors = []
     watcher = HotkeyWatcher(lambda: None, errors.append, keyboard=Broken())
@@ -159,7 +159,8 @@ def test_watcher_reports_broken_keyboard_once():
     assert wait_for(lambda: errors)
     time.sleep(0.3)
     watcher.stop()
-    assert len(errors) == 1 and "нет доступа" in errors[0]
+    # сырой текст ошибки опросов в сообщение человеку не попадает: он только в журнале
+    assert len(errors) == 1 and "secret" not in errors[0] and "Горячая клавиша не работает" in errors[0]
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="читает настоящее состояние клавиш Windows")

@@ -146,7 +146,7 @@ def correction(word: str) -> str | None:
         return None
     from govorilka.names import known_name  # отложенный импорт: names → transcript → words
 
-    named = [cand for cand in candidates if known_name(cand.capitalize())]
+    named = [cand for cand in candidates if known_name(cand.capitalize(), exact=True)]
     if word[:1].isupper() and len(named) == 1:  # имя с заглавной — почти наверняка это оно
         return _fits_case(named[0], word)
     if word[:1].isupper() and len(candidates) > 1:
@@ -187,7 +187,7 @@ def candidates(word: str, limit: int = 3) -> list[str]:
         return []
     from govorilka.names import known_name  # отложенный импорт: names → transcript → words
 
-    named = [c for c in found if known_name(c.capitalize())]
+    named = [c for c in found if known_name(c.capitalize(), exact=True)]
     confusable = [c for c, edit in found.items()
                   if (len(edit) == 2 and frozenset(edit) in _CONFUSABLE) or edit <= {"ь", "ъ"}]
     rest = sorted(c for c in found if c not in named and c not in confusable)

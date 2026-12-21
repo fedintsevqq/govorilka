@@ -2224,6 +2224,17 @@ def test_safe_slot_os_error_toast_is_russian(backend, monkeypatch):
     assert errors and "Permission denied" not in errors[-1]
 
 
+def test_live_keys_failure_is_explained_without_os_text(backend, monkeypatch):
+    # сбой опроса клавиш показывал сырой английский {exc} прямо в настройках — теперь только в журнал
+    class Broken:
+        def snapshot(self):
+            raise RuntimeError("secret-boom-123")
+
+    monkeypatch.setattr(backend, "_get_keyboard", lambda: Broken())
+    backend._tick_capture()
+    assert "клавиши не читаются" in backend._live_keys and "secret" not in backend._live_keys
+
+
 def test_safe_slot_other_errors_toast_is_russian_too(backend, monkeypatch):
     # не-OSError раньше показывал сырой {exc} из библиотеки пользователю; теперь детали — только в журнал.
     # Наши ValueError с русским объяснением («Не разобрал дату…») при этом не прячем.

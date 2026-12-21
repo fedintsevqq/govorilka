@@ -2304,8 +2304,9 @@ class Backend(QObject):
             return
         try:
             snap = self._get_keyboard().snapshot()
-        except Exception as exc:  # noqa: BLE001
-            self._live_keys = f"клавиши не читаются: {exc}"
+        except Exception as exc:  # noqa: BLE001 — сырой текст ОС в настройках не показываем: только в журнал
+            log.warning("Не получилось читать клавиши: %s", exc)
+            self._live_keys = "клавиши не читаются (подробности в журнале govorilka.log)"
             self.liveKeysChanged.emit()
             return
         text = format_snapshot(snap)

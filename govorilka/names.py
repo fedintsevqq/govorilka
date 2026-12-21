@@ -42,11 +42,13 @@ NAMES = {word: _YO.get(word, word.capitalize()) for word in _RAW.split()}
 
 _WORD = r"([А-Яа-яЁё]+)"
 _GREETING_PREFIX = (
-    r"(?:да|привет|здравствуйте|здравствуй|добрый\s+день|доброе\s+утро|добрый\s+вечер|"
+    r"(?:да|привет|приветствую(?:\s+всех|\s+вас)?|здравствуйте|здравствуй|добрый\s+день|доброе\s+утро|добрый\s+вечер|"
     r"всем\s+привет|всем\s+здравствуйте),?\s*"
 )
 _INTRO = [
     re.compile(rf"\bменя зовут {_WORD}", re.IGNORECASE),
+    re.compile(rf"\b(?:мо[её] имя|имя мо[её])\s*[—–:-]?\s*{_WORD}\b", re.IGNORECASE),  # «Моё имя — Дмитрий»
+    re.compile(rf"\b{_WORD}\s+зовут\b", re.IGNORECASE),  # «а Олегом зовут» — имя перед «зовут»
     re.compile(rf"^(?:{_GREETING_PREFIX})?это {_WORD}\b", re.IGNORECASE),
     re.compile(rf"\b{_WORD},? на связи\b", re.IGNORECASE),
     re.compile(rf"\bна связи,? {_WORD}\b", re.IGNORECASE),  # «На связи Дмитрий»
@@ -57,15 +59,39 @@ _INTRO = [
 ]
 _ADDRESS_START = re.compile(rf"^{_WORD}[,!?…]", re.IGNORECASE)  # «Аня, …», «Аня!», «Аня?» — ответит Аня
 _GREETING = re.compile(  # «Привет, Дима» — тоже обращение: ответит Дима
-    rf"^(?:всем\s+привет|всем\s+здравствуйте|привет|здравствуй|здравствуйте|добрый\s+день|доброе\s+утро|добрый\s+вечер|доброго\s+времени|хай|салют)"
+    rf"^(?:всем\s+привет|всем\s+здравствуйте|привет|приветствую(?:\s+всех|\s+вас)?|здравствуй|здравствуйте|добрый\s+день|доброе\s+утро|добрый\s+вечер|доброго\s+времени|хай|салют)"
     rf",?\s+{_WORD}",
     re.IGNORECASE,
 )
 _THANKS = re.compile(rf"\b(?:спасибо|благодарю|понял|поняла|ок|хорошо),? {_WORD}[.!]?$", re.IGNORECASE)  # «спасибо, Дима» — Дима говорил
 
 
-def known_name(word: str) -> str | None:
-    return NAMES.get(word.lower().replace("ё", "е"))
+def known_name(word: str, exact: bool = False) -> str | None:
+    """Настоящее имя по словарю. exact=True — только именительная форма («ольга», но не «олега»):
+    словарю осечек нужно отличать кандидат именно-имя от чужой формы другого имени."""
+    low = word.lower().replace("ё", "е")
+    if low in NAMES:
+        return NAMES[low]
+    if exact:
+        return None
+    # Формы имён в косвенных падежах («Олегом», «Анну», «Игоря»): основа та же, окончание другое.
+    # Кандидаты проверяем по словарю настоящих имён, поэтому обычные слова («домом») сюда не попадают.
+    candidates: list[str] = []
+    if low.endswith(("ом", "ем")):
+        stem = low[:-2]
+        candidates += [stem, stem + "ь", stem + "й"]  # Олегом → Олег, Игорем → Игорь, Дмитрием → Дмитрий
+    if low.endswith("ой"):
+        candidates.append(low[:-2] + "а")  # Анной → Анна
+    if low.endswith(("а", "я", "у", "ю")):
+        candidates += [low[:-1], low[:-1] + "а"]  # Олега/Олегу → Олег; Анну → Анна
+        if low.endswith("я"):
+            candidates.append(low[:-1] + "ь")  # Игоря → Игорь
+    if low.endswith(("ы", "и", "е")):
+        candidates.append(low[:-1] + "а")  # Анны/Анне → Анна
+    for candidate in candidates:
+        if candidate in NAMES:
+            return NAMES[candidate]
+    return None
 
 
 def assign_participants(utterances: Iterable[Utterance], sources: set[str], taken: dict[str, str],

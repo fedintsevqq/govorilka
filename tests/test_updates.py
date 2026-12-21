@@ -33,6 +33,12 @@ def test_the_right_file_is_picked_for_each_system():
         assert info.asset_url == url and info.sha256 == digest and info.version == "0.3.3"
 
 
+def test_digest_prefix_case_and_bool_size_are_normalised():
+    release = {**RELEASE, "assets": [{**RELEASE["assets"][0], "digest": "SHA256:AA11", "size": True}]}
+    info = updates.parse_release(release, "windows-x64.exe")
+    assert info.sha256 == "aa11" and info.size == 0
+
+
 def test_release_notes_are_cut_and_unfit_releases_are_ignored():
     info = updates.parse_release(RELEASE, "windows-x64.exe")
     assert len(info.notes) <= updates.NOTES_LIMIT + 1 and info.notes.endswith("…")

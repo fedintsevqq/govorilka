@@ -335,6 +335,21 @@ def test_model_text_is_shown_without_images_links_and_html():
     assert "**жирно**" in shown and "сайт" in shown and "3 < 5 > 2" in shown
 
 
+def test_safe_markdown_drops_multiline_tags_comments_and_scripts():
+    # тег, развёрнутый на несколько строк, и HTML-комментарий раньше проходили в окно как есть
+    shown = summary.safe_markdown(
+        "Ввод <!-- служебное --> <img\nsrc=x onerror=alert(1)> <script>\nalert(2)\n</script> [текст](https://example.com/a(1)) хвост"
+    )
+    assert "onerror" not in shown and "<!--" not in shown and "alert" not in shown
+    assert "текст хвост" in shown  # адрес со скобкой внутри не оставлял хвостовую «)»
+
+
+def test_split_transcript_with_nonpositive_limit_does_not_hang():
+    # limit=0 раньше зацикливал _split_long_line навсегда: кусок пустой, строка та же
+    assert summary.split_transcript("ab cd", limit=0) == ["a", "b", "c", "d"]
+    assert summary.split_transcript("ab cd", limit=-3) == ["a", "b", "c", "d"]
+
+
 def test_garbage_from_the_model_is_recognised():
     assert summary.looks_like_text("Сегодня план: доделать релиз и проверить оплату.")
     assert summary.looks_like_text("Plan for today: ship the release.")

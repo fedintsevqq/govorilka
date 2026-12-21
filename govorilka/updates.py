@@ -58,8 +58,11 @@ def pick_asset(assets: object, suffix: str) -> dict | None:
 
 
 def _asset_size(asset: dict) -> int:
+    size = asset.get("size")
+    if isinstance(size, bool):
+        return 0  # True — не размер файла
     try:
-        return max(0, int(asset.get("size") or 0))
+        return max(0, int(size or 0))
     except (TypeError, ValueError):
         return 0
 
@@ -82,7 +85,7 @@ def parse_release(data: dict, suffix: str | None = None) -> UpdateInfo | None:
         asset_name=str(asset.get("name", "")),
         asset_url=str(asset.get("browser_download_url", "")),
         size=_asset_size(asset),
-        sha256=digest.removeprefix("sha256:") if digest.startswith("sha256:") else "",
+        sha256=digest[7:].lower() if digest[:7].lower() == "sha256:" else "",
     )
 
 

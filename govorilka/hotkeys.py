@@ -590,13 +590,13 @@ class HotkeyWatcher:
             fired = detector.update(snap, now) if detector is not None else False
             if dictation is not None:
                 self._watch_dictation(dictation, snap, now)
-        except Exception as exc:  # noqa: BLE001 — опрос не должен умирать молча, но и не должен падать
+        except Exception:  # noqa: BLE001 — опрос не должен умирать молча, но и не должен падать
             self._failures += 1
             if self._failures == 1 or self._failures % 30 == 0:  # раз в минуту, а не каждые две секунды
                 log.exception("Не получается читать состояние клавиш (подряд сбоев: %d)", self._failures)
             if not self._reported:
                 self._reported = True
-                self._on_error(f"Горячая клавиша не работает: {exc}")
+                self._on_error("Горячая клавиша не работает: не получается читать клавиши, подробности в журнале govorilka.log")
             self._retry_at = self._clock() + 2.0
             return
         if fired:

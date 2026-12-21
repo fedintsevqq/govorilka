@@ -125,7 +125,8 @@ class HelperCapture:
                 stderr=subprocess.PIPE,
             )
         except OSError as exc:
-            raise AudioError(f"Не запустил помощника захвата звука: {exc}") from exc
+            log.warning("Не запустил помощника захвата звука: %s", exc)  # английский текст ОС — только в журнал
+            raise AudioError("Не запустил помощника захвата звука: подробности в govorilka.log") from exc
         threading.Thread(target=self._read_stderr, name=f"audiotap-{source}-log", daemon=True).start()
         started = time.monotonic()
         while not self._ready.wait(0.2):

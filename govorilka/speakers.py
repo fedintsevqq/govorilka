@@ -25,9 +25,9 @@ MAX_SPEAKERS = 12
 
 
 def _usable_vector(vector: np.ndarray) -> bool:
-    """Отпечаток, на котором не падает scipy: конечный и ненулевой."""
+    """Отпечаток, на котором не падает scipy: конечный, ненулевой и плоский (не матрица)."""
     arr = np.asarray(vector, dtype=np.float64)
-    return bool(arr.size and np.isfinite(arr).all() and np.linalg.norm(arr) > 0)
+    return bool(arr.ndim == 1 and arr.size and np.isfinite(arr).all() and np.linalg.norm(arr) > 0)
 
 
 class SpeakerModel:
@@ -92,6 +92,7 @@ class Diarizer:
     short: list[Sample] = field(default_factory=list)  # короткие фразы: подписаны по ближайшему голосу, в группы не входят
     _centroids: dict[int, np.ndarray] = field(default_factory=dict)
     _changes: dict[float, int] = field(default_factory=dict)
+    _dim: int = 0  # размерность отпечатков этой записи: чужая размерность отпечаток отравляет, как пустой
 
     def assign(self, audio: np.ndarray, key: float | None = None) -> int:
         seconds = len(audio) / SAMPLE_RATE
@@ -100,6 +101,9 @@ class Diarizer:
         vector = self.embed(audio)
         if not _usable_vector(vector):
             return self.last  # пустой/битый отпечаток не отравляет историю: иначе regroup падал на каждой следующей фразе
+        if self._dim and int(np.asarray(vector).size) != self._dim:
+            return self.last  # отпечаток другой размерности ронял бы vstack на каждом следующем regroup
+        self._dim = int(np.asarray(vector).size)
         if key is None:
             self.last = self._label_for(vector)
             return self.last
@@ -195,6 +199,10 @@ def cluster_samples(vectors: list[np.ndarray], seconds: list[float], threshold: 
     if count == 1:
         return [0]
     usable = [_usable_vector(vector) for vector in vectors]
+    if any(usable):
+        # размерность основной массы голосов: чужая — битый отпечаток, иначе vstack всей выборки падает
+        dim = Counter(int(np.asarray(v).size) for v, ok in zip(vectors, usable, strict=True) if ok).most_common(1)[0][0]
+        usable = [ok and int(np.asarray(v).size) == dim for v, ok in zip(vectors, usable, strict=True)]
     if not all(usable):
         # нулевой/NaN-отпечаток роняет scipy на всей выборке: кластеризуем только годные,
         # битые фразы каждая остаётся своим осколком и не уводит чужие группы
@@ -262,4 +270,13 @@ def cluster_centroids(vectors: list[np.ndarray], seconds: list[float], labels: l
     """Усреднённый голос каждого кластера: нужен, чтобы узнавать знакомых и запоминать новых."""
     if not vectors:
         return {}
-    return _centroids(np.vstack(vectors).astype(np.float64), np.asarray(seconds, dtype=np.float64), np.asarray(labels))
+    result: dict[int, np.ndarray] = {}
+    for label in sorted(set(labels)):
+        members = [i for i, value in enumerate(labels) if value == label]
+        dim = int(np.asarray(vectors[members[0]]).size)
+        members = [i for i in members if int(np.asarray(vectors[i]).size) == dim]
+        matrix = np.vstack([np.asarray(vectors[i], dtype=np.float64).reshape(-1) for i in members])
+        weights = np.asarray([seconds[i] for i in members], dtype=np.float64)
+        total = (matrix * weights[:, None]).sum(axis=0)  # длинные фразы весят больше коротких
+        result[label] = total / (np.linalg.norm(total) or 1.0)
+    return result
