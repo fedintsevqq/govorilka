@@ -94,3 +94,31 @@ def test_marks_are_written_into_the_file():
     transcript.add(Utterance("", 5.0, "важное место", 5.0, SOURCE_MARK))
     markdown = transcript.to_markdown()
     assert "★" in markdown and "важное место" in markdown.lower()
+
+
+def test_text_with_a_line_break_stays_one_transcript_line(tmp_path):
+    # перевод строки внутри фразы разрывал формат файла: вторая половина перестаёт быть репликой,
+    # её не находит поиск и не видит правка
+    from govorilka import search
+
+    transcript = Transcript(datetime(2026, 5, 1, 12, 0), "Созвон")
+    transcript.add(Utterance("Собеседник 1", 1.0, "первая половина\nвторая половина", 3.0, "system", "Собеседник 1"))
+    markdown = transcript.to_markdown()
+    lines = [line for line in markdown.splitlines() if "половина" in line]
+    assert len(lines) == 1  # фраза не растянулась на две строки
+    assert "\n" not in search._plain(lines[0])
+    folder = tmp_path
+    (folder / "2026-05-01_созвон.md").write_text(markdown, encoding="utf-8")
+    hits = search.search(folder, "половина")
+    assert len(hits) == 1 and "вторая половина" in hits[0].text  # поиск видит всю фразу
+
+
+def test_speaker_name_with_a_colon_is_read_back(tmp_path):
+    # человек подписывает голос как удобно — «Марина: менеджер»; двоеточие раньше ломало разбор строки
+    from govorilka import search
+
+    transcript = Transcript(datetime(2026, 5, 1, 12, 0), "Созвон")
+    transcript.add(Utterance("Марина: менеджер", 1.0, "обсудили бюджет", 2.0, "system", "Марина: менеджер"))
+    (tmp_path / "2026-05-01_созвон.md").write_text(transcript.to_markdown(), encoding="utf-8")
+    hits = search.search(tmp_path, "бюджет")
+    assert hits and hits[0].speaker == "Марина: менеджер" and hits[0].stamp == "00:01"

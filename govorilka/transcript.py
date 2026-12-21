@@ -250,14 +250,21 @@ class Transcript:
         return "\n".join(format_line(u, markdown=False) for u in self.utterances)
 
 
+def _one_line(text: str) -> str:
+    """Текст одной строкой: перевод строки внутри фразы разорвал бы формат файла — вторая половина
+    перестала бы считаться репликой (её не находит поиск и не читает правка)."""
+    return " ".join(text.split())
+
+
 def format_line(u: Utterance, markdown: bool) -> str:
     """Одна строка транскрипта. Отметки и паузы пишутся иначе, чем реплики: у них нет говорящего."""
     stamp = f"[{format_offset(u.start)}]"
+    text = _one_line(u.text)
     if u.source == SOURCE_MARK:
-        return f"**{stamp} ★ {u.text}**" if markdown else f"{stamp} ★ {u.text}"
+        return f"**{stamp} ★ {text}**" if markdown else f"{stamp} ★ {text}"
     if u.source == SOURCE_NOTE:
-        return f"_{stamp} {u.text}_" if markdown else f"{stamp} {u.text}"
-    return f"**{stamp} {u.speaker}:** {u.text}" if markdown else f"{stamp} {u.speaker}: {u.text}"
+        return f"_{stamp} {text}_" if markdown else f"{stamp} {text}"
+    return f"**{stamp} {u.speaker}:** {text}" if markdown else f"{stamp} {u.speaker}: {text}"
 
 
 _WRITE_LOCKS: dict[Path, threading.Lock] = {}
