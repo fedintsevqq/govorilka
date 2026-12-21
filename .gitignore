@@ -31,3 +31,4 @@ crash.log
 ci-data/
 .coverage.*
 htmlcov/
+.sandbox_data/
