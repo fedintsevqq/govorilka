@@ -42,8 +42,7 @@ Popup {
     }
 
     function commit() {
-        if (row >= 0 && field.text.trim() !== "") backend.editSpeech(row, field.text)
-        close()
+        if (row >= 0 && backend.editSpeech(row, field.text)) close()
     }
 
     background: Bezel {}

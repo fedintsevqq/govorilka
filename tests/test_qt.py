@@ -242,6 +242,17 @@ def test_rename_speaker_when_file_save_fails_does_not_claim_success(backend, mon
     assert not any(kind == "success" for _, kind in toasts)  # счётчик подписанных в файл не врём
 
 
+def test_copy_summary_and_glossary_remove_explain_failure_and_no_text(backend, monkeypatch):
+    toasts: list[tuple[str, str]] = []
+    backend.toast.connect(lambda text, kind: toasts.append((text, kind)))
+    backend.copySummary()
+    assert toasts == [("Текста итогов пока нет: сначала составьте итоги", "notice")]
+    toasts.clear()
+    backend.controller.glossary_remove = lambda variant: False  # type: ignore[method-assign]
+    backend.removeGlossaryPair("кубер")
+    assert toasts == [("Не удалось убрать слово из словаря", "error")]
+
+
 def test_foreign_feed_event_cannot_be_edited_or_deleted(backend):
     # чужая встреча по ссылке: правка выглядела сохранённой, но при обновлении фида молча откатывалась
     from govorilka.eventcal import CalEvent
@@ -273,6 +284,41 @@ def test_editing_already_deleted_event_is_reported(backend):
     backend.toast.connect(lambda text, kind: toasts.append((text, kind)))
     assert backend.removeEvent("призрак") is True  # цель уже достигнута — окну можно закрыться
     assert toasts and "уже удалена" in toasts[-1][0]
+
+
+def test_caldav_events_without_href_are_synced_on_save_and_remove(backend, monkeypatch):
+    from govorilka import caldav
+    from govorilka.eventcal import CalEvent
+    from govorilka.qt import backend as backend_module
+
+    put, delete = [], []
+    monkeypatch.setattr(caldav, "put_event", lambda event, login, password, **kw: put.append(event))
+    monkeypatch.setattr(caldav, "delete_event",
+                        lambda event, login, password, **kw: delete.append((event, kw.get("calendar_url"))))
+
+    class SyncThread:
+        def __init__(self, target=None, name=None, daemon=None):
+            self._target = target
+
+        def start(self):
+            if self._target is not None:
+                self._target()
+
+    monkeypatch.setattr(backend_module.threading, "Thread", SyncThread)
+    monkeypatch.setattr(backend_module.secrets_store, "get_secret", lambda key: "pass")
+    backend._calendar.replace_calendar(
+        "caldav:https://dav.example/cal/",
+        [CalEvent(uid="server-1", title="Серверная", start="2026-12-21T15:00:00+03:00",
+                  end="2026-12-21T16:00:00+03:00", source="caldav:https://dav.example/cal/",
+                  calendar="caldav:https://dav.example/cal/")],
+    )
+    backend._caldav = [{"url": "https://dav.example", "user": "user",
+                        "collections": [{"url": "https://dav.example/cal/", "name": "Главная"}]}]
+    assert backend.saveEvent({"uid": "server-1", "title": "Моя правка", "date": "21.12.2026",
+                              "startTime": "16:00", "endTime": "17:00"}) == ""
+    assert [event.title for event in put] == ["Моя правка"]
+    assert backend.removeEvent("server-1") is True
+    assert delete == [(put[0], "https://dav.example/cal/")]
 
 
 def test_search_runs_in_background_and_late_query_wins(backend, qapp, tmp_path):

@@ -53,7 +53,9 @@ def load_feeds(path: Path) -> list[str]:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
-    return [str(item) for item in raw if isinstance(item, str) and item.startswith(("http://", "https://"))]
+    if not isinstance(raw, list):
+        return []
+    return [item for item in raw if isinstance(item, str) and item.startswith(("http://", "https://"))]
 
 
 def save_feeds(path: Path, urls: list[str]) -> None:
@@ -90,6 +92,8 @@ def _parse_dt(params: dict[str, str], value: str) -> datetime | None:
             return datetime.strptime(value, "%Y%m%d").astimezone()  # весь день — от полуночи местного
         except ValueError:
             return None
+        except OverflowError:  # 31.12.9999 не влезает в местный пояс при переводе
+            return datetime.strptime(value, "%Y%m%d").replace(tzinfo=timezone.utc)
     stamp = value.rstrip("Z")
     for fmt in ("%Y%m%dT%H%M%S", "%Y%m%dT%H%M"):
         try:
@@ -103,8 +107,14 @@ def _parse_dt(params: dict[str, str], value: str) -> datetime | None:
             except Exception:  # noqa: BLE001 — неизвестный пояс: берём местное, чем терять встречу
                 log.info("Часовой пояс %s не найден, беру местное время", tzid)
         if value.endswith("Z"):
-            return moment.replace(tzinfo=timezone.utc).astimezone()
-        return moment.astimezone()
+            try:
+                return moment.replace(tzinfo=timezone.utc).astimezone()
+            except OverflowError:  # край года 9999: в местный пояс не влезает — оставляем UTC
+                return moment.replace(tzinfo=timezone.utc)
+        try:
+            return moment.astimezone()
+        except OverflowError:
+            return moment.replace(tzinfo=timezone.utc)
     return None
 
 
@@ -120,7 +130,10 @@ def _to_event(parts: dict[str, tuple[dict[str, str], str]], calendar: str) -> Ca
     if "DTEND" in parts:
         end = _parse_dt(*parts["DTEND"])
     if end is None or end <= start:
-        end = start + (timedelta(days=1) if all_day else timedelta(hours=1))  # конец не назван — час или весь день
+        try:
+            end = start + (timedelta(days=1) if all_day else timedelta(hours=1))  # конец не назван — час или весь день
+        except OverflowError:  # 31.12.9999: дольше некуда — событие в одну точку лучше, чем потерянное
+            end = start
     title = _unescape(parts.get("SUMMARY", ("", "Встреча"))[1]).strip() or "Встреча"
     uid = _unescape(parts.get("UID", ("", ""))[1]).strip()
     return CalEvent(
@@ -246,8 +259,11 @@ def _occurrence_candidates(freq: str, interval: int, start: datetime,
         bymonthday = _int_list(rule.get("BYMONTHDAY", ""))
         byday = _weekday_codes(rule.get("BYDAY", ""))
         step = 0
-        while True:
+        # Битое правило (BYMONTHDAY=0, 32…) не даёт ни одного дня: без предела генератор крутил бы месяцы вечно
+        while step <= 12 * 250:
             year, month = _add_months(start.year, start.month, step * interval)
+            if year > 9999:
+                break
             for day in _month_candidate_days(year, month, bymonthday, byday, start.day):
                 yield datetime.combine(day, time_of_day)
             step += 1
@@ -256,7 +272,9 @@ def _occurrence_candidates(freq: str, interval: int, start: datetime,
         bymonthday = _int_list(rule.get("BYMONTHDAY", ""))
         byday = _weekday_codes(rule.get("BYDAY", ""))
         year = start.year
-        while True:
+        for _ in range(250):  # та же защита от битого правила, что и у MONTHLY выше
+            if year > 9999:
+                break
             for month in bymonth:
                 for day in _month_candidate_days(year, month, bymonthday, byday, start.day):
                     yield datetime.combine(day, time_of_day)

@@ -389,6 +389,23 @@ def test_name_given_after_the_call_reaches_the_file(app, tmp_path):
     assert "Аня" in c.last_file.read_text(encoding="utf-8")
 
 
+def test_missing_speaker_and_failed_mark_edit_are_explained(app):
+    from govorilka.transcript import SOURCE_MARK, Utterance
+
+    c, events = app
+    c.transcript = Transcript(datetime(2026, 1, 1), "т")
+    c.transcript.add(Utterance("Собеседник 1", 1.0, "привет", 2.0, "system", "Собеседник 1"))
+    c.transcript.add(Utterance("", 3.0, "о чём", 4.0, SOURCE_MARK))
+    assert c.rename_speaker("Собеседник 7", "Аня") == (0, True)
+    assert any("уже нет" in error for error in events.errors)
+    mark = next(item for item in c.transcript.utterances if item.source == SOURCE_MARK)
+    # отметка уже ушла из транскрипта: правка должна быть честно отклонена, а не молча пропущена
+    c.transcript.edit_note(mark, None)
+    changed, saved = c.edit_mark(mark, "новое о чём")
+    assert changed is False
+    assert any("отметку изменить не удалось" in error.lower() for error in events.errors)
+
+
 def test_renaming_a_label_that_no_longer_exists_changes_nothing():
     from datetime import datetime
 

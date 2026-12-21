@@ -81,7 +81,7 @@ def safe_slot(func):  # noqa: ANN001, ANN201
         except Exception as exc:  # noqa: BLE001
             log.exception("Ошибка в действии %s", func.__name__)
             self.toast.emit(f"Не получилось: {exc}", "error")
-            return None
+            return False if func.__annotations__.get("return") is bool else None
 
     return wrapper
 
@@ -713,6 +713,8 @@ class Backend(QObject):
         if self._transcript and self._transcript.summary:
             QGuiApplication.clipboard().setText(self._transcript.summary)
             self.toast.emit("Итоги скопированы", "success")
+        else:
+            self.toast.emit("Текста итогов пока нет: сначала составьте итоги", "notice")
 
     # ---------- пункты-действия из итогов ----------
 
@@ -1319,8 +1321,8 @@ class Backend(QObject):
         except OSError:
             return "Не получилось сохранить встречу: проверьте место на диске и права на папку данных"
         self.calendarChanged.emit()
-        if event.source.startswith("caldav") and event.href:
-            self._caldav_send(event, "put")  # правка уходит на сервер фоном
+        if event.source.startswith("caldav"):
+            self._caldav_send(event, "put")  # правка уходит на сервер фоном, адрес без href строится по uid
         return ""
 
     @Slot(str, result=bool)
@@ -1343,7 +1345,7 @@ class Backend(QObject):
         if not deleted:
             return False
         self.calendarChanged.emit()
-        if event.source.startswith("caldav") and event.href:
+        if event.source.startswith("caldav"):
             self._caldav_send(event, "delete")
         return True
 
@@ -1590,8 +1592,11 @@ class Backend(QObject):
             try:
                 if method == "put":
                     caldav.put_event(event, entry["user"], password)
-                else:
+                elif event.href:
                     caldav.delete_event(event, entry["user"], password)
+                else:  # адреса у события нет: серверный файл строится по uid в его календаре
+                    caldav.delete_event(event, entry["user"], password,
+                                        calendar_url=event.calendar.removeprefix("caldav:"))
             except ValueError as exc:
                 self._caldav_note_in.emit("Правка не ушла в календарь: " + str(exc) if method == "put"
                                           else "Удаление не ушло в календарь: " + str(exc))
@@ -1621,7 +1626,10 @@ class Backend(QObject):
     @Slot(str)
     @safe_slot
     def removeGlossaryPair(self, variant: str) -> None:  # noqa: N802
-        self.controller.glossary_remove(variant)
+        if self.controller.glossary_remove(variant):
+            self.toast.emit("Убрал из словаря", "info")
+        else:
+            self.toast.emit("Не удалось убрать слово из словаря", "error")
 
     @Property("QVariantList", notify=searchResultsChanged)
     def searchResults(self) -> list:  # noqa: N802
@@ -1756,41 +1764,52 @@ class Backend(QObject):
         self.toast.emit("Готово. Откройте Говорилку заново и разрешите доступ.", "success")
         QTimer.singleShot(1500, QGuiApplication.quit)
 
-    @Slot(int, str)
+    @Slot(int, str, result=bool)
     @safe_slot
-    def editMark(self, row: int, text: str) -> None:  # noqa: N802
-        """Подписать отметку своими словами. Пустой текст возвращает прежнюю подпись «Отметка»."""
+    def editMark(self, row: int, text: str) -> bool:  # noqa: N802
+        """Подписать отметку своими словами. Пустой текст возвращает прежнюю подпись «Отметка».
+
+        True — лист можно закрывать; False — отметка уже ушла, лист остаётся и контроллер уже всё объяснил."""
         item = self._mark_at(row)
         if item is None:
-            return
+            return False
         changed, saved = self.controller.edit_mark(item, text.strip() or "Отметка")
         if changed:
             self._refresh()  # сразу: следующая правка должна видеть уже новую строку, а не прежнюю
             if saved:  # не записалось в файл — ошибку уже показал контроллер, вторым тостом не врём
                 self.toast.emit("Отметка обновлена, в файле тоже", "success")
+        else:
+            self._refresh()
+        return changed
 
-    @Slot(int)
+    @Slot(int, result=bool)
     @safe_slot
-    def deleteMark(self, row: int) -> None:  # noqa: N802
+    def deleteMark(self, row: int) -> bool:  # noqa: N802
         item = self._mark_at(row)
-        if item is not None:
-            changed, saved = self.controller.edit_mark(item, None)
-            if changed:
-                self._refresh()
-                if saved:
-                    self.toast.emit("Отметка убрана", "success")
+        if item is None:
+            return False
+        changed, saved = self.controller.edit_mark(item, None)
+        if changed:
+            self._refresh()
+            if saved:
+                self.toast.emit("Отметка убрана", "success")
+        else:
+            self._refresh()
+        return changed
 
-    @Slot(int, str)
+    @Slot(int, str, result=bool)
     @safe_slot
-    def editSpeech(self, row: int, text: str) -> None:  # noqa: N802
-        """Поправить реплику вручную: текст меняется в ленте и в файле транскрипта."""
+    def editSpeech(self, row: int, text: str) -> bool:  # noqa: N802
+        """Поправить реплику вручную: текст меняется в ленте и в файле транскрипта.
+
+        True — лист можно закрывать; False — пустой текст или реплика уже изменилась (лист остаётся)."""
         rows = self._model.rows
         if not 0 <= row < len(rows) or rows[row].kind == "partial":
-            return
+            return False
         text = text.strip()
         if not text:
             self.toast.emit("Пустой текст не сохранить", "error")
-            return
+            return False
         changed, saved = self.controller.edit_utterance(rows[row].key, text)
         if changed:
             self._refresh()
@@ -1798,6 +1817,7 @@ class Backend(QObject):
                 self.toast.emit("Реплика обновлена, в файле тоже", "success")
         else:  # реплика уже изменилась: контроллер объяснил причину, окно покажет актуальную
             self._refresh()
+        return changed
 
     # ---------- подсветка неуверенных мест ----------
 
@@ -1860,17 +1880,22 @@ class Backend(QObject):
             return None
         return rows[row].key
 
-    @Slot(str, str)
+    @Slot(str, str, result=bool)
     @safe_slot
-    def renameSpeaker(self, voice_id: str, name: str) -> None:  # noqa: N802
-        """Подписать говорящего именем: во всех его репликах и, если включена память голосов, навсегда."""
+    def renameSpeaker(self, voice_id: str, name: str) -> bool:  # noqa: N802
+        """Подписать говорящего именем: во всех его репликах и, если включена память голосов, навсегда.
+
+        True — лист можно закрывать (имя встало или уже стояло); False — говорящего уже нет."""
         if not name.strip():
-            return
+            return False
         changed, saved = self.controller.rename_speaker(voice_id, name)
         self._schedule_refresh()
         self.settingsChanged.emit()
         if changed and saved:  # не записалось в файл — ошибку уже показал контроллер, счётчик не врём
             self.toast.emit(f"«{name.strip()}»: подписано реплик — {changed}", "success")
+        transcript = self.controller.transcript
+        already = transcript is not None and transcript.display_name(voice_id) == name.strip()
+        return changed > 0 or already
 
     @Slot()
     @safe_slot

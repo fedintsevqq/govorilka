@@ -219,7 +219,10 @@ def numbers(text: str) -> str:
         index = end
     result = text
     for start, end, value in reversed(runs):
-        digit = str(int(value)) if float(value).is_integer() else str(value).replace(".", ",")
+        if float(value).is_integer():
+            digit = str(int(value))
+        else:
+            digit = f"{value:.3f}".rstrip("0").rstrip(".").replace(".", ",")
         result = result[:start] + digit + result[end:]
     return re.sub(r"(\d+)\s+(?:процент[ао]в?|%)", r"\1%", result)
 

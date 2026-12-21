@@ -72,6 +72,33 @@ def test_explicit_past_date_is_not_proposed():
     assert hint_from_line("В этом году встреча уже прошла: 3 марта 2026 в 11:30", TODAY) is None
 
 
+def test_invalid_time_does_not_hide_valid_one_later_in_line():
+    hint = hint_from_line("24 декабря в 25:00, затем в 15:00", TODAY)
+    assert hint is not None and hint.time == "15:00"
+    hint = hint_from_line("Созвон 24 декабря в 12:60, в 15:00", TODAY)
+    assert hint is not None and hint.time == "15:00"
+
+
+def test_dot_time_at_sentence_start_is_not_a_date():
+    hint = hint_from_line("В 15.05 подтвердим встречу 24 декабря", TODAY)
+    assert hint is not None and hint.date == "24.12.2026" and hint.time == "15:05"
+    hint = hint_from_line("В 3.05 подтвердим встречу 24.12", TODAY)
+    assert hint is not None and hint.date == "24.12.2026" and hint.time == "03:05"
+
+
+def test_hours_with_day_part():
+    assert hint_from_line("24 декабря в 5 часов вечера", TODAY).time == "17:00"
+    assert hint_from_line("24 декабря в 3 часа дня", TODAY).time == "15:00"
+    assert hint_from_line("24 декабря в 9 часов утра", TODAY).time == "09:00"
+    assert hint_from_line("24 декабря в 12 часов дня", TODAY).time == "12:00"
+
+
+def test_relative_days():
+    assert hint_from_line("Созвонимся завтра в 15:00", TODAY).date == "20.12.2026"
+    assert hint_from_line("Послезавтра в 10:00 обсудим", TODAY).date == "21.12.2026"
+    assert hint_from_line("Сегодня в 18:00 — планёрка", TODAY).date == "19.12.2026"
+
+
 def test_past_date_in_line_does_not_hide_a_future_one():
     hint = hint_from_line("Сначала было 5 мая 2025 в 15:00, а потом решили собраться 24 декабря в 12:00", TODAY)
     assert hint is not None and hint.date == "24.12.2026" and hint.time == "12:00"

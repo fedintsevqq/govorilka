@@ -47,8 +47,7 @@ Popup {
 
     function commit() {
         const name = field.text.trim()
-        if (name !== "") backend.renameSpeaker(voiceId, name)
-        close()
+        if (name === "" || backend.renameSpeaker(voiceId, name)) close()
     }
 
     background: Bezel {}

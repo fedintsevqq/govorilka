@@ -67,6 +67,13 @@ def test_auto_type_is_read_from_config_json(tmp_path):
         asr_models.parse(asr_models.dir_key("auto", tmp_path))
 
 
+def test_auto_type_rejects_a_non_object_config_json(tmp_path):
+    for body in ("[]", "42", '"модель"'):
+        (tmp_path / "config.json").write_text(body, encoding="utf-8")
+        with pytest.raises(asr_models.ModelError, match="config.json"):
+            asr_models.parse(asr_models.dir_key("auto", tmp_path))
+
+
 def test_a_broken_or_unknown_model_key_in_settings_falls_back_to_the_default(tmp_path):
     path = tmp_path / "settings.json"
     for broken in ("чужая-модель", "hf:мусор", "dir:тип:"):

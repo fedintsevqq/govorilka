@@ -593,6 +593,10 @@ class Controller:
             self.listener.on_error("Идёт обработка записи. Измените отметку через секунду.")
             return False, False
         changed = self.transcript.edit_note(utterance, text)  # type: ignore[arg-type]
+        if not changed:
+            # отметку уже убрали или уточнение заменило реплики: молча не применять (как в edit_utterance)
+            self.listener.on_error("Отметку изменить не удалось: она уже изменилась или была убрана. Список обновится — попробуйте ещё раз")
+            return False, False
         saved = changed and self.save_now()
         if changed and not saved:
             self.listener.on_error("Отметка изменилась в ленте, но файл сохранить не получилось: проверьте место на диске.")
@@ -738,6 +742,10 @@ class Controller:
             # голоса как раз уточняются: имя встало бы между чтением и записью результата и пропало бы
             self.listener.on_error("Голоса ещё уточняются. Подпишите человека через секунду.")
             return 0, False
+        if not any((u.voice_id or u.speaker) == voice_id for u in self.transcript.utterances):
+            # ярлык уже убрало уточнение голосов: имя некуда ставить — человек должен знать, а не гадать
+            self.listener.on_error("Этого говорящего уже нет в разговоре: список свежих голосов обновится")
+            return 0, True
         changed = self.transcript.rename_voice(voice_id, name)
         saved = False
         if changed:

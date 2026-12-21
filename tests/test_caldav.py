@@ -130,6 +130,15 @@ def test_event_to_ics_round_trips_through_the_parser():
     assert parsed[0].notes == "Обсудить планы"
 
 
+def test_delete_event_without_href_still_sends_delete():
+    event = CalEvent(uid="abc", title="Встреча", start="2026-12-21T15:00:00+03:00",
+                     end="2026-12-21T16:00:00+03:00",
+                     calendar="caldav:https://dav.example/cal/")
+    server = FakeServer({("DELETE", "https://dav.example/cal/abc.ics"): b""})
+    caldav.delete_event(event, "user", "pass", calendar_url="https://dav.example/cal/", open_url=server)
+    assert server.seen == [("DELETE", "https://dav.example/cal/abc.ics")]
+
+
 def test_put_event_goes_to_its_own_address():
     event = CalEvent(uid="abc", title="Встреча", start="2026-12-21T15:00:00+03:00",
                      end="2026-12-21T16:00:00+03:00",

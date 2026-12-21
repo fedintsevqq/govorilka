@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from typing import Iterable
 
 from govorilka import textclean
@@ -15,11 +15,13 @@ _MONTHS = {
 }
 # «24 декабря»: день и месяц словом — как их произносят в разговоре
 _WORD_DATE_RE = re.compile(r"\b(\d{1,2})\s+(" + "|".join(_MONTHS) + r")\b", re.IGNORECASE)
-# «24.12.2026» и «24.12»: цифрами; «в 15.30» датой не считаем — перед ними предлог «в»
-_NUM_DATE_RE = re.compile(r"(?<![\d.])(?<!в )(\d{1,2})\.(\d{1,2})(?:\.(20\d{2}))?(?![\d.])")
+# «24.12.2026» и «24.12»: цифрами; «в 15.30» датой не считаем — перед ними предлог «в» (в начале фразы — «В»)
+_NUM_DATE_RE = re.compile(r"(?<![\d.])(?<![вВ] )(\d{1,2})\.(\d{1,2})(?:\.(20\d{2}))?(?![\d.])")
 _TIME_RE = re.compile(r"\b(\d{1,2}):(\d{2})\b")
-_DOT_TIME_RE = re.compile(r"(?:^|[\s,])в\s+(\d{1,2})\.(\d{2})(?!\d)")
-_HOURS_RE = re.compile(r"(?:^|[\s,])в\s+(\d{1,2})\s+час(?:ов|а)?\b", re.IGNORECASE)
+_DOT_TIME_RE = re.compile(r"(?:^|[\s,])в\s+(\d{1,2})\.(\d{2})(?!\d)", re.IGNORECASE)
+_HOURS_RE = re.compile(r"(?:^|[\s,])в\s+(\d{1,2})\s+час(?:ов|а)?(?:\s+(утра|дня|вечера|ночи))?\b", re.IGNORECASE)
+_RELATIVE_DAY_RE = re.compile(r"\b(сегодня|завтра|послезавтра)\b", re.IGNORECASE)
+_RELATIVE_DAYS = {"сегодня": 0, "завтра": 1, "послезавтра": 2}
 _YEAR_RE = re.compile(r"\b(20\d{2})\b")
 
 
@@ -75,20 +77,33 @@ def _find_date(prepared: str, today: date) -> tuple[str, list[tuple[int, int]]] 
         if resolved < today:
             continue
         return f"{day:02d}.{month:02d}.{year}", [match.span()]
+    relative = _RELATIVE_DAY_RE.search(prepared)
+    if relative is not None:
+        resolved = today + timedelta(days=_RELATIVE_DAYS[relative.group(1).lower()])
+        return resolved.strftime("%d.%m.%Y"), [relative.span()]
     return None
 
 
 def _find_time(prepared: str) -> str | None:
-    """Время в строке: «15:00», «в 15.30» или «в 15 часов». Неверные значения — не время."""
-    match = _TIME_RE.search(prepared)
-    if match and int(match.group(1)) <= 23 and int(match.group(2)) <= 59:
-        return f"{int(match.group(1)):02d}:{int(match.group(2)):02d}"
-    match = _DOT_TIME_RE.search(prepared)
-    if match and int(match.group(1)) <= 23 and int(match.group(2)) <= 59:
-        return f"{int(match.group(1)):02d}:{int(match.group(2)):02d}"
-    match = _HOURS_RE.search(prepared)
-    if match and int(match.group(1)) <= 23:
-        return f"{int(match.group(1)):02d}:00"
+    """Время в строке: «15:00», «в 15.30» или «в 15 часов». Неверные значения — не время.
+
+    Неверное время («25:00») не перегораживает дорогу верному дальше по фразе: ищем первое возможное."""
+    for match in _TIME_RE.finditer(prepared):
+        if int(match.group(1)) <= 23 and int(match.group(2)) <= 59:
+            return f"{int(match.group(1)):02d}:{int(match.group(2)):02d}"
+    for match in _DOT_TIME_RE.finditer(prepared):
+        if int(match.group(1)) <= 23 and int(match.group(2)) <= 59:
+            return f"{int(match.group(1)):02d}:{int(match.group(2)):02d}"
+    for match in _HOURS_RE.finditer(prepared):
+        hour = int(match.group(1))
+        if hour > 23:
+            continue
+        part = (match.group(2) or "").lower()
+        if part in ("вечера", "дня") and 1 <= hour < 12:
+            hour += 12  # «5 часов вечера» — это 17:00, а «3 часа дня» — 15:00
+        elif part == "ночи" and hour == 12:
+            hour = 0  # «12 часов ночи» — полночь
+        return f"{hour:02d}:00"
     return None
 
 

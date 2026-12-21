@@ -191,6 +191,9 @@ def put_event(event: CalEvent, user: str, password: str, open_url: Callable | No
           {"Content-Type": "text/calendar; charset=utf-8"}, open_url)
 
 
-def delete_event(event: CalEvent, user: str, password: str, open_url: Callable | None = None) -> None:
-    if event.href:
-        _call(event.href, "DELETE", user, password, None, None, open_url)
+def delete_event(event: CalEvent, user: str, password: str, open_url: Callable | None = None,
+                 calendar_url: str | None = None) -> None:
+    """Убрать встречу с сервера. Без адреса у события — как у put_event: файл по uid в календаре."""
+    base = calendar_url or event.calendar.removeprefix("caldav:")
+    url = event.href or f"{base.rstrip('/')}/{event.uid}.ics"
+    _call(url, "DELETE", user, password, None, None, open_url)

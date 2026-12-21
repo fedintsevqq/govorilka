@@ -89,6 +89,13 @@ def test_fetch_checks_the_scheme_and_reports_network_trouble():
         icalfeed.fetch("https://example.com/cal.ics", opener=broken)
 
 
+def test_feed_list_rejects_non_list_json_top_level(tmp_path: Path):
+    path = tmp_path / "feeds.json"
+    for body in ("42", "null", '{"url":"https://example.com/cal.ics"}', '"https://example.com/cal.ics"'):
+        path.write_text(body, encoding="utf-8")
+        assert icalfeed.load_feeds(path) == []
+
+
 def test_feed_list_round_trip(tmp_path: Path):
     path = tmp_path / "feeds.json"
     assert icalfeed.load_feeds(path) == []  # файла ещё нет
@@ -188,6 +195,29 @@ def test_recurrence_skips_exdate_and_applies_override():
     assert _starts([by_title["Планёрка"]]) == [monday.astimezone()]  # второй понедельник заменён переносом, не дублируется
     moved = datetime.fromisoformat(by_title["Планёрка перенесена"].start)
     assert (moved.date(), moved.hour) == (second.date(), 15)
+
+
+def test_broken_monthly_recurrence_does_not_spin_forever():
+    ics = _feed(
+        "BEGIN:VEVENT\nUID:broken-month-0\nSUMMARY:Сломанное правило\n"
+        "DTSTART:20200101T120000\nDTEND:20200101T130000\n"
+        "RRULE:FREQ=MONTHLY;BYMONTHDAY=0\nEND:VEVENT\n"
+        "BEGIN:VEVENT\nUID:broken-month-32\nSUMMARY:Сломанное правило\n"
+        "DTSTART:20200101T120000\nDTEND:20200101T130000\n"
+        "RRULE:FREQ=MONTHLY;BYMONTHDAY=32\nEND:VEVENT\n"
+    )
+    assert icalfeed.parse_ics(ics, calendar="https://cal.example/f.ics") == []
+
+
+def test_events_at_year_9999_boundary_are_parsed():
+    ics = _feed(
+        "BEGIN:VEVENT\nUID:far-future\nSUMMARY:Самая далёкая\n"
+        "DTSTART:99991231T235959Z\nDTEND:99991231T235959Z\nEND:VEVENT\n"
+        "BEGIN:VEVENT\nUID:far-day\nSUMMARY:Далёкая целый день\n"
+        "DTSTART:99991231\nDTEND:99991231\nEND:VEVENT\n"
+    )
+    titles = {event.title for event in icalfeed.parse_ics(ics, calendar="https://cal.example/f.ics")}
+    assert titles == {"Самая далёкая", "Далёкая целый день"}
 
 
 def test_cancelled_recurring_event_shows_nothing():

@@ -38,6 +38,13 @@ def test_fraction_phrases_become_one_number():
     assert textclean.numbers("разделить с половиной") == "разделить с половиной"
 
 
+def test_repeating_thirds_are_rounded_not_printed_as_float():
+    assert textclean.numbers("два с третью литра") == "2,333 литра"
+    assert textclean.numbers("один с третью") == "1,333"
+    assert textclean.numbers("два с двумя третями") == "2,667"
+    assert textclean.numbers("двадцать три с третью процента") == "23,333%"
+
+
 def test_mixed_fractions_become_one_number():
     assert textclean.numbers("две целых пять десятых") == "2,5"
     assert textclean.numbers("две целых пять сотых") == "2,05"

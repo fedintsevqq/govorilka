@@ -148,9 +148,12 @@ def read_model_type(folder: Path) -> str:
             f"В папке нет файла config.json, по нему определяется тип модели. Выберите тип вручную: {folder}"
         )
     try:
-        model_type = str(json.loads(config.read_text(encoding="utf-8")).get("model_type", ""))
+        raw = json.loads(config.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise ModelError(f"Не прочитал config.json: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise ModelError("Не прочитал config.json: в файле не объект с описанием модели")
+    model_type = str(raw.get("model_type", ""))
     if model_type not in KNOWN_TYPES:
         raise ModelError(
             f"Тип «{model_type or 'не указан'}» из config.json Говорилка не поддерживает или не может определить сама. "
