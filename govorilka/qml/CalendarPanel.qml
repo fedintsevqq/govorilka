@@ -55,47 +55,73 @@ ColumnLayout {
         cursor = new Date(cursor.getFullYear(), cursor.getMonth() + delta, 1)
     }
 
-    RowLayout {
+    Item {
         Layout.fillWidth: true
-        spacing: 8
-        Text {
-            text: "‹"
-            font.pixelSize: 22
-            color: prevHover.hovered ? Theme.accent : Theme.textSecondary
-            padding: 4
-            HoverHandler { id: prevHover }
-            TapHandler { onTapped: panel.shiftMonth(-1) }
-            ToolTip.visible: prevHover.hovered
-            ToolTip.text: "Предыдущий месяц"
+        implicitHeight: 44
+
+        // навигация по месяцам — ровно посередине панели
+        RowLayout {
+            anchors.centerIn: parent
+            spacing: 4
+            Item {   // зона клика стрелки больше самого глифа
+                width: 34; height: 34
+                HoverHandler { id: prevHover }
+                Text {
+                    anchors.centerIn: parent
+                    text: "‹"
+                    font.pixelSize: 24
+                    color: prevHover.hovered ? Theme.accent : Theme.textSecondary
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: panel.shiftMonth(-1)
+                }
+                ToolTip.visible: prevHover.hovered
+                ToolTip.text: "Предыдущий месяц"
+            }
+            Text {
+                text: panel.monthNames[panel.cursor.getMonth()] + " " + panel.cursor.getFullYear()
+                font.pixelSize: 17
+                font.weight: Font.DemiBold
+                color: Theme.text
+                Layout.preferredWidth: 150
+                horizontalAlignment: Text.AlignHCenter
+            }
+            Item {
+                width: 34; height: 34
+                HoverHandler { id: nextHover }
+                Text {
+                    anchors.centerIn: parent
+                    text: "›"
+                    font.pixelSize: 24
+                    color: nextHover.hovered ? Theme.accent : Theme.textSecondary
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: panel.shiftMonth(1)
+                }
+                ToolTip.visible: nextHover.hovered
+                ToolTip.text: "Следующий месяц"
+            }
         }
-        Text {
-            text: panel.monthNames[panel.cursor.getMonth()] + " " + panel.cursor.getFullYear()
-            font.pixelSize: 17
-            font.weight: Font.DemiBold
-            color: Theme.text
-            Layout.minimumWidth: 190
-            horizontalAlignment: Text.AlignHCenter
-        }
-        Text {
-            text: "›"
-            font.pixelSize: 22
-            color: nextHover.hovered ? Theme.accent : Theme.textSecondary
-            padding: 4
-            HoverHandler { id: nextHover }
-            TapHandler { onTapped: panel.shiftMonth(1) }
-            ToolTip.visible: nextHover.hovered
-            ToolTip.text: "Следующий месяц"
-        }
-        Item { Layout.fillWidth: true }
-        IconButton {
-            iconName: "edit"
-            tip: "Новая встреча"
-            onClicked: sheet.ask(null, panel.selected)
-        }
-        IconButton {
-            iconName: "folder"
-            tip: "Календари по ссылке: Яндекс, Google, Outlook"
-            onClicked: feedSheet.open()
+
+        // действия — у правого края, как были
+        RowLayout {
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 2
+            IconButton {
+                iconName: "edit"
+                tip: "Новая встреча"
+                onClicked: sheet.ask(null, panel.selected)
+            }
+            IconButton {
+                iconName: "folder"
+                tip: "Календари по ссылке: Яндекс, Google, Outlook"
+                onClicked: feedSheet.open()
+            }
         }
     }
 
