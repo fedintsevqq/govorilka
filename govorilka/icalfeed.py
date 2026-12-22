@@ -117,7 +117,10 @@ def _parse_dt(params: dict[str, str], value: str) -> datetime | None:
             return None
         except OverflowError:  # 31.12.9999 не влезает в местный пояс при переводе
             return datetime.strptime(value, "%Y%m%d").replace(tzinfo=timezone.utc)
-    stamp = value.rstrip("Z")
+    if len(value) > 8 and value[8] == " ":  # фиды с пробелом вместо «T» («20261220 100000») — та же дата
+        value = value[:8] + "T" + value[9:]
+    zulu = value.endswith(("Z", "z"))  # UTC метят и маленькой «z» — событие от этого не должно теряться
+    stamp = value[:-1] if zulu else value
     for fmt in ("%Y%m%dT%H%M%S.%f", "%Y%m%dT%H%M%S", "%Y%m%dT%H%M"):
         try:
             moment = datetime.strptime(stamp, fmt)
@@ -129,7 +132,7 @@ def _parse_dt(params: dict[str, str], value: str) -> datetime | None:
                 return moment.replace(tzinfo=ZoneInfo(_WINDOWS_TZID.get(tzid, tzid)))  # пояс встречи, а не компьютера
             except Exception:  # noqa: BLE001 — неизвестный пояс: берём местное, чем терять встречу
                 log.info("Часовой пояс %s не найден, беру местное время", tzid)
-        if value.endswith("Z"):
+        if zulu:
             try:
                 return moment.replace(tzinfo=timezone.utc).astimezone()
             except OverflowError:  # край года 9999: в местный пояс не влезает — оставляем UTC
@@ -173,9 +176,9 @@ def _to_event(parts: dict[str, tuple[dict[str, str], str]], calendar: str) -> Ca
                 end = start + span
             except OverflowError:
                 end = start
-    if end is None or end <= start:
+    if end is None or end < start:
         try:
-            end = start + (timedelta(days=1) if all_day else timedelta(hours=1))  # конец не назван — час или весь день
+            end = start + (timedelta(days=1) if all_day else timedelta(hours=1))  # конец не назван — час или весь день; названный DTEND=DTSTART — событие в точку, не час
         except OverflowError:  # 31.12.9999: дольше некуда — событие в одну точку лучше, чем потерянное
             end = start
     title = _unescape(parts.get("SUMMARY", ("", "Встреча"))[1]).strip() or "Встреча"

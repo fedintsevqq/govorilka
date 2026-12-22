@@ -117,6 +117,8 @@ def availability_hint(country: str | None) -> str:
 
 def resolve(choice: str) -> str:
     """Неизвестное или устаревшее значение (например, прежнее «auto») — просто скопировать."""
+    if not isinstance(choice, str):  # мусор вместо выбора — просто скопировать, а не AttributeError
+        return CLIPBOARD
     key = choice.strip().lower()  # регистр и пробелы из ручной правки настроек не должны терять выбор
     return key if key in TARGETS else CLIPBOARD
 

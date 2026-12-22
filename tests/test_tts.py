@@ -74,3 +74,9 @@ def test_missing_piper_message(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(builtins, "__import__", blocked)
     with pytest.raises(tts.TtsError, match="piper-tts"):
         tts._engine()
+
+
+def test_plain_survives_none_and_strips_link_targets():
+    # None раньше ронял TypeError; ссылка читается текстом, а не адресом
+    assert tts.plain(None) == ""
+    assert tts.plain("смотри [ссылку](https://example.com/x) тут") == "смотри ссылку тут"

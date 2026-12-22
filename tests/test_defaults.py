@@ -133,3 +133,13 @@ def test_startup_failure_text_names_the_cause():
     text = app.startup_failure_text(PermissionError(13, "Permission denied"))
     assert "нет прав на папку данных" in text and "GOVORILKA_DATA_DIR" in text
     assert "PermissionError" not in text and "Permission denied" not in text
+
+
+def test_transcripts_dir_pointing_at_a_file_falls_back(tmp_path):
+    # в настройках папкой указан существующий файл: запись транскриптов падала бы позже и непонятно где
+    blocker = tmp_path / "файл вместо папки"
+    blocker.write_text("x", encoding="utf-8")
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"transcripts_dir": str(blocker)}), encoding="utf-8")
+    loaded = load_settings(path)
+    assert loaded.transcripts_path != blocker  # папкой быть не может то, что уже файл

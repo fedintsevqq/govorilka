@@ -19,7 +19,7 @@ import time
 from datetime import datetime, timedelta
 from dataclasses import asdict, fields, replace
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 
 import numpy as np
 from PySide6.QtCore import Property, QMimeData, QObject, Qt, QTimer, QUrl, Signal, Slot
@@ -1397,6 +1397,8 @@ class Backend(QObject):
         url = url.strip()
         if not url.lower().startswith(("http://", "https://")):
             return "Ссылка должна начинаться с http:// или https://"
+        if not urlparse(url).netloc:  # «http://» без адреса: событие брать неоткуда
+            return "Неверный адрес календаря: укажите адрес целиком, например https://dav.example.com"
         if url in self._feed_urls:
             return "Эта ссылка уже подключена"
         self._feed_urls.append(url)
@@ -1516,6 +1518,8 @@ class Backend(QObject):
         url = url.strip()
         if not url.lower().startswith(("http://", "https://")):
             return "Ссылка должна начинаться с http:// или https://"
+        if not urlparse(url).netloc:  # «http://» без адреса раньше доходил до хранилища паролей
+            return "Неверный адрес календаря: укажите адрес целиком, например https://dav.example.com"
         if not user.strip():
             return "Нужно указать логин — обычно это ваша почта"
         if not password:

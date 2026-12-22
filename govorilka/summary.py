@@ -181,8 +181,8 @@ def default_llm(ram_gb: float = 0.0) -> str:
     На компьютере с 8 ГБ Qwen3 4B запустится, но итоги будут считаться медленно, а другие программы
     тормозить: такому компьютеру берём модель полегче. Выбранная в настройках модель остаётся своей.
     """
-    if ram_gb <= 0:
-        ram_gb = total_ram_gb()
+    if not isinstance(ram_gb, (int, float)) or isinstance(ram_gb, bool) or ram_gb <= 0:
+        ram_gb = total_ram_gb()  # память не назвали числом — узнаём сами, а не падаем TypeError-ом
     if ram_gb <= 0:  # память не узнали: рекомендованная подходит обычному ноутбуку
         return DEFAULT_LLM
     for comfortable in (True, False):  # сперва ищем модель по комфортному минимуму, потом — по жёсткому

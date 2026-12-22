@@ -122,6 +122,9 @@ def unload() -> None:
 
 def plain(text: str) -> str:
     """Текст для чтения вслух: без разметки Markdown, кода и длинных списков."""
+    if not isinstance(text, str):  # пустой ответ подсказки — молчим, а не падаем TypeError-ом
+        return ""
+    text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)  # ссылка читается её текстом, а не адресом вслух
     text = re.sub(r"```.*?```", " ", text, flags=re.S)
     text = re.sub(r"^#+\s*", "", text, flags=re.M)
     text = re.sub(r"[*_`>|]", "", text)

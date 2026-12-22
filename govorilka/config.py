@@ -161,7 +161,10 @@ class Settings:
     @property
     def transcripts_path(self) -> Path:
         # пустая папка (битый файл настроек) — прежнее умолчание, а не текущая папка «.»
-        return Path(self.transcripts_dir) if self.transcripts_dir.strip() else DEFAULT_TRANSCRIPTS_DIR
+        path = Path(self.transcripts_dir) if self.transcripts_dir.strip() else DEFAULT_TRANSCRIPTS_DIR
+        if path.is_file():  # папкой указан существующий файл: запись падала бы позже и непонятно где
+            return DEFAULT_TRANSCRIPTS_DIR
+        return path
 
     @property
     def participant_names(self) -> tuple[str, ...]:

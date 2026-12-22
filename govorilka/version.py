@@ -16,6 +16,8 @@ _NUMBERS = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)")
 
 def parse(text: str) -> tuple[int, int, int] | None:
     """«v0.3.2» и «0.3.2» → (0, 3, 2). Всё, что не похоже на номер версии, → None."""
+    if not isinstance(text, str):  # потерянная версия — «не версия», а не AttributeError
+        return None
     match = _NUMBERS.match(text.strip())
     return (int(match[1]), int(match[2]), int(match[3])) if match else None
 

@@ -139,3 +139,23 @@ def test_cardinal_before_ordinal_like_word_still_counts():
     assert textclean.numbers("двадцать пять") == "25"
     assert textclean.numbers("сто двадцать три") == "123"
     assert textclean.numbers("двадцать шестой год") == "двадцать шестой год"  # год остаётся словами
+
+
+def test_numbers_keep_leading_and_repeated_zeros():
+    # «ноль пять» — код 05, а не число 5: ведущие и повторные нули не теряются
+    assert textclean.numbers("ноль пять") == "0 5"
+    assert textclean.numbers("ноль ноль") == "0 0"
+    assert textclean.numbers("десять ноль ноль") == "10 0 0"
+    assert textclean.numbers("один ноль") == "1 0"
+
+
+def test_numbers_million_of_millions_multiplies():
+    # «один миллион миллионов» — 10^12, а не 2 000 000 (миллионы перемножаются)
+    assert textclean.numbers("один миллион миллионов") == "1000000000000"
+
+
+def test_caps_after_opening_quote_and_dash():
+    # начало реплики после ««» и «—» — заглавная: ««привет» мир», «— привет, сказал он»
+    assert textclean.caps("«привет» мир") == "«Привет» мир"
+    assert textclean.caps("— привет, сказал он") == "— Привет, сказал он"
+    assert textclean.clean("— привет, сказал он") == "— Привет, сказал он"

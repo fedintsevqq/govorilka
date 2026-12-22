@@ -175,3 +175,27 @@ def test_bare_hour_at_and_by_deadline():
     assert hint_from_line("Встреча завтра к семи вечера", TODAY).time == "19:00"
     # «в 5 человек» — не время: голый час без конца фразы не должен срабатывать
     assert hint_from_line("Встреча в 5 человек завтра в десять", TODAY).time == "10:00"
+
+
+def test_half_hour_respects_daypart():
+    # «в половине первого дня» — 12:30: полчаса без части дня давали 00:30
+    assert hint_from_line("Встреча завтра в половине первого дня", TODAY).time == "12:30"
+    assert hint_from_line("Встреча завтра в пол-одиннадцатого вечера", TODAY).time == "22:30"
+    assert hint_from_line("Встреча завтра в половине двенадцатого ночи", TODAY).time == "23:30"
+
+
+def test_quarter_hour_ordinals():
+    # «четверть одиннадцатого» — 10:15, с частью дня — 12:15; раньше времени не было вовсе
+    assert hint_from_line("Встреча завтра в четверти одиннадцатого", TODAY).time == "10:15"
+    assert hint_from_line("Встреча завтра в четверти первого дня", TODAY).time == "12:15"
+
+
+def test_glued_half_hour_forms():
+    # склеенные «полпервого» распознаватель слышит без дефиса
+    assert hint_from_line("Встреча завтра в полпервого", TODAY).time == "00:30"
+    assert hint_from_line("Встреча завтра в полвторого дня", TODAY).time == "13:30"
+
+
+def test_before_quarter_bare_hour():
+    # «без четверти десять» — та же идиома, что «без пятнадцати десять» (9:45)
+    assert hint_from_line("Встреча завтра без четверти десять", TODAY).time == "09:45"

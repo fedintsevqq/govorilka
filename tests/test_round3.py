@@ -159,3 +159,9 @@ def test_running_from_the_dmg_says_why_install_is_unavailable(monkeypatch):
     monkeypatch.setattr(installer, "app_bundle", lambda: Path("/Volumes/Govorilka/Govorilka.app"))
     assert not installer.can_install()
     assert "перетащите" in installer.mac_location_problem(installer.app_bundle())
+
+
+def test_new_since_survives_none_previous():
+    # потерянная прошлая версия — всё новое, а не AttributeError
+    assert len(features.new_since(None)) == len(features.FEATURES)
+    assert len(features.new_since(123)) == len(features.FEATURES)

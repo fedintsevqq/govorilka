@@ -195,7 +195,7 @@ def numbers(text: str) -> str:
         if low not in _NUMBER_WORDS and low not in _HALF_WORDS:
             index += 1
             continue
-        end, total, current, saw_scale = index, 0.0, 0.0, False  # дробные части («полтора») делают значение нецелым
+        end, total, current, saw_scale, saw_zero = index, 0.0, 0.0, False, False  # дробные части («полтора») делают значение нецелым
         while end < len(tokens):
             word = tokens[end].group(0).lower().replace("ё", "е")
             value = _NUMBER_WORDS.get(word, _HALF_WORDS.get(word))
@@ -216,12 +216,18 @@ def numbers(text: str) -> str:
             if value is None or (value == 1.5 and end > index):
                 break
             if value >= 1000:
-                total += max(current, 1) * value
+                # «миллион миллионов» — масштабы перемножаются (10^12), а не складываются
+                total = total * value if saw_scale and not current else total + max(current, 1) * value
                 current = 0
                 saw_scale = True
+            elif value == 0 and (current or saw_zero):
+                break  # ноль после числа — новое число: «десять ноль» — это «10 0», а не «10»
+            elif current == 0 and saw_zero:
+                break  # цифра после ведущего нуля — новое число: «ноль пять» — код 05, а не число 5
             elif current and not _fits_after(current, value):
                 break  # «пятнадцать тридцать» — названное время, а не число 45
             else:
+                saw_zero = saw_zero or value == 0
                 current += value
             end += 1
         next_word = tokens[end].group(0).lower().replace("ё", "е") if end < len(tokens) else ""
@@ -309,7 +315,8 @@ def caps(text: str) -> str:
     """Предложения начинаются с заглавной — и первое, и каждое после точки, восклицательного или вопросительного знака.
     Точки буквенных сокращений («т.е.») концом предложения не считаются."""
     text = _hide_abbrev(text)
-    text = re.sub(r"(^|[.!?…]\s+)([а-яёa-z])", lambda m: m.group(1) + m.group(2).upper(), text)
+    # начало реплики — ещё и после открывающей кавычки и в начале с тире диалога
+    text = re.sub(r"(^|[.!?…]\s+|«\s*|^—\s+)([а-яёa-z])", lambda m: m.group(1) + m.group(2).upper(), text)
     return _show_abbrev(text)
 
 

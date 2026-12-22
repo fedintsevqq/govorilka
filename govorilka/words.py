@@ -77,6 +77,8 @@ def _analyzer() -> Any:
 
 def known(word: str) -> bool:
     """Есть ли слово в языке. Заглавные буквы не важны: «Ольге» — да, «марына» — нет."""
+    if not isinstance(word, str):  # мусор вместо слова — не слово, а не TypeError посреди фразы
+        return False
     morph = _analyzer()
     if morph is None or len(word) < 2:
         return False
@@ -86,6 +88,8 @@ def known(word: str) -> bool:
 @lru_cache(maxsize=100_000)
 def normal(word: str) -> str:
     """Нормальная форма слова: «встречами» → «встреча». Незнакомые слова остаются как есть."""
+    if not isinstance(word, str):
+        return ""
     morph = _analyzer()
     if morph is None or len(word) < 2:
         return word.lower()
@@ -131,6 +135,8 @@ def correction(word: str) -> str | None:
     списка имён — главный; иначе — единственный кандидат; иначе — единственная правдоподобная
     по звучанию замена. Остальное не трогаем: лучше осечка, чем выдуманное слово.
     """
+    if not isinstance(word, str):
+        return None
     morph = _analyzer()
     if morph is None or not MIN_LEN <= len(word) <= MAX_LEN or not all(c in _ALPHABET for c in word):
         return None
@@ -170,6 +176,8 @@ def candidates(word: str, limit: int = 3) -> list[str]:
     В отличие от correction() не боится нескольких кандидатов: выбирать человеку,
     поэтому в подсказку идут и «почти подходит» (имена и звуковые пары — первыми).
     """
+    if not isinstance(word, str):
+        return []
     morph = _analyzer()
     if limit <= 0:
         return []  # «покажи минус один вариант» срезом [:limit] отдавал почти весь список вместо пустого

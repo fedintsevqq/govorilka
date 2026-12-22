@@ -402,3 +402,20 @@ def test_fractional_seconds_are_accepted():
                "SUMMARY:x\nEND:VEVENT\nEND:VCALENDAR\n")
         events = icalfeed.parse_ics(ics, datetime(2026, 12, 19))
         assert len(events) == 1 and tail in events[0].start
+
+
+def test_lowercase_z_and_space_separator_dates_are_accepted():
+    # фиды с маленькой «z» и с пробелом вместо «T» раньше теряли событие целиком
+    for stamp in ("20261220T100000z", "20261220 100000"):
+        ics = (f"BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:x\nDTSTART:{stamp}\n"
+               "SUMMARY:x\nEND:VEVENT\nEND:VCALENDAR\n")
+        events = icalfeed.parse_ics(ics, "Календарь")
+        assert len(events) == 1 and "2026-12-20T10:00:00" in events[0].start
+
+
+def test_named_zero_duration_is_not_inflated_to_an_hour():
+    # названный DTEND=DTSTART — событие-мгновение, а не час «по умолчанию»
+    ics = ("BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:x\nDTSTART:20261220T100000\nDTEND:20261220T100000\n"
+           "SUMMARY:x\nEND:VEVENT\nEND:VCALENDAR\n")
+    events = icalfeed.parse_ics(ics, "Календарь")
+    assert len(events) == 1 and events[0].end == events[0].start

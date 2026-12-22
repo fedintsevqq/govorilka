@@ -77,3 +77,9 @@ def test_unreachable_text_is_russian_and_specific():
     assert "не отвечает вовремя" in net.unreachable_text(TimeoutError())
     assert "сертификат" in net.unreachable_text(ssl.SSLCertVerificationError("certificate verify failed"))
     assert net.unreachable_text(OSError("Connection reset by peer")) == "нет соединения с сервером"
+
+
+def test_is_loopback_survives_non_string():
+    # число вместо адреса раньше роняло AttributeError внутри urlparse
+    assert net.is_loopback(123) is False
+    assert net.is_loopback(None) is False

@@ -60,6 +60,8 @@ def unreachable_text(exc: BaseException) -> str:
 def is_loopback(url: str) -> bool:
     """Адрес на этом же компьютере: 127.0.0.1, ::1 или localhost. Сравниваем разобранное имя хоста, а не начало
     строки: «http://127.0.0.1.example.com» — чужой сервер."""
+    if not isinstance(url, str):  # не строка — не локальный адрес; urlparse на числе падал AttributeError-ом
+        return False
     host = (urlparse(url).hostname or "").lower()
     if host == "localhost":
         return True

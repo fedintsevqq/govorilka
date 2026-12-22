@@ -207,3 +207,14 @@ def test_ui_selftest_passes_on_the_source_tree(tmp_path, monkeypatch, qapp):
     monkeypatch.setattr(selftest, "DATA_DIR", tmp_path)
     assert selftest.run_ui() == 0, (tmp_path / "selftest-ui.txt").read_text(encoding="utf-8")
     assert (tmp_path / "selftest-ui.txt").read_text(encoding="utf-8").startswith("OK")
+
+
+def test_acquire_survives_folder_being_a_file(tmp_path):
+    # папка данных оказалась файлом: раньше запуск падал сырым FileExistsError из mkdir
+    from govorilka import single_instance
+
+    blocker = tmp_path / "не папка"
+    blocker.write_text("x", encoding="utf-8")
+    lock = single_instance.acquire(lambda: None, folder=blocker, notify_existing=False)
+    assert lock is not None  # без замка не остаёмся: берём временную папку
+    lock.close()

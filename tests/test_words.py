@@ -134,3 +134,15 @@ def test_candidates_non_positive_limit_is_empty():
     # limit=-1 срезом [:limit] раньше отдавал почти весь список вместо пустого
     assert words.candidates("марына", 0) == []
     assert words.candidates("марына", -1) == []
+
+
+def test_non_string_word_is_treated_as_empty():
+    # None/число вместо слова раньше роняли коррекцию TypeError-ом посреди фразы
+    assert words.correction(None) is None
+    assert words.correction(123) is None
+    assert words.known(None) is False
+    assert words.known(123) is False
+    assert words.normal(None) == ""
+    assert words.normal(123) == ""
+    assert words.candidates(None) == []
+    assert words.candidates(123) == []

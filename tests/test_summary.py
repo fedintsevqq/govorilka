@@ -698,3 +698,8 @@ def test_start_server_gives_up_clearly_when_every_port_is_seized(monkeypatch, tm
     monkeypatch.setattr(summary, "LlamaServer", Server)
     with pytest.raises(summary.SummaryError, match="свободный порт"):
         summary.start_server(tmp_path, tmp_path)
+
+
+def test_default_llm_survives_none_ram():
+    # неизвестная память (None) — модель по умолчанию, а не TypeError
+    assert summary.default_llm(None) in {model.key for model in summary.CATALOG}

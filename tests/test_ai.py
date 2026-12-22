@@ -395,3 +395,9 @@ def test_long_claude_code_prompt_goes_to_the_clipboard_instead_of_the_link(tmp_p
     assert len(opened[0]) <= desktop_apps.MAX_LINK
     assert "q=" not in opened[0]  # запрос не в ссылке, а в буфере
     assert "буфер" in result.message and "⌘V" in result.message
+
+
+def test_resolve_survives_garbage_choice():
+    # None/число в настройках раньше роняли AttributeError: неизвестное — значит, буфер обмена
+    assert ai.resolve(None) == ai.CLIPBOARD
+    assert ai.resolve(123) == ai.CLIPBOARD

@@ -138,21 +138,52 @@ _HALF_HOUR_ORDINALS = {
     "седьмого": 7, "восьмого": 8, "девятого": 9, "десятого": 10, "одиннадцатого": 11, "двенадцатого": 12,
 }
 _HALF_HOUR_RE = re.compile(
-    r"\b(?:пол-|пол\s+|половина\s+|половине\s+)("
+    r"\b(?:пол-|пол\s+|половина\s+|половине\s+|пол)("
     r"первого|второго|третьего|четвёртого|четвертого|пятого|шестого|седьмого|восьмого|девятого|десятого|одиннадцатого|двенадцатого"
     r")\b",
     re.IGNORECASE,
 )
+# «в четверти одиннадцатого» (10:15): четверть пути к названному часу — как «пол-» выше, только 15 минут
+_QUARTER_HOUR_RE = re.compile(
+    r"\bчетверт(?:ь|и|ью)?\s+("
+    r"первого|второго|третьего|четвёртого|четвертого|пятого|шестого|седьмого|восьмого|девятого|десятого|одиннадцатого|двенадцатого"
+    r")\b",
+    re.IGNORECASE,
+)
+_DAYPART_AFTER_RE = re.compile(r"\s+(утра|дня|вечера|ночи)\b", re.IGNORECASE)
 # разговорные часы без «часов»: «в три пятнадцать» (после textclean.numbers — «в 3 15»)
 _SPOKEN_CLOCK_RE = re.compile(r"(?:^|[\s,])в\s+(\d{1,2})\s+(\d{1,2})(?!\d)", re.IGNORECASE)
+
+
+def _shifted_hour(hour: int, part: str) -> int:
+    """Час половины/четверти с частью дня: «половина первого дня» — 12:30, то есть 0+12 (у _with_daypart час 0 неизменен)."""
+    if part in ("дня", "вечера", "ночи") and 1 <= hour < 12:
+        return hour + 12
+    if part in ("дня", "вечера") and hour == 0:
+        return 12
+    return hour
 
 
 def _half_hour(text: str) -> str | None:
     match = _HALF_HOUR_RE.search(text)
     if not match:
         return None
-    hour = _HALF_HOUR_ORDINALS[match.group(1).lower().replace("ё", "е")]
-    return f"{hour - 1:02d}:30"
+    hour = _HALF_HOUR_ORDINALS[match.group(1).lower().replace("ё", "е")] - 1
+    part_match = _DAYPART_AFTER_RE.match(text, match.end())
+    if part_match:
+        hour = _shifted_hour(hour, part_match.group(1).lower())
+    return f"{hour:02d}:30"
+
+
+def _quarter_hour(text: str) -> str | None:
+    match = _QUARTER_HOUR_RE.search(text)
+    if not match:
+        return None
+    hour = _HALF_HOUR_ORDINALS[match.group(1).lower().replace("ё", "е")] - 1
+    part_match = _DAYPART_AFTER_RE.match(text, match.end())
+    if part_match:
+        hour = _shifted_hour(hour, part_match.group(1).lower())
+    return f"{hour:02d}:15"
 
 
 _BEFORE_HOUR_RE = re.compile(
@@ -163,6 +194,11 @@ _BEFORE_HOUR_RE = re.compile(
 
 # «без пятнадцати десять» — та же идиома без слова «час» (9:45); после numbers() оба числа цифрами
 _BEFORE_BARE_RE = re.compile(r"\bбез\s+(\d{1,2})(?:\s+минут[уы]?)?\s+(\d{1,2})(?!\d)")
+# «без четверти десять»: минуты остаются словом (numbers() их не трогает), час уже цифрой
+_BEFORE_WORD_BARE_RE = re.compile(
+    r"\bбез\s+(" + "|".join(sorted(_BEFORE_WORD_MINUTES, key=len, reverse=True)) + r")\s+(\d{1,2})(?!\d)",
+    re.IGNORECASE,
+)
 
 
 def _with_daypart(hour: int, part: str) -> int:
@@ -232,6 +268,9 @@ def _find_time(prepared: str) -> str | None:
     half = _half_hour(prepared)
     if half is not None:
         return half
+    quarter = _quarter_hour(prepared)
+    if quarter is not None:
+        return quarter
     low = prepared.lower()
     if re.search(r"полдень", low):
         return "12:00"
@@ -253,6 +292,12 @@ def _find_time(prepared: str) -> str | None:
         minutes, hour = int(bare.group(1)), int(bare.group(2))
         if minutes in _BEFORE_WORD_MINUTES.values() and hour <= 23:
             return f"{(hour - 1) % 24:02d}:{60 - minutes:02d}"  # «без пятнадцати десять» — 9:45
+    word_bare = _BEFORE_WORD_BARE_RE.search(converted)
+    if word_bare:
+        minutes = _BEFORE_WORD_MINUTES[word_bare.group(1).lower()]
+        hour = int(word_bare.group(2))
+        if hour <= 23:
+            return f"{(hour - 1) % 24:02d}:{60 - minutes:02d}"  # «без четверти десять» — 9:45: минуты словом, час цифрой после numbers()
     return None
 
 

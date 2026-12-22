@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import socket
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable
@@ -87,8 +88,15 @@ def acquire(
 ) -> InstanceLock | None:
     """Замок, если мы первый экземпляр. None — уже запущена другая копия (ей отправлено «покажись»)."""
     folder = folder or DATA_DIR
-    folder.mkdir(parents=True, exist_ok=True)
-    handle = open(folder / LOCK_NAME, "a+b")  # noqa: SIM115 — держим открытым, пока живёт программа
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        handle = open(folder / LOCK_NAME, "a+b")  # noqa: SIM115 — держим открытым, пока живёт программа
+    except OSError:
+        # папка данных оказалась файлом или недоступна: запуск не должен падать сырым FileExistsError —
+        # замок переезжает во временную папку, вторая копия там же его и найдёт
+        log.warning("Не получилось открыть папку данных %s: беру временную для замка от второй копии", folder)
+        folder = Path(tempfile.mkdtemp(prefix="govorilka-"))
+        handle = open(folder / LOCK_NAME, "a+b")  # noqa: SIM115
     if not _lock_with_retry(handle):
         handle.close()
         if notify_existing:

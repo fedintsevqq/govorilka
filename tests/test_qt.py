@@ -2246,3 +2246,11 @@ def test_safe_slot_other_errors_toast_is_russian_too(backend, monkeypatch):
     backend.toast.connect(lambda text, kind: errors.append(text) if kind == "error" else None)
     backend.applySettings({}, False)
     assert errors and "exploded" not in errors[-1] and "secret" not in errors[-1]
+
+
+def test_caldav_bad_url_is_rejected_before_password_store(backend):
+    # «http://» без адреса раньше проходил проверку префикса и упирался в хранилище паролей
+    error = backend.addCaldav("http://", "user@example.com", "pw")
+    assert error and "адрес" in error.lower() and "хранилищ" not in error.lower()
+    feed_error = backend.addCalendarFeed("http://")
+    assert feed_error and "адрес" in feed_error.lower()

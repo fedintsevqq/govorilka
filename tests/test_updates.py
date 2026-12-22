@@ -119,3 +119,9 @@ def test_fetch_latest_outage_is_explained_without_english(monkeypatch):
         updates.fetch_latest()
     assert "Connection refused" not in str(caught.value)
     assert "нет связи с GitHub" in str(caught.value)
+
+
+def test_version_parse_survives_none():
+    # None вместо строки версии — «не версия», а не AttributeError
+    assert version.parse(None) is None
+    assert version.parse(123) is None
