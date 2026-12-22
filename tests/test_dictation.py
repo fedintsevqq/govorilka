@@ -415,3 +415,10 @@ def test_the_sound_before_the_models_loaded_reaches_dictation(monkeypatch, contr
     c.stop_dictation()
     assert wait_for(lambda: listener.texts == ["Купить хлеб."])
     assert StubDictation.created[0].preroll == [sound]  # звук до загрузки моделей ушёл в диктовку
+
+
+def test_join_phrases_treats_single_string_as_one_phrase():
+    # одна строка вместо списка фраз раньше резалась по буквам («с т р о к а»)
+    assert join_phrases("готовая фраза") == "готовая фраза"
+    assert join_phrases(None) == ""
+    assert join_phrases([None, 123, "текст"]) == "текст"

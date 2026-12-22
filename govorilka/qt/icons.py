@@ -94,7 +94,10 @@ ICONS: dict[str, tuple[str, bool]] = {
 
 def svg(name: str, color: str, opacity: float = 1.0) -> bytes:
     """SVG Tiny (так его понимает QtSvg): цвет hex, прозрачность отдельным атрибутом."""
-    body, filled = ICONS[name]
+    entry = ICONS.get(name) if isinstance(name, str) else None
+    if entry is None:  # незнакомый значок — пустая картинка, а не KeyError в QML
+        return b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"></svg>'
+    body, filled = entry
     style = (FILL if filled else STROKE).format(c=color, o=f"{opacity:.3f}")
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g {style}>{body}</g></svg>'.encode()
 

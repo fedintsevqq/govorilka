@@ -215,3 +215,12 @@ def test_port_file_is_removed_on_exit(tmp_path):
     assert (tmp_path / single_instance.PORT_NAME).exists()
     lock.close()
     assert not (tmp_path / single_instance.PORT_NAME).exists()
+
+
+def test_process_survives_garbage_inputs():
+    # None/список вместо сэмплов и мусорное время — пустой выход, а не падение потока звука
+    canceller = EchoCanceller()
+    cleaned, _t = canceller.process(None, 0.0)
+    assert cleaned.size == 0
+    cleaned, _t = canceller.process([0.0] * 160, None)
+    assert isinstance(cleaned, np.ndarray)

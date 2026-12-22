@@ -198,9 +198,13 @@ def suggest(lines: Iterable[str]) -> list[tuple[str, str]]:
     («теста»/«тесте» отсекаются стеммером). Канон — более частое написание, но только если слово в двух
     написаниях прозвучало в сумме достаточно раз, чтобы это не было случайностью.
     """
+    if lines is None:
+        return []
     counts: Counter[str] = Counter()
     spellings: dict[str, Counter[str]] = {}
     for line in lines:
+        if not isinstance(line, str):
+            continue
         for word in _WORDS.findall(line):
             low = norm(word)
             if len(low) >= 3:

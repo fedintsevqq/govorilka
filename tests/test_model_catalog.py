@@ -222,3 +222,11 @@ def test_deleting_a_model_tolerates_the_file_vanishing_midway(tmp_path, monkeypa
 
     monkeypatch.setattr(Path, "unlink", gone)
     assert summary.delete_model(model) == 0
+
+
+def test_merge_survives_none_sides():
+    # None вместо любого списка — другой список как есть, а не TypeError
+    remote = model_catalog.parse(model_catalog.builtin_document())[0]
+    assert model_catalog.merge(None, remote) == remote
+    builtin = model_catalog.parse(model_catalog.builtin_document())[0]
+    assert model_catalog.merge(builtin, None) == builtin

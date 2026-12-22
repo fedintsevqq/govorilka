@@ -34,6 +34,7 @@ MB = 1024 * 1024
 
 
 def local_dir(name: str) -> Path:
+    name = name if isinstance(name, str) else ""  # не строка — папка по умолчанию, а не AttributeError
     return MODELS_DIR / name.replace("/", "--")
 
 
@@ -80,6 +81,10 @@ def _expected_bytes(resolver: Any, quantization: str | None = None) -> int | Non
 
 
 def folder_bytes(folder: Path) -> int:
+    try:
+        folder = Path(folder)
+    except (TypeError, ValueError):
+        return 0
     total = 0
     for path in folder.rglob("*"):
         try:
@@ -91,6 +96,7 @@ def folder_bytes(folder: Path) -> int:
 
 
 def format_progress(label: str, done: int, total: int | None) -> str:
+    done = int(done) if isinstance(done, (int, float)) and not isinstance(done, bool) else 0
     if total:
         pct = min(100, done * 100 // total)
         return f"Скачиваю {label}: {done // MB} из {total // MB} МБ ({pct}%)"

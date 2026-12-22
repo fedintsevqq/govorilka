@@ -166,12 +166,16 @@ def new_since(previous: str) -> list[Feature]:
 
 def render(feature: Feature, hotkey: str, dictation: str, mac: bool) -> dict[str, object]:
     """Возможность для окна: подставлены комбинации клавиш и слова под систему."""
-    text = feature.body.format(
+    class _Keep(dict):  # незнакомый {плейсхолдер} в тексте — как есть, а не KeyError всего окна
+        def __missing__(self, key: str) -> str:
+            return "{" + key + "}"
+
+    text = feature.body.format_map(_Keep(
         hotkey=hotkey,
         dictation=dictation,
         copy="⌘C" if mac else "Ctrl+C",
         tray="строке меню" if mac else "трее",
-    )
+    ))
     return {"key": feature.key, "since": feature.since, "icon": feature.icon, "title": feature.title, "body": text}
 
 

@@ -67,3 +67,12 @@ def test_flush_closes_open_phrase():
     events = seg.flush()
     assert [e.kind for e in events] == ["final"]
     assert seg.flush() == []
+
+
+def test_feed_survives_garbage_inputs():
+    # None/список вместо сэмплов и мусорное время раньше роняли AttributeError/TypeError в потоке звука
+    seg = Segmenter()
+    assert seg.feed(None, 0.0) == []
+    assert isinstance(seg.feed([0.0] * 1600, 0.0), list)
+    assert isinstance(seg.feed(np.zeros(1600, dtype=np.float32), None), list)
+    assert isinstance(seg.feed(np.zeros((10, 10), dtype=np.float32), "x"), list)

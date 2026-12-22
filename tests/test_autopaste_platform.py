@@ -414,3 +414,11 @@ def test_unknown_chat_is_not_waited_for(monkeypatch):
     monkeypatch.setattr(autopaste, "paste_when_ready", lambda target: called.append(target))
     autopaste.start("неведомый чат")
     assert called == []
+
+
+def test_matches_and_is_login_survive_garbage_titles():
+    # None/число вместо заголовка окна — «не совпало», а не AttributeError на lower
+    assert autopaste.matches(None, "чат") is False
+    assert autopaste.matches(123, "чат") is False
+    assert autopaste.is_login(None) is False
+    assert autopaste.is_login(123) is False

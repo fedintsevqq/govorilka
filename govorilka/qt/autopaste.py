@@ -56,11 +56,15 @@ def supported() -> bool:
 
 
 def matches(title: str, target: str) -> bool:
+    if not isinstance(title, str):
+        return False
     lowered = title.lower()
     return any(marker in lowered for marker in TITLES.get(target, ()))
 
 
 def is_login(title: str) -> bool:
+    if not isinstance(title, str):
+        return False
     lowered = title.lower()
     return any(marker in lowered for marker in LOGIN_MARKERS)
 

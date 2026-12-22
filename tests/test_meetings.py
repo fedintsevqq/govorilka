@@ -204,3 +204,8 @@ def test_before_quarter_bare_hour():
 def test_single_digit_minutes():
     # «в 7:5» — 07:05: одна цифра минут тоже время
     assert hint_from_line("Встреча завтра в 7:5", TODAY).time == "07:05"
+
+
+def test_spoken_zero_minutes():
+    # «в семь ноль пять» — 07:05, а не 07:00: минуты «ноль пять» после часов — это :05
+    assert hint_from_line("Встреча завтра в семь ноль пять", TODAY).time == "07:05"

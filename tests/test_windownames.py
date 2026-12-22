@@ -67,3 +67,8 @@ def test_mac_read_without_accessibility_permission_gives_up_quietly(monkeypatch)
 def test_windows_read_silently_gives_up_without_ui_automation(monkeypatch):
     monkeypatch.setattr(windownames.sys, "platform", "win32")
     assert windownames.read() == ("", [])  # без comtypes или без Windows — просто пусто, без ошибок
+
+
+def test_parse_names_survives_none_input():
+    # None вместо списка окон — пустой список, а не TypeError
+    assert windownames.parse_names(None) == []

@@ -75,7 +75,9 @@ class StreamResampler:
         self._stream = None if rate == SAMPLE_RATE else soxr.ResampleStream(rate, SAMPLE_RATE, 1, dtype="float32")
 
     def process(self, mono: np.ndarray) -> np.ndarray:
-        samples = mono.astype(np.float32, copy=False)
+        if mono is None:
+            return np.zeros(0, dtype=np.float32)
+        samples = np.asarray(mono, dtype=np.float32).reshape(-1)
         if self._stream is None:
             return samples
         return np.asarray(self._stream.resample_chunk(samples), dtype=np.float32)

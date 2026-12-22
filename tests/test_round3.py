@@ -165,3 +165,10 @@ def test_new_since_survives_none_previous():
     # потерянная прошлая версия — всё новое, а не AttributeError
     assert len(features.new_since(None)) == len(features.FEATURES)
     assert len(features.new_since(123)) == len(features.FEATURES)
+
+
+def test_render_unknown_placeholder_stays_literal():
+    # незнакомый плейсхолдер в тексте возможности не должен ронять окно «Что нового» KeyError-ом
+    feat = features.Feature("fake", "0.7.0", "x", "T", "текст {незнакомое} и {hotkey}")
+    out = features.render(feat, "Ctrl+Space", "d", False)
+    assert "{незнакомое}" in out["body"]

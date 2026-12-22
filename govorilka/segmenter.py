@@ -72,7 +72,13 @@ class Segmenter:
 
     def feed(self, samples: np.ndarray, t: float) -> list[SegmentEvent]:
         """Принимает кусок звука 16 кГц моно, t — время начала куска."""
-        data = np.concatenate([self._leftover, samples.astype(np.float32, copy=False)])
+        samples = (np.asarray(samples, dtype=np.float32).reshape(-1) if samples is not None
+                   else np.zeros(0, dtype=np.float32))  # мусор вместо звука — пустой кусок, а не AttributeError
+        try:
+            t = float(t)
+        except (TypeError, ValueError):
+            t = 0.0
+        data = np.concatenate([self._leftover, samples])
         base_t = t - len(self._leftover) / self._sr
         n_frames = len(data) // self._frame
         events: list[SegmentEvent] = []

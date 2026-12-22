@@ -712,3 +712,9 @@ def test_fit_survives_garbage_ram():
     assert summary.fit(model, None)[0] == "ok"
     assert summary.fit(model, float("inf"))[0] == "ok"
     assert summary.fit(model, float("nan"))[0] == "ok"
+
+
+def test_log_says_port_busy_survives_garbage():
+    # нестрока из журнала движка — не «порт занят», а не AttributeError на lower
+    assert summary.log_says_port_busy(None) is False
+    assert summary.log_says_port_busy(123) is False

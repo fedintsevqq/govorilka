@@ -45,10 +45,16 @@ def parse_names(lines: Iterable[str]) -> list[str]:
     Полные имена («Аня Орлова») надёжнее одиночных слов: среди них спрятаны кнопки («Начать»), поэтому
     одиночные берём, только когда полных имён в окне вообще нет.
     """
+    if isinstance(lines, (str, bytes)) or lines is None:
+        return []
+    try:
+        iterator = iter(lines)
+    except TypeError:
+        return []
     full: list[str] = []
     short: list[str] = []
     seen: set[str] = set()
-    for raw in lines:
+    for raw in iterator:
         if not isinstance(raw, str):
             continue  # мусорная строка окна не должна ронять чтение участников
         line = _ROLE_SUFFIX.sub("", raw).strip().strip("«»")

@@ -2262,3 +2262,11 @@ def test_model_labels_survive_garbage_keys(backend):
     assert backend.modelLabel(123) == ""
     assert backend.isCustomModel(None) is False
     assert backend.isCustomModel(123) is False
+
+
+def test_unknown_icon_is_empty_svg_not_keyerror():
+    # незнакомый значок в QML раньше ронял KeyError в провайдере картинок
+    from govorilka.qt.icons import svg
+
+    assert svg("нет-такого-значка", "#000000").startswith(b"<svg")
+    assert svg(None, "#000000").startswith(b"<svg")

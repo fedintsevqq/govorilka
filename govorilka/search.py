@@ -236,11 +236,17 @@ def relevant_lines(query: str, lines: list[str], limit: int = 8) -> list[str]:
     Переиспользуется подсказками в звонке: модель отвечает с опорой на те места разговора, где
     обсуждалось то, о чём спрашивают, а не только на последние фразы.
     """
+    if not isinstance(query, str):
+        return []
     wanted = words(query)
     if not wanted or limit <= 0:
         return []
+    if isinstance(lines, str):
+        lines = [lines]
     scored: list[tuple[int, int, str]] = []
-    for index, line in enumerate(lines):
+    for index, line in enumerate(lines or []):
+        if not isinstance(line, str):
+            continue
         found = words(line)
         hits = sum(1 for wanted_word in wanted if any(_forms_match(wanted_word, word) for word in found))
         if hits:

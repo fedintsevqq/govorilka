@@ -163,3 +163,9 @@ def test_personal_glossary_with_bom_keeps_the_first_pair(tmp_path, monkeypatch):
 def test_correct_survives_none_text():
     # None вместо текста: пустая строка, а не AttributeError
     assert glossary.correct(None) == ""
+
+
+def test_suggest_survives_garbage_lines():
+    # None вместо строк/внутри — пустой список подсказок, а не TypeError
+    assert glossary.suggest(None) == []
+    assert glossary.suggest([None, 123, "текст"]) == []

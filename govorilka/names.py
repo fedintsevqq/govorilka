@@ -58,6 +58,10 @@ _INTRO = [
     re.compile(rf"\bна связи,? {_WORD}\b", re.IGNORECASE),  # «На связи Дмитрий»
     re.compile(rf"\bс вами {_WORD}\b", re.IGNORECASE),
     re.compile(rf"\b{_WORD},? с вами\b", re.IGNORECASE),  # «Иван с вами»
+    re.compile(rf"\b{_WORD},? на проводе\b", re.IGNORECASE),  # «Анна на проводе»
+    re.compile(rf"\bбеспокоит {_WORD}\b", re.IGNORECASE),  # «Вас беспокоит Анна»
+    re.compile(rf"^{_WORD} беспокоит\b", re.IGNORECASE),  # «Анна беспокоит»
+    re.compile(rf"(?:^|[.!?…]\s+)(?:{_GREETING_PREFIX})?это {_WORD}\b", re.IGNORECASE),  # «Меня слышно? Это Анна»
     # «я Олег», «привет, я Олег», «добрый день, я Олег из команды»: знак в конце модель может не поставить
     re.compile(rf"^(?:{_GREETING_PREFIX})?я {_WORD}(?:[,.!…]|$|\s+(?=[а-яё]))", re.IGNORECASE),
 ]
@@ -73,6 +77,8 @@ _THANKS = re.compile(rf"\b(?:спасибо|благодарю|понял|пон
 def known_name(word: str, exact: bool = False) -> str | None:
     """Настоящее имя по словарю. exact=True — только именительная форма («ольга», но не «олега»):
     словарю осечек нужно отличать кандидат именно-имя от чужой формы другого имени."""
+    if not isinstance(word, str):  # не слово — не имя, а не AttributeError
+        return None
     low = word.lower().replace("ё", "е")
     if low in NAMES:
         return NAMES[low]

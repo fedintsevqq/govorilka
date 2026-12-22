@@ -45,6 +45,7 @@ def refine_transcript(
     voicebook: VoiceBook | None = None,
 ) -> RefineResult:
     """Переподписывает реплики собеседников. diarizers и base_names — по источникам звука («system», «file»)."""
+    diarizers = diarizers or {}  # словарь не назвали — переподписывать нечем, а не AttributeError
     items, aliases, user_named = transcript.snapshot()
     label_for: dict[tuple[str, float], str] = {}
     centroids: dict[str, np.ndarray] = {}

@@ -145,3 +145,10 @@ def test_read_model_type_tolerates_bom_and_explains_broken_config(tmp_path):
     with pytest.raises(asr_models.ModelError) as caught:
         asr_models.read_model_type(folder)
     assert "Expecting" not in str(caught.value)
+
+
+def test_parse_survives_non_string_key():
+    # None/число вместо ключа модели — понятная ModelError, а не AttributeError на startswith
+    for key in (None, 123):
+        with pytest.raises(asr_models.ModelError):
+            asr_models.parse(key)

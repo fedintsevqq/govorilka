@@ -112,6 +112,8 @@ def parse(data: object) -> tuple[list[summary.LlmModel], tuple[str, dict] | None
 def merge(builtin: list[summary.LlmModel], remote: list[summary.LlmModel]) -> list[summary.LlmModel]:
     """Записи из сети заменяют встроенные с тем же ключом; новые встают в конец. Если файл тот же (SHA-256 совпала),
     встроенные адреса остаются запасными. Описание и требования к памяти берутся из сети."""
+    builtin = builtin or []
+    remote = remote or []  # пустая сторона — просто другая, а не TypeError
     by_key = {m.key: m for m in remote}
     merged = []
     for model in builtin:

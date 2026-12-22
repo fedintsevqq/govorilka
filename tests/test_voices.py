@@ -642,3 +642,20 @@ def test_remember_survives_non_string_name(tmp_path):
     assert book.remember(None, np.array([1.0, 0.0])) is False
     assert book.remember(123, np.array([1.0, 0.0])) is False
     assert book.names == []
+
+
+def test_rank_and_match_survive_garbage_vector(tmp_path):
+    # строка/число вместо отпечатка раньше роняли английский ValueError из numpy
+    book = VoiceBook(tmp_path / "v.json")
+    book.remember("Анна", np.array([1.0, 0.0]))
+    assert book.rank("мусор") == []
+    assert book.match("мусор") is None
+    assert book.match(123) is None
+
+
+def test_refine_survives_none_diarizers():
+    # None вместо словаря диаризаторов — пустой результат, а не AttributeError на items
+    tr = Transcript(datetime(2026, 12, 19), "t")
+    tr.add(Utterance("A", 0, "текст", 2, "system"))
+    out = refine_transcript(tr, None, {})
+    assert out is not None

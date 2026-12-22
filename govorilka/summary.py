@@ -69,6 +69,8 @@ _BUSY_MARKERS = ("address already in use", "couldn't bind", "failed to bind", "b
 
 
 def log_says_port_busy(line: str) -> bool:
+    if not isinstance(line, str):
+        return False
     low = line.lower()
     return any(marker in low for marker in _BUSY_MARKERS)
 

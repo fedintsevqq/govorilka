@@ -206,3 +206,12 @@ def test_claude_bridge_survives_none_inputs(tmp_path):
     assert claude_bridge.encode_command(None) == ""
     assert claude_bridge.encode_command(123) == ""
     assert 'do script ""' in claude_bridge.build_applescript(None)  # пустой скрипт, а не AttributeError
+
+
+def test_stream_resampler_survives_garbage():
+    # None/список вместо сэмплов раньше роняли AttributeError на astype
+    from govorilka.audio_base import StreamResampler
+
+    resampler = StreamResampler(48000)
+    assert resampler.process(None).size == 0
+    assert resampler.process([0.0] * 480).size >= 0

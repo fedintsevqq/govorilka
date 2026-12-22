@@ -146,6 +146,9 @@ class VoiceBook:
 
 
 def _unit(vector: np.ndarray) -> np.ndarray:
-    vector = np.asarray(vector, dtype=np.float32).reshape(-1)
+    try:
+        vector = np.asarray(vector, dtype=np.float32).reshape(-1)
+    except (TypeError, ValueError):
+        return np.zeros(0, dtype=np.float32)  # строка вместо отпечатка — пустой вектор, а не английский ValueError
     norm = float(np.linalg.norm(vector))
     return vector / norm if norm and np.isfinite(norm) else vector

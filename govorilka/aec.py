@@ -93,6 +93,17 @@ class EchoCanceller:
 
     def process(self, samples: np.ndarray, t: float) -> tuple[np.ndarray, float]:
         """Очищенный микрофон и время его начала. Хвост короче 10 мс ждёт следующего куска."""
+        if samples is None:
+            samples = np.zeros(0, dtype=np.float32)
+        else:
+            try:
+                samples = np.asarray(samples, dtype=np.float32).reshape(-1)
+            except (TypeError, ValueError):
+                samples = np.zeros(0, dtype=np.float32)
+        try:
+            t = float(t)
+        except (TypeError, ValueError):
+            t = 0.0
         start = round(t * SAMPLE_RATE)
         expected = self._pending_start + len(self._pending)
         if not len(self._pending) or abs(start - expected) > RESYNC_SAMPLES:

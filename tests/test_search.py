@@ -220,3 +220,10 @@ def test_minus_before_a_quoted_phrase_excludes_it():
 def test_search_survives_none_query(tmp_path):
     # None вместо запроса — пустой результат, а не TypeError из разбора запроса
     assert search(tmp_path, None) == []
+
+
+def test_relevant_lines_survives_garbage():
+    # None вместо запроса/строк раньше ронял TypeError: пустой запрос — пусто, битые строки пропускаются
+    assert relevant_lines(None, ["текст"]) == []
+    assert relevant_lines("текст", None) == []
+    assert relevant_lines("текст", [None, "текст про дело"]) == ["текст про дело"]

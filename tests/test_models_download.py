@@ -130,3 +130,11 @@ def test_prefetch_returns_whether_it_downloaded(monkeypatch):
 
     monkeypatch.setattr(models, "missing", lambda name: [])
     assert models.prefetch("gigaam-v3-e2e-rnnt", statuses.append) is False
+
+
+def test_models_helpers_survive_garbage():
+    # None вместо счётчиков/путей раньше ронял TypeError/AttributeError в прогрессе загрузки
+    assert "Скачиваю" in models.format_progress("l", None, None)
+    assert models.folder_bytes(None) == 0
+    assert models.local_dir(None) == models.local_dir("")
+    assert all(kind != "asr" for kind, _, _ in models.missing(None))  # без имени не предлагаем качать asr

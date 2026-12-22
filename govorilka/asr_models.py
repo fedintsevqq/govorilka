@@ -165,6 +165,8 @@ def read_model_type(folder: Path) -> str:
 
 def parse(key: str) -> ModelRef:
     """Разбирает ключ из настроек. ModelError, если ключ не наш."""
+    if not isinstance(key, str):
+        raise ModelError(f"Незнакомая модель: {key}")
     if key.startswith(DIR_PREFIX):
         rest = key[len(DIR_PREFIX):]
         model_type, _, path = rest.partition(":")

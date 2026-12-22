@@ -192,3 +192,19 @@ def test_self_introduction_eto_ya_and_name_comma_role():
     assert suggest_names(items, {"system"}, {}) == {"Собеседник 1": "Анна"}
     items = [line("Собеседник 2", 0, "Анна, менеджер по продажам")]
     assert suggest_names(items, {"system"}, {}) == {"Собеседник 2": "Анна"}
+
+
+def test_self_introduction_na_provode_bespokoit_and_posle_voprosa():
+    # «Анна на проводе» и «беспокоит Анна» — самопредставления; «это» после вопроса — начало фразы
+    items = [line("Собеседник 1", 0, "Анна на проводе")]
+    assert suggest_names(items, {"system"}, {}) == {"Собеседник 1": "Анна"}
+    items = [line("Собеседник 2", 0, "Вас беспокоит Анна")]
+    assert suggest_names(items, {"system"}, {}) == {"Собеседник 2": "Анна"}
+    items = [line("Собеседник 3", 0, "Меня слышно? Это Анна")]
+    assert suggest_names(items, {"system"}, {}) == {"Собеседник 3": "Анна"}
+
+
+def test_known_name_survives_non_string():
+    # None/число вместо слова — не имя, а не AttributeError на lower
+    assert known_name(None) is None
+    assert known_name(123) is None

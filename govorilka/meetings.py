@@ -153,6 +153,8 @@ _QUARTER_HOUR_RE = re.compile(
 _DAYPART_AFTER_RE = re.compile(r"\s+(утра|дня|вечера|ночи)\b", re.IGNORECASE)
 # разговорные часы без «часов»: «в три пятнадцать» (после textclean.numbers — «в 3 15»)
 _SPOKEN_CLOCK_RE = re.compile(r"(?:^|[\s,])в\s+(\d{1,2})\s+(\d{1,2})(?!\d)", re.IGNORECASE)
+# «семь ноль пять» после numbers() — «7 0 5»: минуты с ведущим нулём — это :05, а не :00
+_ZERO_MINUTES_RE = re.compile(r"(?:^|[\s,])в\s+(\d{1,2})\s+0\s+(\d{1,2})(?!\d)", re.IGNORECASE)
 
 
 def _shifted_hour(hour: int, part: str) -> int:
@@ -251,6 +253,10 @@ def _numeric_time(text: str) -> str | None:
         hour = int(match.group(1))
         if hour <= 23:
             return f"{hour:02d}:00"  # «в десять» / «к десяти» в конце фразы — голый час
+    for match in _ZERO_MINUTES_RE.finditer(text):
+        hour, minute = int(match.group(1)), int(match.group(2))
+        if hour <= 23 and minute <= 59:
+            return f"{hour:02d}:{minute:02d}"  # «в 7 0 5» — 07:05, а не 07:00 из пары (7, 0)
     for match in _SPOKEN_CLOCK_RE.finditer(text):
         hour, minute = int(match.group(1)), int(match.group(2))
         if hour <= 23 and minute <= 59:

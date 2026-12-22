@@ -178,4 +178,8 @@ class Dictation:
 def join_phrases(texts: list[str]) -> str:
     """Фразы через пробел. Модель сама ставит заглавные и точки, но если фразу оборвали без точки, а следующая
     начинается с заглавной, точку не дописываем: лучше оставить как сказано, чем угадывать."""
-    return " ".join(t.strip() for t in texts if t and t.strip())
+    if isinstance(texts, str):  # одна фраза строкой — одна фраза, а не буквы по пробелам
+        texts = [texts]
+    if not texts:
+        return ""
+    return " ".join(t.strip() for t in texts if isinstance(t, str) and t.strip())
