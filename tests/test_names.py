@@ -184,3 +184,11 @@ def test_self_introduction_in_reversed_word_order():
         line("Собеседник 2", 3, "Иван с вами, здравствуйте."),
     ]
     assert suggest_names(items, {"system"}, {}) == {"Собеседник 1": "Дмитрий", "Собеседник 2": "Иван"}
+
+
+def test_self_introduction_eto_ya_and_name_comma_role():
+    # «Это я, Анна» и «Анна, менеджер по продажам» — представления себя, а не обращение к чужому
+    items = [line("Собеседник 1", 0, "Это я, Анна")]
+    assert suggest_names(items, {"system"}, {}) == {"Собеседник 1": "Анна"}
+    items = [line("Собеседник 2", 0, "Анна, менеджер по продажам")]
+    assert suggest_names(items, {"system"}, {}) == {"Собеседник 2": "Анна"}

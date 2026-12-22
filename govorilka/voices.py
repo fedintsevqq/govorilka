@@ -111,6 +111,8 @@ class VoiceBook:
     def remember(self, name: str, vector: np.ndarray) -> bool:
         """Запоминает голос под именем; если такое имя уже есть, отпечаток усредняется (память «учится»).
         False — отпечаток непригоден (пустой или испорченный), ничего не записано."""
+        if not isinstance(name, str):  # имя не строкой — запоминать нечего, а не AttributeError
+            return False
         name = name.strip()
         vector = _unit(vector)
         if not name or not np.isfinite(vector).all() or not np.linalg.norm(vector):

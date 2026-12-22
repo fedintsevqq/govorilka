@@ -27,12 +27,14 @@ def _overlaps(a: Utterance, b: Utterance) -> bool:
 
 
 def is_echo(mic: Utterance, others: Iterable[Utterance]) -> bool:
+    if not isinstance(mic.text, str):  # реплика без текста эхом быть не может
+        return False
     mic_words = words(mic.text)
     if len(mic_words) < MIN_WORDS:
         return False
     nearby: set[str] = set()
     for other in others:
-        if _overlaps(mic, other):
+        if _overlaps(mic, other) and isinstance(other.text, str):
             nearby |= words(other.text)
     if not nearby:
         return False

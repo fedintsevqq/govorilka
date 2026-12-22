@@ -136,7 +136,7 @@ def dir_key(model_type: str, path: str | Path) -> str:
 
 
 def is_custom(key: str) -> bool:
-    return key.startswith((HF_PREFIX, DIR_PREFIX))
+    return isinstance(key, str) and key.startswith((HF_PREFIX, DIR_PREFIX))  # не строка — не своя модель
 
 
 
@@ -206,6 +206,8 @@ def _dir_key_shape(key: str) -> bool:
 
 
 def display_name(key: str) -> str:
+    if not isinstance(key, str):  # не ключ — пустое название, а не AttributeError
+        return ""
     try:
         return parse(key).label
     except ModelError:

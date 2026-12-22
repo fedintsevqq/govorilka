@@ -164,7 +164,7 @@ def launch(key: str) -> None:
     """Запускает приложение (если уже открыто — выводит вперёд)."""
     target = find(key)
     if target is None:
-        raise OSError(f"{APPS[key].name} не установлен")
+        raise OSError(f"{APPS[key].name if key in APPS else key} не установлен")  # неизвестный ключ — понятная ошибка, а не KeyError
     if sys.platform == "darwin":
         subprocess.Popen(["open", "-a", target])
     elif sys.platform == "win32":

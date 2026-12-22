@@ -2254,3 +2254,11 @@ def test_caldav_bad_url_is_rejected_before_password_store(backend):
     assert error and "адрес" in error.lower() and "хранилищ" not in error.lower()
     feed_error = backend.addCalendarFeed("http://")
     assert feed_error and "адрес" in feed_error.lower()
+
+
+def test_model_labels_survive_garbage_keys(backend):
+    # None/число вместо ключа модели раньше роняли слоты AttributeError-ом на startswith
+    assert backend.modelLabel(None) == ""
+    assert backend.modelLabel(123) == ""
+    assert backend.isCustomModel(None) is False
+    assert backend.isCustomModel(123) is False

@@ -114,3 +114,10 @@ def test_phrase_processor_marks_survive_cleanup_positions():
     for mark in marks:
         word = text[mark.start:mark.end]
         assert word and " " not in word
+
+
+def test_assess_survives_none_raw_and_clean():
+    # None на любом входе — пустой разбор, а не TypeError посреди реплики
+    assert confidence.assess(None, "текст") == ()
+    assert confidence.assess("текст", None) == ()
+    assert confidence.assess(None, None) == ()

@@ -224,6 +224,10 @@ def total_ram_gb() -> float:
 
 def fit(model: LlmModel, ram_gb: float) -> tuple[str, str]:
     """Подходит ли модель компьютеру: ("ok" | "slow" | "no", пояснение для человека)."""
+    if not isinstance(ram_gb, (int, float)) or isinstance(ram_gb, bool) or ram_gb != ram_gb or ram_gb <= 0:
+        return "ok", ""  # память не числом или не узнали (NaN) — не блокируем, как и при ram_gb <= 0
+    if ram_gb == float("inf"):
+        ram_gb = 1e9  # round(бесконечности) падал OverflowError-ом, а «очень много памяти» — это просто ok
     if ram_gb <= 0:
         return "ok", ""
     have = round(ram_gb)

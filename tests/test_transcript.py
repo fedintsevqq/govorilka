@@ -187,3 +187,22 @@ def test_docx_write_survives_lone_surrogates(tmp_path):
     path = tmp_path / "итоги.docx"
     docx_export.write(path, "# Итоги\n\nтекст с \ud800 суррогатом")
     assert path.exists() and path.stat().st_size > 0
+
+
+def test_format_line_survives_none_text_and_speaker():
+    # None вместо текста/говорящего раньше ронял запись файла AttributeError-ом на split
+    from govorilka.transcript import format_line
+
+    no_text = Utterance("Я", 0, None, 2, "mic")
+    assert format_line(no_text, False) == "[00:00] Я: "
+    no_speaker = Utterance(None, 0, "текст", 2, "mic")
+    assert format_line(no_speaker, False) == "[00:00] —: текст"
+
+
+def test_docx_write_survives_none_text(tmp_path):
+    # None вместо текста — пустой документ, а не AttributeError на encode
+    from govorilka import docx_export
+
+    path = tmp_path / "пустой.docx"
+    docx_export.write(path, None)
+    assert path.exists() and path.stat().st_size > 0

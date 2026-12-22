@@ -291,7 +291,7 @@ class Transcript:
 def _one_line(text: str) -> str:
     """Текст одной строкой: перевод строки внутри фразы разорвал бы формат файла — вторая половина
     перестала бы считаться репликой (её не находит поиск и не читает правка)."""
-    return " ".join(text.split())
+    return " ".join(text.split()) if isinstance(text, str) else ""  # None вместо текста/говорящего — пусто, а не AttributeError
 
 
 def format_line(u: Utterance, markdown: bool) -> str:

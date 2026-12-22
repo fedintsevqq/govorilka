@@ -52,6 +52,8 @@ _INTRO = [
     re.compile(rf"\b(?:мо[её] имя|имя мо[её])\s*[—–:-]?\s*{_WORD}\b", re.IGNORECASE),  # «Моё имя — Дмитрий»
     re.compile(rf"\b{_WORD}\s+зовут\b", re.IGNORECASE),  # «а Олегом зовут» — имя перед «зовут»
     re.compile(rf"^(?:{_GREETING_PREFIX})?это {_WORD}\b", re.IGNORECASE),
+    re.compile(rf"^(?:{_GREETING_PREFIX})?это я[,—–-]?\s*{_WORD}\b", re.IGNORECASE),  # «Это я, Анна»
+    re.compile(rf"^(?:{_GREETING_PREFIX})?{_WORD},\s+(?:менеджер|руководитель|директор|начальник|специалист|инженер|разработчик|аналитик|дизайнер|бухгалтер|юрист|продаж|поддержки|проекта|продукта|команды|отдела)\b", re.IGNORECASE),  # «Анна, менеджер по продажам» — представление с ролью
     re.compile(rf"\b{_WORD},? на связи\b", re.IGNORECASE),
     re.compile(rf"\bна связи,? {_WORD}\b", re.IGNORECASE),  # «На связи Дмитрий»
     re.compile(rf"\bс вами {_WORD}\b", re.IGNORECASE),

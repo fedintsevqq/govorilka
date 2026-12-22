@@ -25,3 +25,9 @@ def test_same_words_far_in_time_is_not_echo():
 def test_unknown_end_falls_back_to_start():
     u = Utterance("Я", 5.0, "текст")
     assert u.end == 5.0
+
+
+def test_none_text_is_not_echo():
+    # реплика без текста (None) — не эхо, а не TypeError из поиска слов
+    mic = Utterance("Я", 0, None, 2, "mic")
+    assert is_echo(mic, [Utterance("B", 0, "привет", 2, "system")]) is False

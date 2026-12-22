@@ -159,3 +159,11 @@ def test_caps_after_opening_quote_and_dash():
     assert textclean.caps("«привет» мир") == "«Привет» мир"
     assert textclean.caps("— привет, сказал он") == "— Привет, сказал он"
     assert textclean.clean("— привет, сказал он") == "— Привет, сказал он"
+
+
+def test_clean_tidy_numbers_dates_survive_none():
+    # None вместо текста раньше ронял чистку TypeError-ом в глубине (Transcript.add падал на пустой реплике)
+    assert textclean.clean(None) == ""
+    assert textclean.tidy(None) == ""
+    assert textclean.numbers(None) == ""
+    assert textclean.dates(None) == ""

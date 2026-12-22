@@ -703,3 +703,12 @@ def test_start_server_gives_up_clearly_when_every_port_is_seized(monkeypatch, tm
 def test_default_llm_survives_none_ram():
     # неизвестная память (None) — модель по умолчанию, а не TypeError
     assert summary.default_llm(None) in {model.key for model in summary.CATALOG}
+
+
+def test_fit_survives_garbage_ram():
+    # нечисловая/бесконечная память раньше роняла TypeError/OverflowError: неизвестно — значит, не блокируем
+    model = summary.CATALOG[0]
+    assert summary.fit(model, "16")[0] == "ok"
+    assert summary.fit(model, None)[0] == "ok"
+    assert summary.fit(model, float("inf"))[0] == "ok"
+    assert summary.fit(model, float("nan"))[0] == "ok"

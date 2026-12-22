@@ -115,6 +115,8 @@ def find_bundled_claude(base: Path | None = None) -> Path | None:
 
 
 def build_prompt(transcript_file: Path, template: str) -> str:
+    if not isinstance(template, str):  # шаблон не строкой — пустой запрос, а не TypeError
+        template = ""
     if "{file}" in template:
         return template.replace("{file}", str(transcript_file))
     return f"{template}\n\nФайл: {transcript_file}"
@@ -136,6 +138,8 @@ def build_command(claude: Path, workdir: Path, prompt: str) -> str:
 
 
 def encode_command(command: str) -> str:
+    if not isinstance(command, str):  # не строка — пустая команда, а не AttributeError
+        return ""
     # -EncodedCommand ждёт base64 от UTF-16LE: так кириллица и кавычки доходят без искажений
     return base64.b64encode(command.encode("utf-16-le")).decode("ascii")
 
@@ -146,6 +150,8 @@ def build_shell_command(claude: Path, workdir: Path, prompt: str) -> str:
 
 def build_applescript(shell_command: str) -> str:
     """Скрипт для Terminal.app: открыть новое окно и выполнить команду."""
+    if not isinstance(shell_command, str):
+        shell_command = ""
     escaped = shell_command.replace("\\", "\\\\").replace('"', '\\"')
     return f'tell application "Terminal"\n  activate\n  do script "{escaped}"\nend tell'
 

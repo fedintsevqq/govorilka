@@ -196,3 +196,13 @@ def test_stream_resampler_passes_16k_through():
 
     data = np.linspace(-1, 1, 1600, dtype=np.float32)
     assert np.array_equal(StreamResampler(16_000).process(data), data)
+
+
+def test_claude_bridge_survives_none_inputs(tmp_path):
+    # None вместо шаблона/команды раньше ронял сборку команды TypeError/AttributeError
+    from govorilka import claude_bridge
+
+    assert claude_bridge.build_prompt(tmp_path / "t.md", None).startswith("\n\nФайл:")
+    assert claude_bridge.encode_command(None) == ""
+    assert claude_bridge.encode_command(123) == ""
+    assert 'do script ""' in claude_bridge.build_applescript(None)  # пустой скрипт, а не AttributeError

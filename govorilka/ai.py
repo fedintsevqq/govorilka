@@ -125,5 +125,7 @@ def resolve(choice: str) -> str:
 
 def chat_text(template: str, markdown: str) -> str:
     """Текст для веб-чата: запрос, а под ним весь разговор. {file} в запросе — это и есть разговор ниже."""
+    template = template if isinstance(template, str) else ""  # битый шаблон/разговор — пустые части, а не AttributeError
+    markdown = markdown if isinstance(markdown, str) else ""
     request = template.replace("{file}", "он ниже").strip()
     return f"{request}\n\n---\n\n{markdown.strip()}\n"

@@ -209,6 +209,8 @@ def candidates(word: str, limit: int = 3) -> list[str]:
 
 def correct(text: str) -> str:
     """Правит осечки распознавания в тексте. Настоящие слова и незнакомые термины не трогает."""
+    if not isinstance(text, str):  # не текст — пустая строка, а не TypeError из re
+        return ""
     import re
 
     out = text

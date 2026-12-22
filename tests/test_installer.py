@@ -360,3 +360,9 @@ def test_network_failure_is_explained_without_english_text(tmp_path, monkeypatch
     message = str(caught.value)
     assert "соединение с интернетом" in message and "Connection refused" not in message
     assert list(tmp_path.glob("*.part")) == []
+
+
+def test_mac_location_problem_accepts_string_path():
+    # строка пути вместо Path раньше роняла AttributeError на .parent
+    assert installer.mac_location_problem("/Applications/Govorilka.app") != "Программа запущена не из .app"  # путь строкой принят, .parent не падал
+    assert installer.mac_location_problem(123) == "Программа запущена не из .app"

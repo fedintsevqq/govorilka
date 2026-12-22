@@ -127,6 +127,8 @@ def _day_value(word: str, word2: str | None = None) -> int | None:
 
 def dates(text: str) -> str:
     """«двадцать третье марта» → «23 марта». Уже написанные даты не трогает."""
+    if not isinstance(text, str):  # не текст (пустая реплика) — пустая строка, а не TypeError из re
+        return ""
 
     def fix(match: re.Match[str]) -> str:
         head, month = match.group(1), match.group(2)
@@ -187,6 +189,8 @@ def _fits_after(current: float, value: float) -> bool:
 
 def numbers(text: str) -> str:
     """«пять процентов» → «5%», «сто двадцать три» → «123». Годы («двадцать шестой») остаются словами."""
+    if not isinstance(text, str):  # не текст (пустая реплика) — пустая строка, а не TypeError из re
+        return ""
     tokens = list(re.finditer(r"[а-яёa-z]+", text, re.IGNORECASE))
     runs: list[tuple[int, int, float]] = []  # (начало, конец, значение)
     index = 0
@@ -322,6 +326,8 @@ def caps(text: str) -> str:
 
 def clean(text: str) -> str:
     """Вся чистка по порядку: запинки и паразиты, даты, цифры, заглавные."""
+    if not isinstance(text, str):  # не текст (пустая реплика) — пустая строка, а не TypeError из re
+        return ""
     return caps(numbers(dates(remove_fillers(text))))
 
 

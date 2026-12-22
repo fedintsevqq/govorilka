@@ -175,6 +175,8 @@ def search(folder: Path | str, query: str, limit: int = MAX_RESULTS, speaker: st
     Фильтры: speaker — реплики только этого участника (без учёта регистра);
     days — только созвоны за последние дни (1 — сегодня, 7 — неделя, 31 — месяц).
     """
+    if not isinstance(query, str):  # не запрос — ничего не найдено, а не TypeError
+        return []
     wanted, phrases, _excluded, _excluded_phrases = _parse_query(query)
     if not wanted and not phrases:
         return []

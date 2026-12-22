@@ -419,3 +419,11 @@ def test_named_zero_duration_is_not_inflated_to_an_hour():
            "SUMMARY:x\nEND:VEVENT\nEND:VCALENDAR\n")
     events = icalfeed.parse_ics(ics, "Календарь")
     assert len(events) == 1 and events[0].end == events[0].start
+
+
+def test_garbage_until_shows_master_only():
+    # битый UNTIL раньше разворачивался в год фантомных встреч до горизонта окна
+    ics = ("BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:x\nDTSTART:20261220T100000\n"
+           "RRULE:FREQ=DAILY;UNTIL=когда-нибудь\nSUMMARY:x\nEND:VEVENT\nEND:VCALENDAR\n")
+    events = icalfeed.parse_ics(ics, "Календарь")
+    assert len(events) == 1 and events[0].start.startswith("2026-12-20")

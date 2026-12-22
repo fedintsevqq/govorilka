@@ -66,7 +66,9 @@ def app_bundle(executable: Path | None = None) -> Path | None:
 
 def mac_location_problem(bundle: Path | None) -> str:
     """Почему на Mac нельзя заменить программу прямо на месте ('' — можно)."""
-    if bundle is None:
+    if isinstance(bundle, (str, os.PathLike)):  # путь строкой от вызывающего — нормализуем, а не падаем на .parent
+        bundle = Path(bundle)
+    if not isinstance(bundle, Path):
         return "Программа запущена не из .app"
     text = str(bundle)
     if "/AppTranslocation/" in text or text.startswith("/Volumes/"):

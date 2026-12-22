@@ -410,6 +410,8 @@ def _expand_recurring(parts: dict[str, tuple[dict[str, str], str]], master: CalE
                 until_date = None
         else:
             until_moment = _parse_dt({}, until_raw)
+    if until_raw and until_date is None and until_moment is None:
+        return [master]  # UNTIL назван, но не разобран («когда-нибудь»): правило битое — показываем встречу как есть, а не год фантомов до горизонта
     excluded: set[datetime] = set()
     excluded_dates: set[date] = set()
     if "EXDATE" in parts:

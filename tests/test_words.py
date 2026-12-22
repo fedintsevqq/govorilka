@@ -146,3 +146,8 @@ def test_non_string_word_is_treated_as_empty():
     assert words.normal(123) == ""
     assert words.candidates(None) == []
     assert words.candidates(123) == []
+
+
+def test_correct_survives_none_text():
+    # None вместо фразы: пустая строка, а не TypeError из re
+    assert words.correct(None) == ""

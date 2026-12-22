@@ -81,6 +81,8 @@ def align_tokens(raw: str, tokens: list[str] | tuple[str, ...] | None,
 def assess(raw: str, clean: str, tokens: list[str] | tuple[str, ...] | None = None,
            logprobs: list[float] | tuple[float, ...] | None = None) -> tuple[Mark, ...]:
     """Сомнительные слова очищенного текста по обоим сигналам."""
+    raw = raw if isinstance(raw, str) else ""  # пустой вход — пустой разбор, а не TypeError
+    clean = clean if isinstance(clean, str) else ""
     raw_words = [_norm(w) for _s, _e, w in word_spans(raw)]
     spans = word_spans(clean)
     scores = align_tokens(raw, tokens, logprobs)

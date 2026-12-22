@@ -17,8 +17,8 @@ _MONTHS = {
 _WORD_DATE_RE = re.compile(r"\b(\d{1,2})(?:-(?:го|е|я|м))?\s+(" + "|".join(_MONTHS) + r")\b", re.IGNORECASE)
 # «24.12.2026» и «24.12»: цифрами; «в 15.30» датой не считаем — перед ними предлог «в» (в начале фразы — «В»)
 _NUM_DATE_RE = re.compile(r"(?<![\d.])(?<![вВ] )(\d{1,2})\.(\d{1,2})(?:\.(20\d{2}))?(?![\d.])")
-_TIME_RE = re.compile(r"\b(\d{1,2}):(\d{2})\b")
-_TIME_DAYPART_RE = re.compile(r"\b(\d{1,2}):(\d{2})\s+(утра|дня|вечера|ночи)\b", re.IGNORECASE)
+_TIME_RE = re.compile(r"\b(\d{1,2}):(\d{1,2})\b")  # «7:5» — тоже время (07:05)
+_TIME_DAYPART_RE = re.compile(r"\b(\d{1,2}):(\d{1,2})\s+(утра|дня|вечера|ночи)\b", re.IGNORECASE)
 _DOT_TIME_RE = re.compile(r"(?:^|[\s,])в\s+(\d{1,2})\.(\d{2})(?!\d)", re.IGNORECASE)
 # «в 10-00» — время через дефис; префикс «в» и запрет дефиса после минут отличают его от ISO-даты «2026-12-20»
 _DASH_TIME_RE = re.compile(r"(?:^|[\s,])в\s+(\d{1,2})-(\d{2})(?![\d-])", re.IGNORECASE)

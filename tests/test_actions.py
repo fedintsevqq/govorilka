@@ -209,3 +209,12 @@ def test_due_with_a_year_is_recognised():
 def test_empty_checkboxes_are_not_tasks():
     items = actions.extract("## Задачи\n- [ ]\n- [x]\n- [ ] Настоящая задача")
     assert [item.text for item in items] == ["Настоящая задача"]
+
+
+def test_ownerless_item_with_dash_due_is_not_lost():
+    # «Позвонить — до пятницы» без исполнителя: раньше пункт исчезал целиком — срок без текста «не бывает»
+    (item,) = actions.extract("### Задачи\n\n- [ ] Позвонить — до пятницы\n")
+    assert item.text == "Позвонить" and item.due == "до пятницы" and item.done is False
+    # и круговой путь через to_markdown (без владельца) не должен терять пункт
+    (back,) = actions.extract(actions.to_markdown([item]))
+    assert back.text == "Позвонить" and back.due == "до пятницы"

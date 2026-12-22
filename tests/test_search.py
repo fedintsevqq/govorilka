@@ -215,3 +215,8 @@ def test_minus_before_a_quoted_phrase_excludes_it():
     assert line_matches('бюджет -«смета в конце»', "бюджет на следующий квартал")  # ёлочки тоже
     # а фраза без минуса по-прежнему требуется
     assert line_matches('бюджет "смета в конце"', "бюджет со сметой в конце месяца")
+
+
+def test_search_survives_none_query(tmp_path):
+    # None вместо запроса — пустой результат, а не TypeError из разбора запроса
+    assert search(tmp_path, None) == []

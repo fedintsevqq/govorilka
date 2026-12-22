@@ -75,6 +75,8 @@ def _document(markdown: str) -> str:
 
 def write(path: Path, markdown: str) -> None:
     """Пишет .docx через временный файл: читатель не увидит половину документа."""
+    if not isinstance(markdown, str):  # не текст — пустой документ, а не AttributeError
+        markdown = ""
     markdown = markdown.encode("utf-8", "replace").decode("utf-8")  # lone surrogate из JSON провайдера ронял сборку XML
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(path.name + ".part")

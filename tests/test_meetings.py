@@ -199,3 +199,8 @@ def test_glued_half_hour_forms():
 def test_before_quarter_bare_hour():
     # «без четверти десять» — та же идиома, что «без пятнадцати десять» (9:45)
     assert hint_from_line("Встреча завтра без четверти десять", TODAY).time == "09:45"
+
+
+def test_single_digit_minutes():
+    # «в 7:5» — 07:05: одна цифра минут тоже время
+    assert hint_from_line("Встреча завтра в 7:5", TODAY).time == "07:05"

@@ -119,7 +119,7 @@ def _parse_line(text: str) -> tuple[str, str, str]:
             head = parts[1][: match.start()].strip(" ,—–-")
             if head:
                 return parts[0], head, parts[1][match.start() :].strip(" ,.")  # «Иван — подготовить стенды до пятницы»
-            return parts[0], "", parts[1]  # «Иван — до пятницы»: срока без текста задачи не бывает
+            return "", parts[0], parts[1]  # «Позвонить — до пятницы»: это текст задачи со сроком, а не исполнитель — терять пункт нельзя
         when = _trailing_when(parts[1])
         if when and when.start() > 0:
             head = parts[1][: when.start()].strip(" ,—–-")

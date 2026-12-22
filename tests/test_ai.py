@@ -401,3 +401,17 @@ def test_resolve_survives_garbage_choice():
     # None/число в настройках раньше роняли AttributeError: неизвестное — значит, буфер обмена
     assert ai.resolve(None) == ai.CLIPBOARD
     assert ai.resolve(123) == ai.CLIPBOARD
+
+
+def test_chat_text_survives_none_parts():
+    # None вместо шаблона или разговора — пустые части, а не AttributeError при отправке ассистенту
+    assert ai.chat_text(None, "разговор").endswith("разговор\n")
+    assert ai.chat_text("шаблон {file}", None) == "шаблон он ниже\n\n---\n\n\n"
+
+
+def test_launch_unknown_app_is_russian_oserror():
+    # неизвестный ключ приложения раньше давал сырой KeyError вместо понятной ошибки
+    from govorilka import desktop_apps
+
+    with pytest.raises(OSError, match="не установлен"):
+        desktop_apps.launch("нет-такого-приложения")

@@ -634,3 +634,11 @@ def test_refine_result_heard_is_never_shared():
     first, second = RefineResult(0, 0, []), RefineResult(0, 0, [])
     first.heard.append("Аня")
     assert second.heard == []
+
+
+def test_remember_survives_non_string_name(tmp_path):
+    # None/число вместо имени раньше роняли AttributeError на strip
+    book = VoiceBook(tmp_path / "v.json")
+    assert book.remember(None, np.array([1.0, 0.0])) is False
+    assert book.remember(123, np.array([1.0, 0.0])) is False
+    assert book.names == []

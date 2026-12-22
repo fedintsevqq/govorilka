@@ -115,6 +115,8 @@ def _canonical(table: dict[str, str], token: str) -> str | None:
 
 def correct(text: str) -> str:
     """Заменяет варианты на каноническое написание. Формы слов, которых нет в словаре, не трогает."""
+    if not isinstance(text, str):
+        return ""
     table, pattern = _full()
     if not table:
         return text
