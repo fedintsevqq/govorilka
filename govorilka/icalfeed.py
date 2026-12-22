@@ -218,12 +218,13 @@ def _parse_rrule(value: str) -> dict[str, str]:
 
 
 def _rule_positive_int(rule: dict[str, str], key: str) -> int:
-    """Целое из правила; мусор или неположительное — 1: опечатка не должна терять встречу."""
+    """Целое из правила; мусор или неположительное — 1, гигантское обрезаем: timedelta не переваривает
+    миллиарды лет (OverflowError ронял весь календарь), а встреча от этого не теряется."""
     try:
         value = int(rule.get(key, ""))
     except ValueError:
         return 1
-    return value if value > 0 else 1
+    return min(value, 100_000) if value > 0 else 1
 
 
 def _int_list(raw: str) -> list[int]:
@@ -309,8 +310,9 @@ def _occurrence_candidates(freq: str, interval: int, start: datetime,
     earliest нужен ежечасным и ежеминутным сериям: старая серия без пропуска
     перебирала бы миллионы моментов задолго до сегодняшнего окна."""
     time_of_day = start.timetz()
-    if freq in ("HOURLY", "MINUTELY"):
-        step = timedelta(hours=interval) if freq == "HOURLY" else timedelta(minutes=interval)
+    if freq in ("HOURLY", "MINUTELY", "SECONDLY"):
+        step = (timedelta(hours=interval) if freq == "HOURLY"
+                else timedelta(minutes=interval) if freq == "MINUTELY" else timedelta(seconds=interval))
         moment = start
         if earliest is not None and moment < earliest:
             try:
@@ -372,13 +374,21 @@ def _occurrence_candidates(freq: str, interval: int, start: datetime,
             year += interval
 
 
+def _safe_stream(stream: Iterator[datetime]) -> Iterator[datetime]:
+    """Поток моментов правила: OverflowError уводит ряд за пределы календаря — там и обрываем, а не падаем."""
+    try:
+        yield from stream
+    except OverflowError:
+        return
+
+
 def _expand_recurring(parts: dict[str, tuple[dict[str, str], str]], master: CalEvent,
                       replaced: set[datetime]) -> list[CalEvent]:
     """Мастер с RRULE — в экземпляры окна вокруг сегодняшнего дня. DTSTART — всегда первый экземпляр набора."""
     rule = _parse_rrule(parts["RRULE"][1])
     freq = rule.get("FREQ", "").upper()
     start = datetime.fromisoformat(master.start)
-    if freq not in ("MINUTELY", "HOURLY", "DAILY", "WEEKLY", "MONTHLY", "YEARLY"):
+    if freq not in ("SECONDLY", "MINUTELY", "HOURLY", "DAILY", "WEEKLY", "MONTHLY", "YEARLY"):
         return [master]  # правило не поняли — показываем встречу как есть, а не теряем её
     duration = datetime.fromisoformat(master.end) - start
     interval = _rule_positive_int(rule, "INTERVAL")
@@ -413,16 +423,17 @@ def _expand_recurring(parts: dict[str, tuple[dict[str, str], str]], master: CalE
     events: list[CalEvent] = []
     seen = 0
     candidate_from: datetime | None = None
-    if freq in ("HOURLY", "MINUTELY") and start < window_open:
-        # Старая ежечасная/ежеминутная серия: до окна не перебираем все моменты,
+    if freq in ("HOURLY", "MINUTELY", "SECONDLY") and start < window_open:
+        # Старая ежечасная/ежеминутная/ежесекундная серия: до окна не перебираем все моменты,
         # но COUNT считаем от начала серии. seen на единицу меньше пропущенных:
         # первый элемент потока — DTSTART, и цикл посчитает его сам.
-        step = timedelta(hours=interval) if freq == "HOURLY" else timedelta(minutes=interval)
+        step = (timedelta(hours=interval) if freq == "HOURLY"
+                else timedelta(minutes=interval) if freq == "MINUTELY" else timedelta(seconds=interval))
         skipped = math.ceil((window_open - start) / step)
         seen = skipped - 1
         candidate_from = start + skipped * step
     seen_at: set[datetime] = set()
-    stream = itertools.chain([start], _occurrence_candidates(freq, interval, start, rule, candidate_from))
+    stream = _safe_stream(itertools.chain([start], _occurrence_candidates(freq, interval, start, rule, candidate_from)))
     for occurrence in stream:
         if occurrence in seen_at:
             continue  # DTSTART совпал с кандидатом правила (правило могло дать дни раньше старта) — не дублируем

@@ -7,6 +7,13 @@ def make() -> Transcript:
     return Transcript(datetime(2026, 10, 23, 14, 5), "Планёрка QA")
 
 
+def test_empty_speaker_still_formats_a_parseable_line():
+    # пустой говорящий раньше давал «**[01:00] :** …»: поиск такую строку не понимал
+    from govorilka.transcript import format_line
+
+    assert format_line(Utterance("", 60.0, "бюджет принят", 65.0, "system"), True) == "**[01:00] —:** бюджет принят"
+
+
 def test_utterances_sorted_by_start():
     t = make()
     t.add(Utterance("Собеседник", 5.0, "второе"))

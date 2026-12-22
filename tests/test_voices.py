@@ -123,6 +123,18 @@ def test_diarizer_extreme_embedding_does_not_kill_grouping():
     assert [s.key for s in diarizer.history] == [0.0, 1.0, 2.0, 3.0]
 
 
+def test_clustering_rejects_mismatched_lengths():
+    # разная длина векторов и секунд/меток — явная ошибка вызывающего, а не IndexError из internals
+    a = np.array([1.0, 0], dtype=np.float32)
+    b = np.array([0, 1.0], dtype=np.float32)
+    with pytest.raises(ValueError):
+        cluster_samples([a, b], [1.0])
+    with pytest.raises(ValueError):
+        cluster_centroids([a, b], [1.0], [0, 1])
+    with pytest.raises(ValueError):
+        cluster_centroids([a, b], [1.0, 1.0], [0])
+
+
 def test_diarizer_bad_embedding_does_not_poison_history():
     # одна пустая фраза отпечатка не должна ломать определение голосов до конца записи
     a = np.array([1.0, 0, 0, 0], dtype=np.float32)

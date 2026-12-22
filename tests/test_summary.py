@@ -344,6 +344,13 @@ def test_model_text_is_shown_without_images_links_and_html():
     assert "**жирно**" in shown and "сайт" in shown and "3 < 5 > 2" in shown
 
 
+def test_safe_markdown_unwraps_reference_links():
+    # ссылочная ссылка: текст оставляем, определение с адресом в окно не показываем
+    shown = summary.safe_markdown("См. [план][1] и [пропавшая][9]\n\n[1]: https://example.com/plan")
+    assert "план" in shown and "example.com" not in shown and "[1]:" not in shown
+    assert "[пропавшая][9]" in shown  # определения нет — обычный текст, не трогаем
+
+
 def test_safe_markdown_drops_multiline_tags_comments_and_scripts():
     # тег, развёрнутый на несколько строк, и HTML-комментарий раньше проходили в окно как есть
     shown = summary.safe_markdown(

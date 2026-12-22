@@ -144,3 +144,17 @@ def test_weekday_words_make_a_date():
 def test_past_and_recurring_weekdays_are_not_one_future_meeting():
     assert hint_from_line("В прошлую пятницу в 15:00 была встреча", TODAY) is None
     assert hint_from_line("Созваниваемся каждую пятницу в 15:00", TODAY) is None
+
+
+def test_numeric_ordinal_day_suffixes():
+    # «5-го января»: порядковое числительное с суффиксом — та же дата, что «5 января»
+    assert hint_from_line("Встреча 5-го января в 10:00", TODAY).date == "05.01.2027"
+    assert hint_from_line("Встреча 31-го декабря в 18:00", TODAY).date == "31.12.2026"
+    assert hint_from_line("Встреча 1-е января в 10:00", TODAY).date == "01.01.2027"
+
+
+def test_dash_time_and_bare_before_hour():
+    assert hint_from_line("Встреча завтра в 10-00", TODAY).time == "10:00"
+    # «без пятнадцати десять» — 9:45, разговорная форма без слова «час»
+    assert hint_from_line("Встреча завтра без пятнадцати десять", TODAY).time == "09:45"
+    assert hint_from_line("Встреча завтра без двадцати пяти пять", TODAY).time == "04:35"

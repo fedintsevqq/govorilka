@@ -888,6 +888,15 @@ def safe_markdown(text: str) -> str:
     text = re.sub(r"(?is)<(script|style)\b[^>]*>.*?</\1\s*>", "", text)  # содержимое скриптов и стилей — тоже мусор
     text = re.sub(r"!\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)", r"\1", text)  # картинка → её подпись
     text = re.sub(r"\[([^\]]+)\]\((?:[^()]|\([^()]*\))*\)", r"\1", text)  # ссылка → её текст (адрес может содержать скобку)
+    # ссылочные ссылки: «[текст][1]» → «текст», а определение «[1]: адрес» в окно не показываем
+    defined = {re.sub(r"\s+", " ", label.strip()).casefold() for label in re.findall(r"(?m)^\s{0,3}\[([^\]]+)\]:\s*\S+", text)}
+    if defined:
+        def _ref_link(match: re.Match[str]) -> str:
+            label = re.sub(r"\s+", " ", match.group(2).strip()).casefold()
+            return match.group(1) if label in defined else match.group(0)
+
+        text = re.sub(r"\[([^\]]+)\]\[([^\]]*)\]", _ref_link, text)
+        text = re.sub(r"(?m)^\s{0,3}\[[^\]]+\]:\s*\S+.*$", "", text)
     text = re.sub(r"</?[A-Za-z][^>]{0,200}>", "", text)  # теги HTML, и развёрнутые на строки; «3 < 5 > 2» не трогаем
     return re.sub(r"(?i)\b(?:https?|file|ftp)://", "", text)  # голые адреса Markdown тоже делает ссылками
 

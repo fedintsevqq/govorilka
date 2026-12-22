@@ -302,7 +302,7 @@ def format_line(u: Utterance, markdown: bool) -> str:
         return f"**{stamp} ★ {text}**" if markdown else f"{stamp} ★ {text}"
     if u.source == SOURCE_NOTE:
         return f"_{stamp} {text}_" if markdown else f"{stamp} {text}"
-    speaker = _one_line(u.speaker)  # имя с переводом строки разорвало бы строку файла на две
+    speaker = _one_line(u.speaker) or "—"  # без говорящего строка не читалась поиском; имя с переводом строки разорвало бы строку файла на две
     return f"**{stamp} {speaker}:** {text}" if markdown else f"{stamp} {speaker}: {text}"
 
 

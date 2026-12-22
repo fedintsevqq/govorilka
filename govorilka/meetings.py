@@ -13,13 +13,15 @@ _MONTHS = {
     "января": 1, "февраля": 2, "марта": 3, "апреля": 4, "мая": 5, "июня": 6,
     "июля": 7, "августа": 8, "сентября": 9, "октября": 10, "ноября": 11, "декабря": 12,
 }
-# «24 декабря»: день и месяц словом — как их произносят в разговоре
-_WORD_DATE_RE = re.compile(r"\b(\d{1,2})\s+(" + "|".join(_MONTHS) + r")\b", re.IGNORECASE)
+# «24 декабря»: день и месяц словом — как их произносят в разговоре; «5-го января» — порядковое с суффиксом
+_WORD_DATE_RE = re.compile(r"\b(\d{1,2})(?:-(?:го|е|я|м))?\s+(" + "|".join(_MONTHS) + r")\b", re.IGNORECASE)
 # «24.12.2026» и «24.12»: цифрами; «в 15.30» датой не считаем — перед ними предлог «в» (в начале фразы — «В»)
 _NUM_DATE_RE = re.compile(r"(?<![\d.])(?<![вВ] )(\d{1,2})\.(\d{1,2})(?:\.(20\d{2}))?(?![\d.])")
 _TIME_RE = re.compile(r"\b(\d{1,2}):(\d{2})\b")
 _TIME_DAYPART_RE = re.compile(r"\b(\d{1,2}):(\d{2})\s+(утра|дня|вечера|ночи)\b", re.IGNORECASE)
 _DOT_TIME_RE = re.compile(r"(?:^|[\s,])в\s+(\d{1,2})\.(\d{2})(?!\d)", re.IGNORECASE)
+# «в 10-00» — время через дефис; префикс «в» и запрет дефиса после минут отличают его от ISO-даты «2026-12-20»
+_DASH_TIME_RE = re.compile(r"(?:^|[\s,])в\s+(\d{1,2})-(\d{2})(?![\d-])", re.IGNORECASE)
 _HOURS_RE = re.compile(r"(?:^|[\s,])в\s+(\d{1,2})\s+час(?:ов|а)?(?:\s+(утра|дня|вечера|ночи))?\b", re.IGNORECASE)
 _HOURS_MINUTES_RE = re.compile(
     r"(?:^|[\s,])в\s+(\d{1,2})\s+час(?:ов|а)?\s+(\d{1,2})\s+(?:минут(?:ы|у)?|минуту|минута)(?:\s+(утра|дня|вечера|ночи))?\b",
@@ -152,6 +154,10 @@ _BEFORE_HOUR_RE = re.compile(
 )
 
 
+# «без пятнадцати десять» — та же идиома без слова «час» (9:45); после numbers() оба числа цифрами
+_BEFORE_BARE_RE = re.compile(r"\bбез\s+(\d{1,2})(?:\s+минут[уы]?)?\s+(\d{1,2})(?!\d)")
+
+
 def _with_daypart(hour: int, part: str) -> int:
     if part in ("вечера", "дня") and 1 <= hour < 12:
         return hour + 12  # «5 часов вечера» — это 17:00, а «3 часа дня» — 15:00
@@ -172,6 +178,9 @@ def _numeric_time(text: str) -> str | None:
     for match in _DOT_TIME_RE.finditer(text):
         if int(match.group(1)) <= 23 and int(match.group(2)) <= 59:
             return f"{int(match.group(1)):02d}:{int(match.group(2)):02d}"
+    for match in _DASH_TIME_RE.finditer(text):
+        if int(match.group(1)) <= 23 and int(match.group(2)) <= 59:
+            return f"{int(match.group(1)):02d}:{int(match.group(2)):02d}"  # «в 10-00»
     for match in _HOURS_MINUTES_RE.finditer(text):
         hour, minute = int(match.group(1)), int(match.group(2))
         if hour > 23 or minute > 59:
@@ -213,12 +222,18 @@ def _find_time(prepared: str) -> str | None:
         return "13:00"  # «в час дня» — не «час» как единица, а 13:00
     if re.search(r"\bчас\s+ночи\b", low):
         return "01:00"
-    before = _BEFORE_HOUR_RE.search(textclean.numbers(prepared))
+    converted = textclean.numbers(prepared)
+    before = _BEFORE_HOUR_RE.search(converted)
     if before:
         token = before.group(1).lower()
         minutes = int(token) if token.isdigit() else _BEFORE_WORD_MINUTES.get(token, 0)
         if 1 <= minutes <= 59:
             return f"12:{60 - minutes:02d}"  # «без пятнадцати час» — 12:45 следующего часа
+    bare = _BEFORE_BARE_RE.search(converted)
+    if bare:
+        minutes, hour = int(bare.group(1)), int(bare.group(2))
+        if minutes in _BEFORE_WORD_MINUTES.values() and hour <= 23:
+            return f"{(hour - 1) % 24:02d}:{60 - minutes:02d}"  # «без пятнадцати десять» — 9:45
     return None
 
 

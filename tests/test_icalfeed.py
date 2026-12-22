@@ -375,3 +375,21 @@ def test_windows_timezone_names_are_understood():
     )
     events = icalfeed.parse_ics(ics, calendar="cal")
     assert events[0].start.endswith("-05:00")  # декабрь в Нью-Йорке — EST
+
+
+def test_huge_interval_does_not_crash_the_feed():
+    # INTERVAL в миллиард лет раньше ронял разбор всего календаря OverflowError из timedelta
+    for rrule in ("FREQ=DAILY;INTERVAL=999999999999999999;COUNT=3", "FREQ=WEEKLY;INTERVAL=999999999999999999;COUNT=3"):
+        ics = ("BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:x\nDTSTART:20261220T100000\n"
+               f"RRULE:{rrule}\nSUMMARY:x\nEND:VEVENT\nEND:VCALENDAR\n")
+        events = icalfeed.parse_ics(ics, datetime(2026, 12, 19))
+        assert [event.title for event in events] == ["x"]
+
+
+def test_secondly_recurrence_expands_like_other_frequencies():
+    ics = ("BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:x\nDTSTART:20261220T100000\n"
+           "RRULE:FREQ=SECONDLY;COUNT=3\nSUMMARY:x\nEND:VEVENT\nEND:VCALENDAR\n")
+    events = icalfeed.parse_ics(ics, datetime(2026, 12, 19))
+    assert [event.start for event in events] == [
+        "2026-12-20T10:00:00+00:00", "2026-12-20T10:00:01+00:00", "2026-12-20T10:00:02+00:00",
+    ]

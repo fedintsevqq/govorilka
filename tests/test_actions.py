@@ -199,3 +199,13 @@ def test_nested_fence_inside_a_longer_fence_does_not_close_it():
         "- [ ] настоящая задача\n"
     )
     assert [item.text for item in actions.extract(md)] == ["настоящая задача"]
+
+
+def test_due_with_a_year_is_recognised():
+    items = actions.extract("## Задачи\n- [ ] Позвонить до 5 января 2027 года\n- [ ] Сдать отчёт 5 января 2027")
+    assert [(item.text, item.due) for item in items] == [("Позвонить", "до 5 января 2027 года"), ("Сдать отчёт", "5 января 2027")]
+
+
+def test_empty_checkboxes_are_not_tasks():
+    items = actions.extract("## Задачи\n- [ ]\n- [x]\n- [ ] Настоящая задача")
+    assert [item.text for item in items] == ["Настоящая задача"]

@@ -212,6 +212,8 @@ def cluster_samples(vectors: list[np.ndarray], seconds: list[float], threshold: 
         return []
     if count == 1:
         return [0]
+    if len(seconds) != count:
+        raise ValueError(f"Отпечатков {count}, а длительностей {len(seconds)}: списки обязаны быть одной длины")
     usable = [_usable_vector(vector) for vector in vectors]
     if any(usable):
         # размерность основной массы голосов: чужая — битый отпечаток, иначе vstack всей выборки падает
@@ -284,6 +286,8 @@ def cluster_centroids(vectors: list[np.ndarray], seconds: list[float], labels: l
     """Усреднённый голос каждого кластера: нужен, чтобы узнавать знакомых и запоминать новых."""
     if not vectors:
         return {}
+    if len(seconds) != len(vectors) or len(labels) != len(vectors):
+        raise ValueError("Отпечатки, длительности и метки обязаны быть одной длины")
     result: dict[int, np.ndarray] = {}
     for label in sorted(set(labels)):
         members = [i for i, value in enumerate(labels) if value == label]
