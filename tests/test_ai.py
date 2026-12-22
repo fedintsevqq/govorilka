@@ -415,3 +415,13 @@ def test_launch_unknown_app_is_russian_oserror():
 
     with pytest.raises(OSError, match="не установлен"):
         desktop_apps.launch("нет-такого-приложения")
+
+
+def test_open_link_and_launch_survive_non_string_key():
+    from govorilka import desktop_apps
+
+    # None/число вместо ссылки или ключа — понятная ошибка, а не TypeError из subprocess и «None не установлен»
+    with pytest.raises(ValueError, match="ссылка"):
+        desktop_apps.open_link(None)
+    with pytest.raises(OSError, match="установлен"):
+        desktop_apps.launch(None)

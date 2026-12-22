@@ -215,3 +215,14 @@ def test_stream_resampler_survives_garbage():
     resampler = StreamResampler(48000)
     assert resampler.process(None).size == 0
     assert resampler.process([0.0] * 480).size >= 0
+
+
+def test_audio_base_survives_garbage_inputs():
+    # None вместо звука/частоты — пустой звук или русская ошибка про частоту, а не TypeError изнутри
+    from govorilka.audio_base import int16_to_mono, resample_mono, AudioError
+
+    assert int16_to_mono(None, 1).size == 0
+    assert int16_to_mono(b"\x00\x00\x00\x00", None).size == 2
+    assert resample_mono(None, 16000).size == 0
+    with pytest.raises(AudioError):
+        resample_mono(np.zeros(160, dtype=np.float32), None)

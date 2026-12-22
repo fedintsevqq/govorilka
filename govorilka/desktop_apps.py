@@ -152,6 +152,8 @@ def installed(key: str) -> bool:
 
 def open_link(url: str) -> None:
     """Открывает ссылку приложения (claude://…)."""
+    if not isinstance(url, str) or not url:
+        raise ValueError("Нужна ссылка приложения, например claude://claude.ai/new")
     if sys.platform == "win32":
         os.startfile(url)  # type: ignore[attr-defined]  # noqa: S606 — ссылка собрана нами
     elif sys.platform == "darwin":
@@ -164,7 +166,8 @@ def launch(key: str) -> None:
     """Запускает приложение (если уже открыто — выводит вперёд)."""
     target = find(key)
     if target is None:
-        raise OSError(f"{APPS[key].name if key in APPS else key} не установлен")  # неизвестный ключ — понятная ошибка, а не KeyError
+        known = APPS[key].name if isinstance(key, str) and key in APPS else "Приложение"
+        raise OSError(f"{known} не установлен")  # неизвестный ключ — понятная ошибка, а не KeyError
     if sys.platform == "darwin":
         subprocess.Popen(["open", "-a", target])
     elif sys.platform == "win32":

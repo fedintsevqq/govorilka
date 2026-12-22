@@ -61,6 +61,8 @@ def _moment(date_text: str, time_text: str, what: str) -> datetime:
 
 def parse_fields(data: dict[str, object]) -> CalEvent:
     """Словарь из окна редактора — во встречу. Возвращает ValueError с человеческим текстом при сбое."""
+    if not isinstance(data, dict):
+        raise ValueError("Нет данных встречи: закройте редактор и откройте ещё раз")
     title = str(data.get("title") or "").strip() or "Встреча"
     date_text = str(data.get("date") or "")
     start = _moment(date_text, str(data.get("startTime") or ""), "начало")

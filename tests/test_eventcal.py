@@ -132,3 +132,10 @@ def test_calendar_file_with_bom_is_read(tmp_path):
     path.write_bytes(b"\xef\xbb\xbf" + raw)
     store = CalendarStore(path)
     assert [event.title for event in store.events()] == ["Встреча"]
+
+
+def test_parse_fields_non_dict_is_human_value_error():
+    # не-словарь вместо данных редактора — обещанный ValueError с человеческим текстом, а не AttributeError на get
+    for data in (None, "строка", [1, 2]):
+        with pytest.raises(ValueError, match="Нет данных"):
+            parse_fields(data)
