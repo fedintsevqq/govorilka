@@ -49,7 +49,7 @@ def distance_one(left: str, right: str) -> bool:
 def known_forms(names: Iterable[str]) -> dict[str, str]:
     """Основа имени → написание, как назвал человек. Из «Ани Петровой» берутся слова «Аня» и «Петрова»."""
     found: dict[str, str] = {}
-    for name in names:
+    for name in names or ():  # None вместо списка — как пустой список: вызывающие вправе не знать имён
         if not isinstance(name, str):
             continue  # список имён мог прийти из битого файла настроек: не наши типы пропускаем молча
         for word in _LETTERS.findall(name):

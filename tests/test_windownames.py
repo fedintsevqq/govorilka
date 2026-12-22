@@ -5,6 +5,11 @@ import pytest
 from govorilka import windownames
 
 
+def test_non_string_lines_are_skipped_not_fatal():
+    # мусорная строка окна (None, число, байты) не должна ронять чтение участников
+    assert windownames.parse_names([None, 42, b"Anna", "Анна Орлова"]) == ["Анна Орлова"]  # type: ignore[list-item]
+
+
 def test_interface_labels_and_counters_are_not_names():
     lines = [
         "Участники (3)", "Пригласить", "Все", "Молчать", "Поднять руку", "0:42", "Чат",

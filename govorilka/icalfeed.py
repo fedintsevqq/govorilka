@@ -118,7 +118,7 @@ def _parse_dt(params: dict[str, str], value: str) -> datetime | None:
         except OverflowError:  # 31.12.9999 не влезает в местный пояс при переводе
             return datetime.strptime(value, "%Y%m%d").replace(tzinfo=timezone.utc)
     stamp = value.rstrip("Z")
-    for fmt in ("%Y%m%dT%H%M%S", "%Y%m%dT%H%M"):
+    for fmt in ("%Y%m%dT%H%M%S.%f", "%Y%m%dT%H%M%S", "%Y%m%dT%H%M"):
         try:
             moment = datetime.strptime(stamp, fmt)
         except ValueError:

@@ -49,6 +49,8 @@ def parse_names(lines: Iterable[str]) -> list[str]:
     short: list[str] = []
     seen: set[str] = set()
     for raw in lines:
+        if not isinstance(raw, str):
+            continue  # мусорная строка окна не должна ронять чтение участников
         line = _ROLE_SUFFIX.sub("", raw).strip().strip("«»")
         if not (2 <= len(line) <= 60) or line.endswith(":") or any(char.isdigit() for char in line):
             continue  # счётчики («Участники (3)»), время и пустые строки — не имена

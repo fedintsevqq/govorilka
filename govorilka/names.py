@@ -43,10 +43,12 @@ NAMES = {word: _YO.get(word, word.capitalize()) for word in _RAW.split()}
 _WORD = r"([А-Яа-яЁё]+)"
 _GREETING_PREFIX = (
     r"(?:да|привет|приветствую(?:\s+всех|\s+вас)?|здравствуйте|здравствуй|добрый\s+день|доброе\s+утро|добрый\s+вечер|"
-    r"всем\s+привет|всем\s+здравствуйте),?\s*"
+    r"всем\s+привет|всем\s+здравствуйте)[,!.…]?\s*"
 )
 _INTRO = [
     re.compile(rf"\bменя зовут {_WORD}", re.IGNORECASE),
+    re.compile(rf"\bя\s*[—–-]\s*{_WORD}\b", re.IGNORECASE),  # «Я — Анна, менеджер»
+    re.compile(rf"\bговорит\s+{_WORD}\b", re.IGNORECASE),  # «Говорит Анна»
     re.compile(rf"\b(?:мо[её] имя|имя мо[её])\s*[—–:-]?\s*{_WORD}\b", re.IGNORECASE),  # «Моё имя — Дмитрий»
     re.compile(rf"\b{_WORD}\s+зовут\b", re.IGNORECASE),  # «а Олегом зовут» — имя перед «зовут»
     re.compile(rf"^(?:{_GREETING_PREFIX})?это {_WORD}\b", re.IGNORECASE),

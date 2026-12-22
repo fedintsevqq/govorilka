@@ -91,6 +91,20 @@ def test_discover_finds_calendar_collections():
     assert collections[0].name == "Основной"
 
 
+def test_discover_rejects_a_bad_url_in_russian_before_any_request():
+    # ссылка без схемы/хоста: русский отказ до всякой сети, а не английский «unknown url type» от urllib
+    calls = []
+
+    def spy(request, timeout=None):
+        calls.append(request)
+        raise AssertionError("сеть не должна вызываться для битого адреса")
+
+    for url in ("", "не адрес", "ftp://example.com/cal", "http://", "://пусто"):
+        with pytest.raises(ValueError, match="адрес календаря"):
+            caldav.discover(url, "user", "pw", open_url=spy)
+    assert calls == []
+
+
 def test_discover_survives_a_server_answering_garbage():
     # сервер (или прокси перед ним) отвечает не XML: раньше ParseError пробивал discover насквозь
     server = FakeServer({("PROPFIND", "https://dav.example/"): "<not xml"})

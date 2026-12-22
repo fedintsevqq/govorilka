@@ -158,3 +158,20 @@ def test_dash_time_and_bare_before_hour():
     # «без пятнадцати десять» — 9:45, разговорная форма без слова «час»
     assert hint_from_line("Встреча завтра без пятнадцати десять", TODAY).time == "09:45"
     assert hint_from_line("Встреча завтра без двадцати пяти пять", TODAY).time == "04:35"
+
+
+def test_daypart_before_minutes():
+    # «в 9 вечера 30 минут» — 21:30: часть дня относится к часу, а минуты идут после неё
+    assert hint_from_line("Встреча завтра в 9 вечера 30 минут", TODAY).time == "21:30"
+    assert hint_from_line("Встреча завтра в 7 вечера 5 минут", TODAY).time == "19:05"
+    assert hint_from_line("Встреча завтра в 9 утра 15 минут", TODAY).time == "09:15"
+
+
+def test_bare_hour_at_and_by_deadline():
+    # голый час у конца фразы: «в десять» — 10:00, «к десяти» — к 10:00, «к семи вечера» — к 19:00
+    assert hint_from_line("Встреча завтра в десять", TODAY).time == "10:00"
+    assert hint_from_line("Встреча завтра в 10", TODAY).time == "10:00"
+    assert hint_from_line("Встреча завтра к десяти", TODAY).time == "10:00"
+    assert hint_from_line("Встреча завтра к семи вечера", TODAY).time == "19:00"
+    # «в 5 человек» — не время: голый час без конца фразы не должен срабатывать
+    assert hint_from_line("Встреча в 5 человек завтра в десять", TODAY).time == "10:00"

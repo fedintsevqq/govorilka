@@ -393,3 +393,12 @@ def test_secondly_recurrence_expands_like_other_frequencies():
     assert [event.start for event in events] == [
         "2026-12-20T10:00:00+00:00", "2026-12-20T10:00:01+00:00", "2026-12-20T10:00:02+00:00",
     ]
+
+
+def test_fractional_seconds_are_accepted():
+    # фиды с дробными секундами («…T100000.5») раньше теряли событие целиком
+    for stamp, tail in (("20261220T100000.5", "10:00:00.5"), ("20261220T100000.123Z", "10:00:00.123")):
+        ics = (f"BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:x\nDTSTART:{stamp}\n"
+               "SUMMARY:x\nEND:VEVENT\nEND:VCALENDAR\n")
+        events = icalfeed.parse_ics(ics, datetime(2026, 12, 19))
+        assert len(events) == 1 and tail in events[0].start

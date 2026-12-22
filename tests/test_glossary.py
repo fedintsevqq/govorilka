@@ -130,6 +130,14 @@ def test_lexicon_fixes_short_broken_names():
     assert lexicon.correct("она пришла", ["Анна"]) == "она пришла"
 
 
+def test_lexicon_and_tidy_survive_none_names():
+    # вызывающие места вправе не знать имён: None вместо списка — как пустой список, а не TypeError
+    from govorilka import lexicon, textclean
+
+    assert lexicon.correct("Привет, Олга", None) == "Привет, Олга"  # type: ignore[arg-type]  # без списка имён не правим, но и не падаем
+    assert textclean.tidy("Привет, Олга", None) == "Привет, Ольга"  # type: ignore[arg-type]  # словарь слов осечку всё равно поправит
+
+
 def test_links_and_emails_are_not_corrected():
     # в ссылке правильное написание задано автором: «https://slack.com/слак» ломать нельзя
     assert glossary.correct("https://slack.com/слак") == "https://slack.com/слак"

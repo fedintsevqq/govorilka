@@ -166,6 +166,13 @@ def test_known_name_understands_diminutive_accusative():
     assert known_name("ана") is None  # а вот «Ана» именем не является: это осечка на «Анна»
 
 
+def test_self_introduction_ya_dash_and_govoritz():
+    # «Я — Анна», «Говорит Анна» и «Здравствуйте! Я Анна» — те же представления
+    assert suggest_names([line("Собеседник 1", 0, "Я — Анна, менеджер.")], {"system"}, {}) == {"Собеседник 1": "Анна"}
+    assert suggest_names([line("Собеседник 1", 0, "Говорит Анна.")], {"system"}, {}) == {"Собеседник 1": "Анна"}
+    assert suggest_names([line("Собеседник 1", 0, "Здравствуйте! Я Анна.")], {"system"}, {}) == {"Собеседник 1": "Анна"}
+
+
 def test_self_introduction_after_privetstvuyu():
     assert suggest_names([line("Собеседник 1", 0, "Приветствую всех, я Анна.")], {"system"}, {}) == {"Собеседник 1": "Анна"}
 

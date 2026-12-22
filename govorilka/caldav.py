@@ -7,8 +7,10 @@
 from __future__ import annotations
 
 import base64
+import http.client
 import logging
 import urllib.error
+import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
@@ -51,7 +53,10 @@ def _call(
     open_url: Callable | None = None,
 ) -> bytes:
     """Один запрос к серверу. Ошибки — по-человечески: их показывают человеку в окне."""
-    request = urllib.request.Request(url, data=body, method=method, headers=_headers(user, password, headers))
+    try:
+        request = urllib.request.Request(url, data=body, method=method, headers=_headers(user, password, headers))
+    except ValueError:
+        raise ValueError("Неверный адрес календаря: нужна ссылка, начинающаяся с https://") from None
     do_open = open_url or (lambda req, **kw: urllib.request.urlopen(req, context=net.ssl_context(), **kw))  # noqa: S310
     try:
         with do_open(request, timeout=TIMEOUT_S) as response:
@@ -67,6 +72,8 @@ def _call(
         raise ValueError(f"Сервер календаря ответил с ошибкой ({exc.code})") from None
     except urllib.error.URLError as exc:
         raise ValueError(f"Календарь не отвечает: {net.unreachable_text(getattr(exc, 'reason', exc))}") from None
+    except (http.client.HTTPException, ValueError):
+        raise ValueError("Неверный адрес календаря: нужна ссылка, начинающаяся с https://") from None
     except OSError as exc:
         raise ValueError(f"Календарь не отвечает: {net.unreachable_text(exc)}") from None
 
@@ -89,7 +96,13 @@ def _propfind(url: str, user: str, password: str, depth: str, open_url: Callable
 
 def discover(url: str, user: str, password: str, open_url: Callable | None = None) -> list[CalCollection]:
     """Найти под календарным адресом настоящие коллекции: что сервер считает календарём, то и подключаем."""
-    base = url.rstrip("/") + "/"
+    try:
+        parts = urllib.parse.urlsplit(url.strip())
+    except ValueError:
+        parts = None  # битый адрес (незакрытая скобка и т.п.): ниже один русский отказ вместо английского от urllib
+    if parts is None or parts.scheme not in ("http", "https") or not parts.netloc:
+        raise ValueError("Неверный адрес календаря: нужна ссылка, начинающаяся с https://")
+    base = url.strip().rstrip("/") + "/"
     hrefs = [base]
     try:
         for elem in _propfind(base, user, password, "1", open_url):

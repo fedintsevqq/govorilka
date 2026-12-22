@@ -119,6 +119,13 @@ def _find_date(prepared: str, today: date) -> tuple[str, list[tuple[int, int]]] 
 
 
 _DAYPART_HOURS_RE = re.compile(r"(?:^|[\s,])в\s+(\d{1,2})\s+(утра|дня|вечера|ночи)\b", re.IGNORECASE)
+# «в 9 вечера 30 минут» — часть дня относится к часу, минуты идут после неё (21:30, а не 21:00)
+_DAYPART_MINUTES_RE = re.compile(
+    r"(?:^|[\s,])(?:в|к|ко)\s+(\d{1,2})\s+(утра|дня|вечера|ночи)\s+(\d{1,2})\s+минут[уы]?\b", re.IGNORECASE
+)
+# голый час: «в десять» / «к десяти» / «к семи вечера» — час назван, минут и слова «час» нет
+_BARE_DAYPART_RE = re.compile(r"(?:^|[\s,])(?:в|к|ко)\s+(\d{1,2})\s+(утра|дня|вечера|ночи)\b", re.IGNORECASE)
+_BARE_HOUR_RE = re.compile(r"(?:^|[\s,])(?:в|к|ко)\s+(\d{1,2})(?:\s+час(?:ам|а|ов)?)?(?=\s*$|\s*[,.]\s*$)", re.IGNORECASE)
 # «без пятнадцати час» — пятнадцать минут до часа: цифрами или словом в родительном падеже
 _BEFORE_WORD_MINUTES = {
     "пяти": 5, "десяти": 10, "пятнадцати": 15, "четверти": 15, "двадцати": 20, "двадцати пяти": 25,
@@ -191,11 +198,23 @@ def _numeric_time(text: str) -> str | None:
         if hour > 23:
             continue
         return f"{_with_daypart(hour, (match.group(2) or '').lower()):02d}:00"
+    for match in _DAYPART_MINUTES_RE.finditer(text):
+        hour, minute = int(match.group(1)), int(match.group(3))
+        if hour <= 23 and minute <= 59:
+            return f"{_with_daypart(hour, match.group(2).lower()):02d}:{minute:02d}"  # «в 9 вечера 30 минут» — 21:30
     for match in _DAYPART_HOURS_RE.finditer(text):
         hour = int(match.group(1))
         if hour > 23:
             continue
         return f"{_with_daypart(hour, match.group(2).lower()):02d}:00"
+    for match in _BARE_DAYPART_RE.finditer(text):
+        hour = int(match.group(1))
+        if hour <= 23:
+            return f"{_with_daypart(hour, match.group(2).lower()):02d}:00"  # «к семи вечера» — к 19:00
+    for match in _BARE_HOUR_RE.finditer(text):
+        hour = int(match.group(1))
+        if hour <= 23:
+            return f"{hour:02d}:00"  # «в десять» / «к десяти» в конце фразы — голый час
     for match in _SPOKEN_CLOCK_RE.finditer(text):
         hour, minute = int(match.group(1)), int(match.group(2))
         if hour <= 23 and minute <= 59:
