@@ -659,3 +659,17 @@ def test_refine_survives_none_diarizers():
     tr.add(Utterance("A", 0, "текст", 2, "system"))
     out = refine_transcript(tr, None, {})
     assert out is not None
+
+
+def test_cluster_samples_survives_none_vectors():
+    # None вместо списка отпечатков — пустой список меток, а не TypeError на len
+    assert cluster_samples(None, []) == []
+
+
+def test_cluster_centroids_skips_none_labels():
+    # None-метка в списке роняла сортировку меток; такая фраза просто не получает центроид
+    v1 = np.array([1.0, 0.0], dtype=np.float32)
+    v2 = np.array([0.0, 1.0], dtype=np.float32)
+    out = cluster_centroids([v1, v2], [1.0, 1.0], [0, None])
+    assert set(out) == {0}
+    assert cluster_centroids([v1], [1.0], [None]) == {}

@@ -207,9 +207,9 @@ def cluster_samples(vectors: list[np.ndarray], seconds: list[float], threshold: 
     Иерархическая кластеризация со средней связью по косинусному расстоянию: смотрит на все фразы сразу, а не
     по очереди, поэтому первые фразы, на которых голос ещё не «выучен», попадают в правильную группу.
     """
+    if not vectors:
+        return []  # отпечатков не назвали — кластеров нет, а не TypeError на len
     count = len(vectors)
-    if count == 0:
-        return []
     if count == 1:
         return [0]
     if len(seconds) != count:
@@ -289,7 +289,7 @@ def cluster_centroids(vectors: list[np.ndarray], seconds: list[float], labels: l
     if len(seconds) != len(vectors) or len(labels) != len(vectors):
         raise ValueError("Отпечатки, длительности и метки обязаны быть одной длины")
     result: dict[int, np.ndarray] = {}
-    for label in sorted(set(labels)):
+    for label in sorted({label for label in labels if label is not None}):  # None-метка — битая фраза без центроида
         members = [i for i, value in enumerate(labels) if value == label]
         dim = int(np.asarray(vectors[members[0]]).size)
         rows = [(_unit(vectors[i]), seconds[i]) for i in members

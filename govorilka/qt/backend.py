@@ -1394,6 +1394,8 @@ class Backend(QObject):
     @Slot(str, result=str)
     def addCalendarFeed(self, url: str) -> str:  # noqa: N802
         """Подключить чужой календарь по ссылке. Пустая строка — хорошо, иначе текст для человека."""
+        if not isinstance(url, str):  # не строка из поля ввода — подсказка про ссылку, а не AttributeError
+            return "Ссылка должна начинаться с http:// или https://"
         url = url.strip()
         if not url.lower().startswith(("http://", "https://")):
             return "Ссылка должна начинаться с http:// или https://"
@@ -1515,12 +1517,14 @@ class Backend(QObject):
     @Slot(str, str, str, result=str)
     def addCaldav(self, url: str, user: str, password: str) -> str:  # noqa: N802
         """Подключить календарь с логином и паролем. Пустая строка — хорошо, иначе текст для человека."""
+        if not isinstance(url, str):
+            return "Ссылка должна начинаться с http:// или https://"
         url = url.strip()
         if not url.lower().startswith(("http://", "https://")):
             return "Ссылка должна начинаться с http:// или https://"
         if not urlparse(url).netloc:  # «http://» без адреса раньше доходил до хранилища паролей
             return "Неверный адрес календаря: укажите адрес целиком, например https://dav.example.com"
-        if not user.strip():
+        if not isinstance(user, str) or not user.strip():
             return "Нужно указать логин — обычно это ваша почта"
         if not password:
             return "Нужен пароль: в календарях это часто «пароль приложения» из настроек"

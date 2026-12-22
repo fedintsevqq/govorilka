@@ -718,3 +718,10 @@ def test_log_says_port_busy_survives_garbage():
     # нестрока из журнала движка — не «порт занят», а не AttributeError на lower
     assert summary.log_says_port_busy(None) is False
     assert summary.log_says_port_busy(123) is False
+
+
+def test_fit_and_is_downloaded_survive_none_model():
+    # модель не выбрана (None в каталоге) — не блокируем и не падаем на атрибутах
+    assert summary.fit(None, 8) == ("ok", "")
+    assert summary.is_downloaded(None) is False
+    assert summary.is_downloaded(123) is False

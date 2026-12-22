@@ -2270,3 +2270,11 @@ def test_unknown_icon_is_empty_svg_not_keyerror():
 
     assert svg("нет-такого-значка", "#000000").startswith(b"<svg")
     assert svg(None, "#000000").startswith(b"<svg")
+
+
+def test_calendar_feed_and_caldav_survive_non_string_input(backend):
+    # None/число из QML раньше роняли слот на strip: человеку — понятная подсказка про ссылку/логин
+    assert "http" in backend.addCalendarFeed(None)
+    assert "http" in backend.addCalendarFeed(123)
+    assert "http" in backend.addCaldav(None, "user", "pass")
+    assert "логин" in backend.addCaldav("https://dav.example.com", None, "pass")

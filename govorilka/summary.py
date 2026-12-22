@@ -226,6 +226,8 @@ def total_ram_gb() -> float:
 
 def fit(model: LlmModel, ram_gb: float) -> tuple[str, str]:
     """Подходит ли модель компьютеру: ("ok" | "slow" | "no", пояснение для человека)."""
+    if model is None:
+        return "ok", ""  # модель не выбрана — нечего проверять, а не AttributeError на min_ram_gb
     if not isinstance(ram_gb, (int, float)) or isinstance(ram_gb, bool) or ram_gb != ram_gb or ram_gb <= 0:
         return "ok", ""  # память не числом или не узнали (NaN) — не блокируем, как и при ram_gb <= 0
     if ram_gb == float("inf"):
@@ -273,6 +275,8 @@ _ENGINE_LOCK = threading.Lock()  # движок качают итоги, под�
 
 
 def is_downloaded(model: LlmModel) -> bool:
+    if model is None or not hasattr(model, "path"):
+        return False
     return model.path.is_file() and model.path.stat().st_size == model.size
 
 
