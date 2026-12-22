@@ -427,3 +427,10 @@ def test_garbage_until_shows_master_only():
            "RRULE:FREQ=DAILY;UNTIL=когда-нибудь\nSUMMARY:x\nEND:VEVENT\nEND:VCALENDAR\n")
     events = icalfeed.parse_ics(ics, "Календарь")
     assert len(events) == 1 and events[0].start.startswith("2026-12-20")
+
+
+def test_fetch_non_string_url_is_russian_value_error():
+    # None/число вместо ссылки — та же подсказка про http, а не AttributeError на lower
+    for url in (None, 123):
+        with pytest.raises(ValueError, match="http"):
+            icalfeed.fetch(url)

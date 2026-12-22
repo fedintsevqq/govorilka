@@ -291,3 +291,19 @@ def test_request_and_leading_words_are_recognized_as_questions():
     assert not is_question("Ну всё, тогда до пятницы")
     assert not is_question("Как бы то ни было, продолжаем.")
     assert not is_question("Давай до пятницы")
+
+
+def test_question_and_thinking_survive_non_string():
+    # None/число вместо реплики — «не вопрос» и пустой текст, а не AttributeError/TypeError на strip/re
+    assert assistant.is_question(None) is False
+    assert assistant.is_question(123) is False
+    assert assistant.strip_thinking(None) == ""
+    assert assistant.strip_thinking(123) == ""
+
+
+def test_build_messages_survives_garbage_context():
+    # контекст=None, None внутри и профиль=None — сообщения всё равно собираются, а не падают
+    messages = assistant.build_messages("вопрос", None, None)
+    assert messages[1]["role"] == "user"
+    messages = assistant.build_messages("вопрос", [None, "реплика"], "")
+    assert "реплика" in messages[1]["content"]

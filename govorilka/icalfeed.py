@@ -29,7 +29,7 @@ MAX_BYTES = 5_000_000  # календарь на год-два — это мег
 
 def fetch(url: str, timeout: float = TIMEOUT_S, opener: Callable | None = None) -> str:
     """Скачать .ics по ссылке. Ошибки — с человеческим текстом: их показывают человеку."""
-    if not url.lower().startswith(("http://", "https://")):
+    if not isinstance(url, str) or not url.lower().startswith(("http://", "https://")):
         raise ValueError("Ссылка должна начинаться с http:// или https://")
     request = urllib.request.Request(url, headers={"User-Agent": "Govorilka calendar"})
     open_url = opener or (lambda req, **kw: urllib.request.urlopen(req, context=net.ssl_context(), **kw))  # noqa: S310

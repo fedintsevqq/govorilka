@@ -91,6 +91,8 @@ def is_question(text: str) -> bool:
     Расспрос без знака в конце («Когда дедлайн») и просьба в середине фразы («по поводу сметы подскажите…») —
     это вопрос; «Как классно прошло.» и «мы решили, когда закончим» — нет.
     """
+    if not isinstance(text, str):
+        return False
     clean = text.strip()
     if len(clean) < 6:
         return False
@@ -253,6 +255,8 @@ def stream_chat(
 
 
 def strip_thinking(text: str) -> str:
+    if not isinstance(text, str):
+        return ""
     # закрывающий тег может не прийти (ответ оборвали на середине размышлений) — вырезаем и недописанное
     return re.sub(r"<think>.*?(?:</think>|$)", "", text, flags=re.DOTALL).strip()
 
@@ -276,6 +280,8 @@ def build_messages(question: str, context: list[str], profile: str) -> list[dict
     В контекст попадают и реплики по теме вопроса из всего разговора (а не только последние): собеседник
     спрашивает про то, что обсуждали в начале, — модель должна это видеть.
     """
+    profile = profile if isinstance(profile, str) else ""
+    context = [line for line in (context or []) if isinstance(line, str)]  # битые реплики не должны ронять запрос
     about = f"Сведения о человеке и теме:\n{profile.strip()}\n\n" if profile.strip() else ""
     history = "\n".join(context[-CONTEXT_LINES:])
     earlier = context[: -CONTEXT_LINES] if len(context) > CONTEXT_LINES else []

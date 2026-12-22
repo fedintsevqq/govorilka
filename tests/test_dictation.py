@@ -422,3 +422,10 @@ def test_join_phrases_treats_single_string_as_one_phrase():
     assert join_phrases("готовая фраза") == "готовая фраза"
     assert join_phrases(None) == ""
     assert join_phrases([None, 123, "текст"]) == "текст"
+
+
+def test_energy_detector_survives_garbage_frames():
+    # None/список вместо кадра звука — «тишина», а не AttributeError на size
+    detector = EnergyDetector()
+    assert detector.is_speech(None) is False
+    assert detector.is_speech([0.0] * 480) is False

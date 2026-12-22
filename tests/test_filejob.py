@@ -197,3 +197,11 @@ def test_supported_formats_cover_dialog_and_audio():
     assert ".mp3" in filejob.SUPPORTED_FORMATS and ".mkv" in filejob.SUPPORTED_FORMATS
     types_text = " ".join(" ".join(group) for group in filejob.FILE_DIALOG_TYPES)
     assert "*.mp4" in types_text and "*.*" in types_text  # диалог открытия принимает любое расширение
+
+
+def test_decode_audio_survives_garbage_path():
+    # None вместо пути — русская ошибка про файл, а не AttributeError на exists
+    with pytest.raises(filejob.FileJobError):
+        filejob.decode_audio(None)
+    with pytest.raises(filejob.FileJobError):
+        filejob.decode_audio("/nonexistent/govorilka-test/file.mp3")

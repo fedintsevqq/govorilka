@@ -62,6 +62,11 @@ def decode_audio(path: Path) -> DecodedAudio:
     import av
 
     try:
+        path = Path(path)
+    except (TypeError, ValueError) as exc:
+        raise FileJobError("Не нашёл файл: укажите аудиофайл на диске") from exc
+
+    try:
         container = av.open(str(path))
     except av.FFmpegError as exc:
         log.info("Не открыл %s: %s", path, exc)  # подробности ffmpeg — только в журнал, человеку — по-русски

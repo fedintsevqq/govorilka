@@ -33,6 +33,12 @@ class EnergyDetector:
         self._noise = min_threshold / factor
 
     def is_speech(self, frame: np.ndarray) -> bool:
+        if frame is None:
+            return False  # кадра не пришло — тишина, а не AttributeError на size
+        try:
+            frame = np.asarray(frame, dtype=np.float32).reshape(-1)
+        except (TypeError, ValueError):
+            return False
         if frame.size == 0:
             return False  # пустой кусок в начале потока: среднее по пустому — предупреждение в журнал
         rms = float(np.sqrt(np.mean(frame * frame)))
