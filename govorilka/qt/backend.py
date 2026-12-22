@@ -217,6 +217,11 @@ def sector_for(dx: float, dy: float, count: int, dead_zone: float) -> int:
     Сектор 0 смотрит строго вверх, дальше по часовой стрелке. Выбор идёт по направлению, а не по попаданию
     в значок: достаточно повести мышь в сторону нужного действия.
     """
+    try:
+        dx, dy, dead_zone = float(dx), float(dy), float(dead_zone)
+        count = int(count)
+    except (TypeError, ValueError):
+        return -1  # не числа вместо смещения: сектор не угадываем, меню просто не откроется
     if count <= 0 or not (math.isfinite(dx) and math.isfinite(dy) and math.isfinite(dead_zone)):
         return -1  # битое смещение (NaN/Inf от мыши окна): сектор не угадываем, меню просто не откроется
     if math.hypot(dx, dy) < dead_zone:

@@ -143,3 +143,12 @@ def test_transcripts_dir_pointing_at_a_file_falls_back(tmp_path):
     path.write_text(json.dumps({"transcripts_dir": str(blocker)}), encoding="utf-8")
     loaded = load_settings(path)
     assert loaded.transcripts_path != blocker  # папкой быть не может то, что уже файл
+
+
+def test_startup_failure_text_survives_non_exception():
+    from govorilka import app
+
+    # не-исключение вместо ошибки запуска — нейтральный русский текст без «NoneType: None»
+    text = app.startup_failure_text(None)
+    assert "NoneType" not in text
+    assert "не смогла запуститься" in text

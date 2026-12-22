@@ -113,3 +113,12 @@ def test_busy_counter_is_released_after_failure(make):
     with pytest.raises(RuntimeError):
         instance.transcribe_detailed(np.zeros(SAMPLE_RATE, np.float32))
     assert instance._busy == 0  # иначе черновики замолчали бы навсегда
+
+
+def test_transcribe_survives_garbage_audio(make):
+    # None/список вместо звука — пустой результат, как слишком короткий звук, а не AttributeError на size
+    recognizer = make(_Model())
+    result = recognizer.transcribe_detailed(None)
+    assert result is not None and result.text == ""
+    result = recognizer.transcribe_detailed([0.0] * 100)
+    assert result is not None and result.text == ""

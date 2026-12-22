@@ -69,7 +69,9 @@ def enable_crash_trace() -> None:
 
 def startup_failure_text(exc: BaseException) -> str:
     """Что показать человеку, если программа не смогла запуститься."""
-    if isinstance(exc, OSError):
+    if not isinstance(exc, BaseException):
+        cause = "произошла ошибка при запуске"  # не исключение — честно без подробностей, а не «NoneType: None»
+    elif isinstance(exc, OSError):
         # Самая частая причина — недоступная папка данных (сюда же падает первый экземпляр
         # при правах или файле вместо папки). Английский strerror системы не показываем.
         if exc.errno == errno.ENOSPC:

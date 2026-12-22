@@ -2278,3 +2278,11 @@ def test_calendar_feed_and_caldav_survive_non_string_input(backend):
     assert "http" in backend.addCalendarFeed(123)
     assert "http" in backend.addCaldav(None, "user", "pass")
     assert "логин" in backend.addCaldav("https://dav.example.com", None, "pass")
+
+
+def test_sector_for_non_numbers_is_no_sector():
+    # нечисла вместо смещения/числа секторов — мёртвая зона (-1), а не TypeError из math
+    assert sector_for(None, 1.0, 8, 10.0) == -1
+    assert sector_for(1.0, "x", 8, 10.0) == -1
+    assert sector_for(1.0, 1.0, None, 10.0) == -1
+    assert sector_for(1.0, 1.0, 8, None) == -1

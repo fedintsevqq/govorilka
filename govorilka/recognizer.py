@@ -61,6 +61,10 @@ class Recognizer:
 
     def transcribe_detailed(self, audio: np.ndarray, skip_if_busy: bool = False) -> Recognition | None:
         """Фраза с уверенностью модели по токенам (когда модель её отдаёт)."""
+        try:
+            audio = np.asarray(audio, dtype=np.float32).reshape(-1)
+        except (TypeError, ValueError):
+            return Recognition("")  # мусор вместо звука — как слишком короткий: пусто, а не AttributeError на size
         if audio.size < SAMPLE_RATE // 10:
             return Recognition("")
         with self._busy_lock:
