@@ -309,7 +309,10 @@ def _find_time(prepared: str) -> str | None:
 
 def hint_from_line(line: str, today: date | None = None) -> MeetingHint | None:
     """Одна реплика: есть и дата, и время — значит, речь о встрече. Иначе None."""
-    today = today or date.today()
+    if not isinstance(line, str):
+        return None  # реплика мусором: подсказки нет, а не AttributeError на strip
+    if not isinstance(today, date):
+        today = date.today()  # «сегодня» мусором: сегодняшняя дата, а не TypeError на timedelta
     prepared = textclean.dates(line.strip())  # «двадцать четвёртое декабря» → «24 декабря”
     found = _find_date(prepared, today)
     if found is None:
@@ -327,8 +330,15 @@ def hint_from_line(line: str, today: date | None = None) -> MeetingHint | None:
 
 def find_meeting(lines: Iterable[str], today: date | None = None) -> MeetingHint | None:
     """Последняя фраза с датой и временем: о встрече, решённой в конце разговора, и говорили."""
-    today = today or date.today()
-    for line in reversed(list(lines)):
+    if not isinstance(today, date):
+        today = date.today()  # «сегодня» мусором: сегодняшняя дата, а не TypeError на timedelta
+    if isinstance(lines, str):
+        lines = [lines]  # одна реплика строкой — как список из одной
+    try:
+        items = list(lines)
+    except TypeError:
+        return None  # разговор мусором: подсказки нет, а не TypeError на итерации
+    for line in reversed(items):
         hint = hint_from_line(line, today)
         if hint is not None:
             return hint

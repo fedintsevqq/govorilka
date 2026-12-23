@@ -57,6 +57,17 @@ class EchoCanceller:
     # ---------- звук колонок ----------
 
     def add_reference(self, samples: np.ndarray, t: float) -> None:
+        # образец мусором: тихо пропущен (как и process с мусором), а не падение аудио-потока колонок
+        if samples is None:
+            return
+        try:
+            samples = np.asarray(samples, dtype=np.float32).reshape(-1)
+        except (TypeError, ValueError):
+            return
+        try:
+            t = float(t)
+        except (TypeError, ValueError):
+            return
         with self._lock:
             start = round(t * SAMPLE_RATE)
             # время куска считается от момента колбэка и дрожит на миллисекунды; если кусок продолжает прошлый,

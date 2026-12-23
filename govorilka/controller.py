@@ -799,6 +799,10 @@ class Controller:
     def save_as(self, target: Path) -> str:
         if not self.transcript or not self.transcript.utterances:
             raise ValueError("Пока нечего сохранять")
+        try:
+            target = Path(target)  # путь строкой от окна — нормальный; мусором — русская ошибка ниже
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Не указан файл для сохранения") from exc
         if target.suffix.lower() == ".docx":  # Word: zip с XML внутри, обычной записью текста тут не обойтись
             docx_export.write(target, self.transcript.to_markdown())
             return f"Сохранено: {target}"
@@ -842,6 +846,8 @@ class Controller:
 
     def set_summary(self, text: str) -> bool:
         """Правка итогов вручную (например, отметка «сделано» у задачи): переписывает и файл тоже."""
+        if not isinstance(text, str):
+            return False  # итоги мусором прежние не заменяют, а не пишут число в транскрипт
         transcript = self.transcript
         if transcript is None:
             return False

@@ -85,3 +85,11 @@ def test_feed_survives_garbage_samples():
     assert segmenter.feed({"a": 1}, 0.0) == []
     assert segmenter.feed(None, None) == []
     assert segmenter.feed(np.zeros(480, dtype=np.float32), "x") == []
+
+
+def test_segmenter_ctor_survives_garbage_parts():
+    from govorilka.segmenter import Segmenter
+
+    # детектор/параметры/частота мусором: рабочие умолчания, а не падения в конструкторе
+    seg = Segmenter(detector=123, params=123, sample_rate="x")
+    assert seg.feed(np.zeros(480, dtype=np.float32), 0.0) == []

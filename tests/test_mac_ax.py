@@ -527,3 +527,11 @@ def test_pick_input_survives_garbage_nodes():
     assert mac_ax.pick_input([("el", "AXTextArea")]) is None
     assert mac_ax.pick_input([("el", "AXTextArea", "широкая", "подпись")]) is None
     assert mac_ax.pick_input([("el", "AXTextArea", 1000.0, None)]) == "el"
+
+
+def test_objc_send_survives_garbage_without_runtime():
+    from govorilka import objc_bridge
+
+    # селектор мусором и рантайма нет (не Mac): просто None, а не AttributeError на ctypes-обёртке
+    assert objc_bridge.send(None, 1, 123) is None
+    assert objc_bridge.send(None, None, "sel:") is None

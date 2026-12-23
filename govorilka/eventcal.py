@@ -156,6 +156,8 @@ class CalendarStore:
         """Все встречи одного календаря заменить разом — так приходит синхронизация извне."""
         with self._lock:
             kept = [event for event in self._load() if event.calendar != calendar]
-            fresh = {event.uid: event for event in events}  # сервер прислал дубль uid — оставляем последнюю копию
+            # события мусором (не список или битые записи внутрь): синхронизация не падает, берём только валидные
+            source = [e for e in events if isinstance(e, CalEvent)] if isinstance(events, (list, tuple)) else []
+            fresh = {event.uid: event for event in source}  # сервер прислал дубль uid — оставляем последнюю копию
             self._events = kept + list(fresh.values())
             self._save()

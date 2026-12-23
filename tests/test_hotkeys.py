@@ -405,6 +405,10 @@ def test_acquire_accepts_string_folder(tmp_path):
     lock = single_instance.acquire(lambda: None, folder=str(tmp_path / "sub"))
     assert lock is not None
     lock.close()
+    # обработчик «покажись» мусором: замок всё равно наш, поток не умрёт от вызова числа
+    lock = single_instance.acquire(123, folder=tmp_path / "sub2")
+    assert lock is not None
+    lock.close()
 
 
 def test_chord_and_recorder_survive_garbage():

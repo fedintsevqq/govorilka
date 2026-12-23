@@ -83,3 +83,10 @@ def test_is_loopback_survives_non_string():
     # число вместо адреса раньше роняло AttributeError внутри urlparse
     assert net.is_loopback(123) is False
     assert net.is_loopback(None) is False
+
+
+def test_api_opener_ignores_garbage_context():
+    # контекст мусором: системный по умолчанию, а не чужой объект в обработчике до первого запроса
+    opener = net.api_opener("мусор")
+    handler = next(h for h in opener.handlers if type(h).__name__ == "HTTPSHandler")
+    assert handler._context is None  # noqa: SLF001 — смотрим именно то, что защита обещала не трогать

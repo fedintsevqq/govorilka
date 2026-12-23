@@ -209,3 +209,14 @@ def test_single_digit_minutes():
 def test_spoken_zero_minutes():
     # «в семь ноль пять» — 07:05, а не 07:00: минуты «ноль пять» после часов — это :05
     assert hint_from_line("Встреча завтра в семь ноль пять", TODAY).time == "07:05"
+
+
+def test_hints_survive_garbage_inputs():
+    # реплика/сегодня мусором: подсказки нет (или она посчитана от сегодняшней даты), а не падения
+    assert hint_from_line(None) is None
+    assert hint_from_line(123) is None
+    assert find_meeting(None) is None
+    assert find_meeting(123) is None
+    assert find_meeting([None, 123]) is None
+    hint = hint_from_line("Встреча завтра в 7", today="строка")
+    assert hint is not None and hint.time == "07:00"

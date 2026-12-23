@@ -38,14 +38,14 @@ class TtsError(RuntimeError):
 
 
 def voice_dir(key: str) -> Path:
-    if key not in VOICES:  # строка из настроек не должна уводить путь из папки голосов («../../»)
+    if not isinstance(key, str) or key not in VOICES:  # строка из настроек не должна уводить путь из папки голосов («../../»)
         raise TtsError("Неизвестный голос")
     return DATA_DIR / "tts" / key
 
 
 def ensure_voice(key: str, on_status=lambda _: None, cancelled=lambda: False) -> Path:
     """Модель голоса на диске: скачивает пару файлов .onnx + .onnx.json, если их ещё нет."""
-    if key not in VOICES:
+    if not isinstance(key, str) or key not in VOICES:  # нестроковый ключ — тот же известный отказ, без TypeError на хэше
         raise TtsError("Неизвестный голос")
     name = VOICES[key]["name"]
     folder = voice_dir(key)

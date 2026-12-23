@@ -153,6 +153,16 @@ def test_store_survives_garbage_upsert_and_delete(tmp_path):
     assert [e.uid for e in store.events()] == [event.uid]
 
 
+def test_replace_calendar_survives_garbage_events(tmp_path):
+    # события мусором: синхронизация не падает, битые записи отфильтрованы
+    store = CalendarStore(tmp_path / "cal.json")
+    event = parse_fields({"title": "Планёрка", "date": "21.12.2026", "startTime": "15:00", "endTime": "16:00", "calendar": "cal"})
+    store.replace_calendar("cal", [None, 123, event])
+    assert [e.uid for e in store.events()] == [event.uid]
+    store.replace_calendar("cal", None)  # не список — календарь заменён пустым, без TypeError
+    assert store.events() == []
+
+
 def test_calendar_store_accepts_string_path_and_rejects_garbage(tmp_path):
     # путь строкой от вызывающего — нормальный случай; совсем мусор — русская ValueError при создании
     store = CalendarStore(str(tmp_path / "cal.json"))

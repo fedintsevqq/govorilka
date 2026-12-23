@@ -28,11 +28,12 @@ def load_engines(model_name: str, on_status: models.StatusCallback, previous: En
     previous_name = getattr(getattr(previous, "recognizer", None), "model_name", None)
     if previous_name is not None and previous_name == model_name:
         return previous  # прежний recognizer той же модели — не перегружаем (мусорный previous имя не даст)
-    on_status(LOADING)
+    report = on_status if callable(on_status) else (lambda _s: None)  # обработчик мусором: тихий, а не TypeError до первой модели
+    report(LOADING)
     try:
-        vad = previous.vad if previous else SileroModel(on_status)
-        speakers = previous.speakers if previous else SpeakerModel(on_status)
-        recognizer = Recognizer(model_name, on_status)
+        vad = previous.vad if previous else SileroModel(report)
+        speakers = previous.speakers if previous else SpeakerModel(report)
+        recognizer = Recognizer(model_name, report)
     except RecognizerError:
         raise
     except Exception as exc:  # сеть, диск, битый файл модели — подробности в журнал, человеку по-русски
@@ -41,5 +42,5 @@ def load_engines(model_name: str, on_status: models.StatusCallback, previous: En
             "Не загрузил модели: не получилось прочитать их файлы. "
             "Проверьте интернет и свободное место на диске"
         ) from exc
-    on_status("Модели готовы")
+    report("Модели готовы")
     return Engines(recognizer, vad, speakers)

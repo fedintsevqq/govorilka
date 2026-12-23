@@ -624,3 +624,17 @@ def test_same_chord_survives_garbage_inputs():
     assert _same_chord(None, None) is False
     assert _same_chord(123, None) is False
     assert _same_chord("ctrl+a", None) is False
+
+
+def test_save_as_and_set_summary_survive_garbage(app):
+    from govorilka.transcript import Utterance
+
+    ctrl, _listener = app
+    ctrl.transcript = Transcript(datetime(2026, 12, 19), "тест")
+    ctrl.transcript.add(Utterance("Собеседник 1", 0, "текст", 2, "system", voice_id="v1"))
+    # цель сохранения мусором: русская ValueError, а не AttributeError на suffix
+    with pytest.raises(ValueError, match="Не указан файл"):
+        ctrl.save_as(123)
+    # итоги мусором: прежние не заменены, а не записаны числом в транскрипт
+    assert ctrl.set_summary(123) is False
+    assert ctrl.transcript.summary == ""

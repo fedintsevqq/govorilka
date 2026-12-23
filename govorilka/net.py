@@ -81,7 +81,9 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def api_opener(context: ssl.SSLContext | None) -> urllib.request.OpenerDirector:
     """Для запросов с ключом API: без переадресаций (ключ не уйдёт на другой адрес)."""
-    return urllib.request.build_opener(urllib.request.HTTPSHandler(context=context), _NoRedirect())
+    # контекст мусором: системный по умолчанию, а не чужой объект внутри обработчика до первого запроса
+    safe_context = context if isinstance(context, ssl.SSLContext) else None
+    return urllib.request.build_opener(urllib.request.HTTPSHandler(context=safe_context), _NoRedirect())
 
 
 def local_opener() -> urllib.request.OpenerDirector:

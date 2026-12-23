@@ -87,6 +87,9 @@ def acquire(
     on_show: Callable[[], None], folder: Path | None = None, notify_existing: bool = True
 ) -> InstanceLock | None:
     """Замок, если мы первый экземпляр. None — уже запущена другая копия (ей отправлено «покажись»)."""
+    if not callable(on_show):
+        def on_show() -> None:  # обработчик «покажись» мусором: замок наш, поток не умрёт от вызова числа
+            return None
     folder = folder or DATA_DIR
     try:
         folder = Path(folder)  # путь строкой от вызывающего — нормализуем, а не падаем на mkdir

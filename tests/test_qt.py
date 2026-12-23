@@ -2418,3 +2418,18 @@ def test_backend_misc_slots_survive_garbage(backend):
     backend.copySummary()
     backend.copyActions()
     backend.copyAssistantAnswer()
+
+
+def test_save_event_garbage_payload_speaks_russian(backend):
+    # данные встречи строкой: русский отказ, а не английский текст dict() человеку в окно
+    message = backend.saveEvent("строка")
+    assert message != ""
+    assert "dictionary" not in message
+
+
+def test_selection_text_survives_garbage_rows(qapp):
+    # строки/позиции выделения мусором: пустой текст, а не TypeError на сравнении с int
+    model = TranscriptModel()
+    model.update([Utterance("Я", 0, "привет", 1, "mic")], [], lambda value: value)
+    assert model.selection_text("a", 0, 0, 0) == ""
+    assert model.selection_text(None, None, None, None) == ""

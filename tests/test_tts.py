@@ -80,3 +80,11 @@ def test_plain_survives_none_and_strips_link_targets():
     # None раньше ронял TypeError; ссылка читается текстом, а не адресом
     assert tts.plain(None) == ""
     assert tts.plain("смотри [ссылку](https://example.com/x) тут") == "смотри ссылку тут"
+
+
+def test_voice_dir_survives_garbage_key():
+    # ключ мусором (даже список): известный русский отказ, а не TypeError на хэше словаря
+    with pytest.raises(tts.TtsError, match="Неизвестный голос"):
+        tts.voice_dir([])
+    with pytest.raises(tts.TtsError, match="Неизвестный голос"):
+        tts.voice_dir(123)

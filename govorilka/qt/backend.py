@@ -1364,6 +1364,9 @@ class Backend(QObject):
         """Сохранить встречу из окна редактора. Пустая строка — всё хорошо, иначе текст для человека."""
         try:
             data = dict(data)
+        except (TypeError, ValueError):
+            return "Не получилось прочитать встречу. Закройте окно и попробуйте ещё раз"  # английский текст dict() человеку не нужен
+        try:
             event = parse_fields(data)
         except ValueError as exc:
             return str(exc)

@@ -144,3 +144,9 @@ def test_autostart_helpers_survive_garbage():
     assert autostart.unstable_location(None) is False
     assert autostart.unstable_location(123) is False
     assert autostart.launch_agent_plist(None) == autostart.launch_agent_plist([])
+
+
+def test_launch_agent_plist_survives_garbage_command():
+    # команда мусором: пустой список аргументов, а не TypeError и не буквы строки в plist
+    assert autostart.launch_agent_plist(123) == autostart.launch_agent_plist([])
+    assert autostart.launch_agent_plist("строка") == autostart.launch_agent_plist([])

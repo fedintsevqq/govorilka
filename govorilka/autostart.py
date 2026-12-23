@@ -74,7 +74,9 @@ def _linux_exec_line(command: list[str]) -> str:
 
 
 def launch_agent_plist(command: list[str]) -> bytes:
-    command = [part for part in (command or []) if isinstance(part, str)]
+    # команда не списком (строкой/числом): пустые аргументы, а не TypeError и не буквы строки в plist
+    parts = command if isinstance(command, (list, tuple)) else []
+    command = [part for part in parts if isinstance(part, str)]
     return plistlib.dumps(
         {
             "Label": LAUNCH_AGENT_ID,

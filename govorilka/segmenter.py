@@ -55,13 +55,31 @@ class Segmenter:
         detector: SpeechDetector | None = None,
         sample_rate: int = SAMPLE_RATE,
     ) -> None:
-        self._p = params
-        self._detector = detector or EnergyDetector()
-        self._sr = sample_rate
-        self._frame = self._detector.frame_size
-        self._frame_s = self._frame / sample_rate
+        # части мусором (число вместо детектора/параметров): рабочие умолчания, а не падения в конструкторе
+        self._p = params if isinstance(params, SegmenterParams) else SegmenterParams()
+        if detector is None or not callable(getattr(detector, "is_speech", None)):
+            detector = EnergyDetector()
+        try:
+            frame_size = int(detector.frame_size)  # type: ignore[attr-defined]
+            if frame_size <= 0:
+                raise ValueError
+        except (AttributeError, OverflowError, TypeError, ValueError):
+            detector, frame_size = EnergyDetector(), EnergyDetector.frame_size
+        self._detector = detector
+        try:
+            self._sr = int(sample_rate)  # type: ignore[arg-type]
+            if self._sr <= 0:
+                self._sr = SAMPLE_RATE
+        except (OverflowError, TypeError, ValueError):
+            self._sr = SAMPLE_RATE
+        self._frame = frame_size
+        self._frame_s = self._frame / self._sr
         self._leftover = np.zeros(0, dtype=np.float32)
-        self._preroll: deque[_Frame] = deque(maxlen=max(1, int(params.preroll_s / self._frame_s)))
+        try:
+            preroll_s = float(self._p.preroll_s)
+        except (TypeError, ValueError):
+            preroll_s = 0.3
+        self._preroll: deque[_Frame] = deque(maxlen=max(1, int(preroll_s / self._frame_s)))
         self._reset_segment()
 
     def _reset_segment(self) -> None:

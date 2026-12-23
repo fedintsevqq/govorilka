@@ -133,6 +133,13 @@ def common_prefix(old: list[Row], new: list[Row]) -> int:
     return count
 
 
+def _int_or(value: object, fallback: int) -> int:
+    try:
+        return int(value)  # type: ignore[arg-type] — значение приходит от мыши/вызывающих любым
+    except (OverflowError, TypeError, ValueError):
+        return fallback
+
+
 class TranscriptModel(QAbstractListModel):
     countChanged = Signal()  # noqa: N815 — имя для QML
 
@@ -195,6 +202,8 @@ class TranscriptModel(QAbstractListModel):
         """
         if not self._rows:
             return ""
+        start_row, end_row = _int_or(start_row, 0), _int_or(end_row, _int_or(start_row, 0))
+        start_pos, end_pos = _int_or(start_pos, 0), _int_or(end_pos, 0)  # позиции мусором — от начала строки
         last = len(self._rows) - 1
         start_row, end_row = max(0, min(start_row, last)), max(0, min(end_row, last))
         if (end_row, end_pos) < (start_row, start_pos):

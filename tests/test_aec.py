@@ -224,3 +224,13 @@ def test_process_survives_garbage_inputs():
     assert cleaned.size == 0
     cleaned, _t = canceller.process([0.0] * 160, None)
     assert isinstance(cleaned, np.ndarray)
+
+
+def test_add_reference_survives_garbage():
+    # образец колонок мусором: тихо пропущен, микрофон дальше очищается как раньше
+    canceller = EchoCanceller()
+    canceller.add_reference(None, 0.0)
+    canceller.add_reference(np.zeros(160, dtype=np.float32), "x")
+    canceller.add_reference("строка", 0.0)
+    cleaned, _t = canceller.process(np.zeros(160, dtype=np.float32), 0.0)
+    assert isinstance(cleaned, np.ndarray)
