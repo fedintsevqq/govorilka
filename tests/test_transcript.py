@@ -212,3 +212,14 @@ def test_safe_filename_survives_none_title():
     # None вместо названия — пустой суффикс, а не TypeError из re: имя файла соберётся из даты
     assert safe_filename(None) == ""
     assert Transcript(datetime(2026, 12, 19), None).default_filename().endswith(".md")
+
+
+def test_restore_ignores_broken_snapshots():
+    # битый снимок (откат уточнения после сбоя) — транскрипт остаётся как был, а не падение на распаковке
+    tr = make()
+    for bad in ((), (tr.utterances,), (None, {}, set(), {}), None):
+        tr.restore(bad)
+    assert len(tr.utterances) == 0
+    state = Transcript(datetime(2026, 12, 19), "x").full_state()
+    tr.restore(state)
+    assert len(tr.utterances) == 0

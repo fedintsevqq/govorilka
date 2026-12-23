@@ -249,7 +249,12 @@ class Transcript:
 
     def restore(self, state: tuple[list[Utterance], dict[str, str], set[str], dict[str, np.ndarray]]) -> None:
         """Возвращает транскрипт к снимку (если уточнение не удалось сохранить)."""
-        items, aliases, user_named, centroids = state
+        try:
+            items, aliases, user_named, centroids = state
+        except (TypeError, ValueError):
+            return  # снимок битый: откат не состоялся, но транскрипт не должен падать из-за него
+        if items is None or aliases is None or user_named is None or centroids is None:
+            return
         self.apply_refined(items, aliases, centroids, user_named)
 
     def full_state(self) -> tuple[list[Utterance], dict[str, str], set[str], dict[str, np.ndarray]]:

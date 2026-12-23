@@ -205,3 +205,18 @@ def test_decode_audio_survives_garbage_path():
         filejob.decode_audio(None)
     with pytest.raises(filejob.FileJobError):
         filejob.decode_audio("/nonexistent/govorilka-test/file.mp3")
+
+
+def test_filejob_constructor_survives_string_path(tmp_path):
+    # путь строкой от вызывающего — нормализуем в Path, а не падаем на stem;
+    # совсем мусор — русская FileJobError, а не AttributeError
+    from govorilka.config import Settings
+
+    media = tmp_path / "a.mp3"
+    media.write_bytes(b"")
+    job = filejob.FileJob(str(media), Settings(transcripts_dir=str(tmp_path)), object(),
+                          lambda e: None, lambda f: None, lambda *a: None)
+    assert job.transcript.title == "a"
+    with pytest.raises(filejob.FileJobError):
+        filejob.FileJob(None, Settings(transcripts_dir=str(tmp_path)), object(),
+                        lambda e: None, lambda f: None, lambda *a: None)

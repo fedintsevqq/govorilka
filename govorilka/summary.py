@@ -347,6 +347,7 @@ def download_resumable(url: str, target: Path, size: int, label: str, allowed: t
     size — точный размер файла (0 — узнать из ответа сервера). Сервер отдаёт файл другого размера — значит, по этому
     адресу уже другой файл: SourceGone, и качаем с запасного адреса. sha256 сверяется у .part до переименования."""
     installer._check_url(url, allowed)  # noqa: SLF001 — та же проверка адреса, что у обновлений
+    target = Path(target)  # путь строкой от вызывающего — нормализуем
     part = target.with_name(target.name + ".part")
     failures = 0
 

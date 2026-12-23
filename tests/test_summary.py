@@ -725,3 +725,11 @@ def test_fit_and_is_downloaded_survive_none_model():
     assert summary.fit(None, 8) == ("ok", "")
     assert summary.is_downloaded(None) is False
     assert summary.is_downloaded(123) is False
+
+
+def test_download_resumable_accepts_string_target(tmp_path):
+    # путь строкой — нормализуем в Path до .part; дальше отмена срабатывает раньше сети
+    target = str(tmp_path / "m.bin")
+    with pytest.raises(summary.SummaryError, match="Отменено"):
+        summary.download_resumable("https://huggingface.co/x", target, 0, "l", ("huggingface.co",),
+                                   lambda _s: None, cancelled=lambda: True)

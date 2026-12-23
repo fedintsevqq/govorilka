@@ -115,6 +115,10 @@ class FileJob:
         on_progress: Callable[[float], None],
         on_done: Callable[[Path | None, str | None], None],
     ) -> None:
+        try:
+            path = Path(path)
+        except (TypeError, ValueError) as exc:
+            raise FileJobError("Не указан файл для расшифровки") from exc
         self.source_path = path
         self.transcript = Transcript(datetime.now(), path.stem, settings.participant_names)
         self.saver = AutoSaver(self.transcript, settings.transcripts_path)
