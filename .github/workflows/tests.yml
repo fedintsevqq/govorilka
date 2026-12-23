@@ -46,35 +46,15 @@ jobs:
       - name: Tests (UI)
         shell: bash
         run: |
-          set -o pipefail
-          # Qt Quick изредка сегонфаит сам (вне кода приложения) — до трёх попыток, падения видны в аннотациях
+          # Как в release.yml: без tee-пайпа (с ним на ubuntu стабильно падал QtQuick).
+          # Qt Quick изредка сегонфаит сам (вне кода приложения) — до трёх попыток.
           for attempt in 1 2 3; do
-            if python -m pytest -q tests/test_qt.py --no-header | tee pytest-ui.txt; then
-              exit 0
-            fi
-            tail -n 12 pytest-ui.txt | while IFS= read -r line
-            do
-              echo "::warning title=Tests (UI), попытка ${attempt} упала::${line}"
-            done
+            python -m pytest -q tests/test_qt.py --no-header && exit 0 || true
           done
           exit 1
         env:
           PYTHONIOENCODING: utf-8   # консоль Windows в CI не печатает кириллицу
-          QT_QPA_PLATFORM: offscreen   # без экрана: программная отрисовка; без него на ubuntu Qt стабильно падает
-          GOVORILKA_DATA_DIR: ${{ github.workspace }}/ci-data   # как в release.yml: с ним UI на ubuntu не падает
-      # вывод тестов — в сводку запуска: из неё видно, что именно упало, без поиска в логах
-      - name: Report UI test failures
-        if: failure()
-        shell: bash
-        run: |
-          echo '### Tests (UI)' >> "$GITHUB_STEP_SUMMARY" || true
-          echo '```' >> "$GITHUB_STEP_SUMMARY" || true
-          tail -n 60 pytest-ui.txt >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || echo 'вывод тестов не сохранился' >> "$GITHUB_STEP_SUMMARY" || true
-          echo '```' >> "$GITHUB_STEP_SUMMARY" || true
-          tail -n 12 pytest-ui.txt 2>/dev/null | while IFS= read -r line
-          do
-            echo "::error title=Tests (UI)::${line}"
-          done || true
+          QT_QPA_PLATFORM: offscreen   # без экрана: программная отрисовка
       - name: Tests (core)
         shell: bash
         run: |
