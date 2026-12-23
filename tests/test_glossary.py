@@ -178,3 +178,14 @@ def test_known_forms_survives_garbage_names():
     assert lexicon.known_forms(None) == {}
     assert lexicon.known_forms(123) == {}
     assert lexicon.known_forms([None, "Аня"]) == {"ан": "Аня"}
+
+
+def test_terms_and_pairs_survive_garbage():
+    # текст/строки мусором: пустой результат, а не AttributeError на replace/strip
+    assert glossary.terms(None) == []
+    assert glossary.terms(123) == []
+    assert glossary.suggest(123) == []
+    assert glossary.learn(123) == []
+    assert glossary.add_pair(None, "x") is False
+    assert glossary.add_pair("x", None) is False
+    assert glossary.remove_pair(123) is False

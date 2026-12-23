@@ -50,16 +50,20 @@ class Match:
 
 
 def norm(word: str) -> str:
-    return word.lower().replace("ё", "е")
+    return word.lower().replace("ё", "е") if isinstance(word, str) else ""
 
 
 def words(text: str) -> list[str]:
     """Слова текста в нормализованном виде: нижний регистр, «ё» как «е», без знаков препинания."""
+    if not isinstance(text, str):
+        return []  # не текст — слов нет, а не TypeError из findall
     return [norm(word) for word in _WORD.findall(text)]
 
 
 def stem(word: str) -> str:
     """Основа слова: обрезает типовое окончание, оставляя не меньше четырёх букв."""
+    if not isinstance(word, str):
+        return ""
     for ending in ENDINGS:
         if word.endswith(ending) and len(word) - len(ending) >= 4:
             return word[: -len(ending)]
@@ -121,6 +125,8 @@ def _phrase_matches(phrase: tuple[str, ...], found: list[str]) -> bool:
 def line_matches(query: str, line: str) -> bool:
     """Строка попадает под запрос: каждое слово и каждая фраза (в любой форме) есть в ней,
     ни одного слова-исключения. Пустой запрос (только исключения) ничего не находит."""
+    if not isinstance(query, str):
+        return False  # запрос мусором — просто «не совпало», а не TypeError из re
     wanted, phrases, excluded, excluded_phrases = _parse_query(query)
     if not wanted and not phrases:
         return False

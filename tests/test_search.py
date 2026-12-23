@@ -252,3 +252,17 @@ def test_relevant_lines_and_parse_when_survive_garbage():
     assert relevant_lines("привет", 123) == []
     assert _parse_when(None) is None
     assert _parse_when(123) is None
+
+
+def test_line_helpers_survive_garbage():
+    from govorilka.search import norm, stem
+
+    # запрос/строка мусором: просто «не совпало», а не TypeError из re
+    assert line_matches(123, "текст") is False
+    assert line_matches("текст", None) is False
+    assert line_matches(None, None) is False
+    assert words(123) == []
+    assert words(None) == []
+    assert stem(None) == ""
+    assert stem(123) == ""
+    assert norm([]) == ""

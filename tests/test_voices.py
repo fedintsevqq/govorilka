@@ -731,3 +731,24 @@ def test_voice_book_survives_garbage_inputs(tmp_path):
     assert book.rank(None) == []
     with pytest.raises(ValueError, match="Не указан файл памяти голосов"):
         VoiceBook(None)
+
+
+def test_refine_survives_garbage_diarizer_bits():
+    # образцы с битым временем/короткими фразами None и чужая «память голосов» не роняют уточнение
+    from types import SimpleNamespace
+
+    from govorilka.transcript import Transcript, Utterance
+
+    def fresh():
+        tr = Transcript(datetime(2026, 12, 19), "тест")
+        tr.add(Utterance("Собеседник 1", 0.0, "текст", 2.0, "system", voice_id="v1"))
+        return tr
+
+    bad = SimpleNamespace(vector=np.array([1.0, 0.0]), seconds="мусор", key=0.0, label="Собеседник 1")
+    diarizer = SimpleNamespace(history=[bad], short=None)
+    result = refine_transcript(fresh(), {"system": diarizer}, {"system": 123}, voicebook=123)
+    assert result.speakers == 0  # негодный образец отфильтрован — уточнять нечего
+    good = SimpleNamespace(vector=np.array([1.0, 0.0]), seconds=2.0, key=0.0, label="Собеседник 1")
+    diarizer2 = SimpleNamespace(history=[good], short=None)
+    result2 = refine_transcript(fresh(), {"system": diarizer2}, {}, voicebook=123)
+    assert result2.speakers == 1  # короткий список None и чужая память голосов уточнению не мешают

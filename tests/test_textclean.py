@@ -167,3 +167,5 @@ def test_clean_tidy_numbers_dates_survive_none():
     assert textclean.tidy(None) == ""
     assert textclean.numbers(None) == ""
     assert textclean.dates(None) == ""
+    assert textclean.remove_fillers(None) == ""
+    assert textclean.caps(123) == ""

@@ -302,6 +302,8 @@ def _show_abbrev(text: str) -> str:
 
 def remove_fillers(text: str) -> str:
     """Убирает звуки-запинки и слова-паразиты. Лишние пробелы и запятые за ними тоже."""
+    if not isinstance(text, str):
+        return ""  # как у clean(): не текст — пустая строка, а не TypeError из re
     text = _hide_abbrev(text)  # «т.е.» не разрезается на «т. е.»
     text = _NOISE_RE.sub(" ", text)
     text = _FILLERS_RE.sub(" ", text)
@@ -318,6 +320,8 @@ def remove_fillers(text: str) -> str:
 def caps(text: str) -> str:
     """Предложения начинаются с заглавной — и первое, и каждое после точки, восклицательного или вопросительного знака.
     Точки буквенных сокращений («т.е.») концом предложения не считаются."""
+    if not isinstance(text, str):
+        return ""
     text = _hide_abbrev(text)
     # начало реплики — ещё и после открывающей кавычки и в начале с тире диалога
     text = re.sub(r"(^|[.!?…]\s+|«\s*|^—\s+)([а-яёa-z])", lambda m: m.group(1) + m.group(2).upper(), text)

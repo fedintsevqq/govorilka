@@ -733,3 +733,17 @@ def test_download_resumable_accepts_string_target(tmp_path):
     with pytest.raises(summary.SummaryError, match="Отменено"):
         summary.download_resumable("https://huggingface.co/x", target, 0, "l", ("huggingface.co",),
                                    lambda _s: None, cancelled=lambda: True)
+
+
+def test_fit_and_model_accessors_survive_garbage():
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    # модель мусором: не блокируем запуск и не падаем на чужих полях
+    assert summary.fit(object(), 8) == ("ok", "")
+    assert summary.is_downloaded(SimpleNamespace(path="строка", size=1)) is False
+    # поля модели мусором: размер 0, имя файла строкой, «зеркало» строкой не рассыпается в буквы
+    odd = replace(summary.CATALOG[0], size="мусор", file=123, mirrors="зеркало")
+    assert odd.size_mb == 0
+    assert odd.path.name == "123"
+    assert odd.urls == (odd.url,)

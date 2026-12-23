@@ -518,3 +518,12 @@ def test_running_apps_reads_process_ids_and_names(monkeypatch):
     monkeypatch.setattr(objc_bridge, "runtime", FakeRuntime)
     monkeypatch.setattr(objc_bridge, "send", fake_send)
     assert mac_ax.running_apps() == [(11, "zoom.us"), (22, "Safari")]
+
+
+def test_pick_input_survives_garbage_nodes():
+    # узлы мусором: битый пропускается, широкого поля без подписи хватает и так
+    assert mac_ax.pick_input(None) is None
+    assert mac_ax.pick_input([]) is None
+    assert mac_ax.pick_input([("el", "AXTextArea")]) is None
+    assert mac_ax.pick_input([("el", "AXTextArea", "широкая", "подпись")]) is None
+    assert mac_ax.pick_input([("el", "AXTextArea", 1000.0, None)]) == "el"

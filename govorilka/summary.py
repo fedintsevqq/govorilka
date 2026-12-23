@@ -134,7 +134,10 @@ class LlmModel:
 
     @property
     def size_mb(self) -> int:
-        return round(self.size / (1024 * 1024))
+        try:
+            return round(float(self.size) / (1024 * 1024))
+        except (OverflowError, TypeError, ValueError):
+            return 0  # размер мусором — просто «неизвестно», а не TypeError в списке моделей
 
     @property
     def url(self) -> str:
@@ -143,11 +146,12 @@ class LlmModel:
     @property
     def urls(self) -> tuple[str, ...]:
         """Все адреса по порядку: Hugging Face, потом зеркала."""
-        return tuple(u for u in (self.url, *self.mirrors) if u)
+        mirrors = self.mirrors if isinstance(self.mirrors, (list, tuple)) else ()
+        return tuple(u for u in (self.url, *mirrors) if isinstance(u, str) and u)
 
     @property
     def path(self) -> Path:
-        return LLM_DIR / "models" / self.file
+        return LLM_DIR / "models" / str(self.file)
 
 
 CATALOG: list[LlmModel] = [
@@ -226,8 +230,8 @@ def total_ram_gb() -> float:
 
 def fit(model: LlmModel, ram_gb: float) -> tuple[str, str]:
     """Подходит ли модель компьютеру: ("ok" | "slow" | "no", пояснение для человека)."""
-    if model is None:
-        return "ok", ""  # модель не выбрана — нечего проверять, а не AttributeError на min_ram_gb
+    if model is None or not hasattr(model, "min_ram_gb") or not hasattr(model, "comfortable_ram_gb"):
+        return "ok", ""  # модель не выбрана или не наша — нечего проверять, а не AttributeError
     if not isinstance(ram_gb, (int, float)) or isinstance(ram_gb, bool) or ram_gb != ram_gb or ram_gb <= 0:
         return "ok", ""  # память не числом или не узнали (NaN) — не блокируем, как и при ram_gb <= 0
     if ram_gb == float("inf"):
@@ -275,9 +279,10 @@ _ENGINE_LOCK = threading.Lock()  # движок качают итоги, под�
 
 
 def is_downloaded(model: LlmModel) -> bool:
-    if model is None or not hasattr(model, "path"):
-        return False
-    return model.path.is_file() and model.path.stat().st_size == model.size
+    path = getattr(model, "path", None)
+    if not isinstance(path, Path):
+        return False  # модели нет или путь у неё мусором — просто «не скачана»
+    return path.is_file() and path.stat().st_size == model.size
 
 
 _LOCKS: dict[Path, threading.Lock] = {}

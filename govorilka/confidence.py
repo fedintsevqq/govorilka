@@ -37,6 +37,8 @@ class Mark:
 
 def word_spans(text: str) -> list[tuple[int, int, str]]:
     """Слова текста с их позициями: (начало, конец, слово)."""
+    if not isinstance(text, str):
+        return []  # не текст — слов нет, а не TypeError из finditer
     return [(m.start(), m.end(), m.group()) for m in _WORD.finditer(text)]
 
 
@@ -51,15 +53,21 @@ def align_tokens(raw: str, tokens: list[str] | tuple[str, ...] | None,
     Токены CTC выравниваются по тексту жадно: ищем каждый токен после позиции предыдущего.
     Не выровнялось — слова просто без оценки, хуже не станет.
     """
-    if not tokens or not logprobs or len(tokens) != len(logprobs):
-        return {}
+    if not isinstance(tokens, (list, tuple)) or not isinstance(logprobs, (list, tuple)) or len(tokens) != len(logprobs):
+        return {}  # токены/оценки не списком или разной длины — оценок нет, а не TypeError на len
     spans = word_spans(raw)
     if not spans:
         return {}
     cursor = 0
     per_word: dict[int, list[float]] = {i: [] for i in range(len(spans))}
-    lowered = raw.lower().replace("ё", "е")  # токены CTC могут писать «е» вместо «ё» — позиции те же
+    lowered = raw.lower().replace("ё", "е") if isinstance(raw, str) else ""  # токены CTC могут писать «е» вместо «ё» — позиции те же
     for token, logprob in zip(tokens, logprobs, strict=True):  # длины уже сверены выше
+        if not isinstance(token, str):
+            continue  # токен мусором — пару пропускаем, а не AttributeError на strip
+        try:
+            value = float(logprob)
+        except (TypeError, ValueError):
+            continue  # оценка мусором — слова этой пары просто без оценки
         piece = token.strip("▁_ ").strip(".,!?;:()…«»\"' ").lower().replace("ё", "е")
         if not piece:
             continue
@@ -70,7 +78,7 @@ def align_tokens(raw: str, tokens: list[str] | tuple[str, ...] | None,
         cursor = end
         for i, (start, stop, _word) in enumerate(spans):
             if start < end and stop > at:  # токен пересекается со словом
-                per_word[i].append(float(logprob))
+                per_word[i].append(value)
     scores: dict[int, float] = {}
     for i, probs in per_word.items():
         if probs:

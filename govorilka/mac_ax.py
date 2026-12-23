@@ -45,10 +45,18 @@ def pick_input(nodes: Iterable[tuple[object, str, float, str]]) -> object | None
     """Из (элемент, роль, ширина, подпись) выбирает поле ввода чата: многострочное поле важнее однострочного,
     шире — лучше; адресную строку браузера и узкие поля пропускаем."""
     best, best_score = None, -1.0
-    for element, role, width, label in nodes:
-        if role not in INPUT_ROLES or width < WIDE_INPUT:
+    try:
+        iterator = iter(nodes)
+    except TypeError:
+        return None  # узлы мусором — поля ввода нет, а не TypeError посреди обхода окна
+    for node in iterator:
+        try:
+            element, role, width, label = node  # битый узел (не из четырёх частей) пропускаем ниже
+        except (TypeError, ValueError):
             continue
-        lowered = label.lower()
+        if role not in INPUT_ROLES or isinstance(width, bool) or not isinstance(width, (int, float)) or width < WIDE_INPUT:
+            continue
+        lowered = label.lower() if isinstance(label, str) else ""  # подпись мусором — как без подписи
         if any(marker in lowered for marker in BROWSER_UI):
             continue
         score = width + (100_000 if role == "AXTextArea" else 0)

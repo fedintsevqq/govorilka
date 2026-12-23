@@ -99,7 +99,7 @@ class Transcript:
     """Потокобезопасный список реплик, отсортированный по времени."""
 
     def __init__(self, started_at: datetime, title: str = "", names: Iterable[str] = ()) -> None:
-        self.started_at = started_at
+        self.started_at = started_at if isinstance(started_at, datetime) else datetime.now()  # битое время начала — сейчас, а не падение при сохранении
         self.title = title
         # имена участников из настроек: известны до первого «меня зовут»; битое значение — пусто,
         # а одна строка — одно имя, а не кортеж букв
@@ -200,7 +200,13 @@ class Transcript:
         """Подписывает голоса, у которых имени ещё нет (имена из разговора). Пользовательские имена не трогает.
         Такие имена не считаются «данными пользователем»: в память голосов они не попадут. Возвращает новые имена."""
         with self._lock:
-            fresh = {v: n for v, n in names.items() if v not in self.aliases and n.strip()}
+            fresh: dict[str, str] = {}
+            if isinstance(names, dict):  # словарь мусором — подписей нет, а не AttributeError на .items()
+                fresh = {
+                    v: n
+                    for v, n in names.items()
+                    if isinstance(v, str) and isinstance(n, str) and v not in self.aliases and n.strip()
+                }
             if not fresh:
                 return []
             self.aliases.update(fresh)
@@ -209,11 +215,15 @@ class Transcript:
 
     def display_name(self, voice_id: str) -> str:
         """Как сейчас показывать говорящего: имя, если его дали, иначе сам ярлык."""
+        if not isinstance(voice_id, str):
+            return ""  # ярлык мусором (список/число) — подпись пустая, а не TypeError на хэше
         with self._lock:
             return self.aliases.get(voice_id, voice_id)
 
     def rename_voice(self, voice_id: str, name: str) -> int:
         """Переименовывает говорящего во всех его репликах. Возвращает, сколько реплик поменялось."""
+        if not isinstance(voice_id, str) or not isinstance(name, str):
+            return 0  # ярлык/имя мусором — переименовывать некого и нечем, а не AttributeError на .strip()
         name = name.strip()
         if not name:
             return 0
@@ -233,8 +243,11 @@ class Transcript:
         return changed
 
     def replace_all(self, items: list[Utterance]) -> None:
+        if not isinstance(items, (list, tuple)):
+            return  # список мусором — прежние реплики на месте, а не TypeError на сортировке
+        clean = [u for u in items if isinstance(u, Utterance)]
         with self._lock:
-            self._items = sorted(items, key=lambda u: u.start)
+            self._items = sorted(clean, key=lambda u: u.start)
 
     def snapshot(self) -> tuple[list[Utterance], dict[str, str], set[str]]:
         """Реплики, имена и «имена от пользователя» одним согласованным снимком."""
@@ -300,8 +313,9 @@ class Transcript:
             f"Дата: {self.started_at.strftime('%d.%m.%Y %H:%M')}",
             "",
         ]
-        if self.summary.strip():  # итоги наверху: ради них файл чаще всего и открывают
-            lines += ["## Итоги", "", self.summary.strip(), "", "## Разговор", ""]
+        summary_text = self.summary.strip() if isinstance(self.summary, str) else ""
+        if summary_text:  # итоги наверху: ради них файл чаще всего и открывают
+            lines += ["## Итоги", "", summary_text, "", "## Разговор", ""]
         for u in self.utterances:
             lines.append(format_line(u, markdown=True))
             lines.append("")
@@ -338,6 +352,9 @@ def write_atomic(path: Path, text: str) -> None:
 
     Временный файл у каждой записи свой, и данные сбрасываются на диск до переименования: после внезапного
     выключения компьютера на месте файла не окажется пустышки. Одновременные записи одного файла идут по очереди."""
+    path = Path(path)  # путь строкой — нормальный путь; мусором — TypeError ещё здесь
+    if not isinstance(text, str):
+        raise TypeError("Текст для записи в файл должен быть строкой")  # поверх файла пустоту не пишем
     text = text.encode("utf-8", "replace").decode("utf-8")  # lone surrogate из JSON провайдера («\ud800») ронял запись целиком
     path.parent.mkdir(parents=True, exist_ok=True)
     with _WRITE_GUARD:
@@ -364,6 +381,7 @@ def write_atomic(path: Path, text: str) -> None:
 
 def unique_path(path: Path) -> Path:
     """Если файл уже есть (вторая запись с той же темой в ту же минуту), добавляем _2, _3…"""
+    path = Path(path)  # путь строкой принимаем, а не ищем .exists на строке
     if not path.exists():
         return path
     for number in range(2, 1000):
@@ -395,9 +413,11 @@ class AutoSaver:
         directory: Path,
         on_state: Callable[[str | None], None] = lambda _: None,
     ) -> None:
+        if not isinstance(transcript, Transcript):
+            raise TypeError("Автосохранение требует Transcript, а не другой объект")
         self.transcript = transcript
-        self.path = unique_path(directory / transcript.default_filename())
-        self._on_state = on_state
+        self.path = unique_path(Path(directory) / transcript.default_filename())
+        self._on_state = on_state if callable(on_state) else lambda _: None  # обработчик мусором — тихий, а не TypeError при первой ошибке записи
         self._failed = False
         self._lock = threading.Lock()  # сохраняют и поток распознавания, и окно
 

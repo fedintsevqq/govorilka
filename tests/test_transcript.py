@@ -285,3 +285,61 @@ def test_ctor_names_add_and_edits_survive_garbage():
     assert tr.relabel("system", None) == 0
     assert tr.relabel("system", {0.0: 123}) == 0
     assert tr.utterances[0].voice_id == live.voice_id
+
+
+def test_voice_naming_and_replacement_survive_garbage():
+    # подписи голосов мусором: не-словарь и не-строковые пары молча пропускаются
+    tr = Transcript(datetime(2026, 12, 19), "тест")
+    tr.add(Utterance("Собеседник 1", 0, "текст", 2, "system", voice_id="v1"))
+    assert tr.name_voices(None) == []
+    assert tr.name_voices("строка") == []
+    assert tr.name_voices({"v1": 123}) == []
+    assert tr.name_voices({123: "Имя"}) == []  # ярлык обязан быть строкой, иначе имя висит на мусоре
+    assert tr.display_name([]) == ""
+    assert tr.display_name(None) == ""
+    assert tr.display_name(123) == ""
+    assert tr.rename_voice("v1", None) == 0
+    assert tr.rename_voice("v1", 123) == 0
+    assert tr.rename_voice([], "Имя") == 0
+    # заменить реплики мусором: не-список реплики не трогает, список с мусором фильтруется
+    tr.replace_all(None)
+    tr.replace_all("строка")
+    assert len(tr.utterances) == 1
+    tr.replace_all([None])
+    assert len(tr.utterances) == 0
+    # время начала мусором: транскрипт всё равно работает и называется файлом
+    odd = Transcript("не-время", "тест")
+    assert odd.default_filename().endswith("_тест.md")
+    assert odd.to_markdown().startswith("# тест")
+    # итоги мусором: экспорт не падает
+    tr.summary = 123
+    assert tr.to_markdown().startswith("# тест")
+
+
+def test_autosaver_and_writers_survive_garbage(tmp_path):
+    from pathlib import Path
+
+    import pytest
+
+    from govorilka.transcript import unique_path, write_atomic
+
+    tr = Transcript(datetime(2026, 12, 19), "тест")
+    # папка строкой — нормальный путь; числом — понятный TypeError, транскрипт обязан быть Transcript
+    assert AutoSaver(tr, str(tmp_path)).path.parent == tmp_path
+    with pytest.raises(TypeError):
+        AutoSaver(tr, 123)
+    with pytest.raises(TypeError):
+        AutoSaver(None, tmp_path)
+    # обработчик состояния мусором: сбой записи возвращает None, а не TypeError «не вызван»
+    saver = AutoSaver(tr, tmp_path, on_state=123)
+    saver.path = Path("/proc") / "govorilka-probe" / "файл.md"
+    assert saver.save() is None
+    # писатели файлов: путь строкой принимается, текст мусором — честный TypeError
+    target = tmp_path / "запись.txt"
+    write_atomic(str(target), "текст")
+    assert target.read_text(encoding="utf-8") == "текст"
+    with pytest.raises(TypeError):
+        write_atomic(target, 123)
+    assert unique_path(str(target)) == tmp_path / "запись_2.txt"  # файл занят — следующая свободная нумерация
+    with pytest.raises(TypeError):
+        unique_path(None)

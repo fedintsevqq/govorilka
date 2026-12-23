@@ -121,3 +121,14 @@ def test_assess_survives_none_raw_and_clean():
     assert confidence.assess(None, "текст") == ()
     assert confidence.assess("текст", None) == ()
     assert confidence.assess(None, None) == ()
+
+
+def test_align_and_spans_survive_garbage_tokens():
+    # слова мусором: пустой разбор, а не TypeError из finditer
+    assert confidence.word_spans(None) == []
+    assert confidence.word_spans(123) == []
+    # токены/оценки мусором: битая пара пропускается, годная рядом — считается
+    assert confidence.align_tokens("привет мир", 123, [-0.1]) == {}
+    got = confidence.align_tokens("привет мир", [123, "мир"], ["мусор", -0.5])
+    assert set(got) == {1}
+    assert confidence.assess("привет", "привет", tokens=[None], logprobs=[-0.1]) == ()

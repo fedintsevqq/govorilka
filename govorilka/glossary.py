@@ -131,6 +131,8 @@ def correct(text: str) -> str:
 
 def terms(text: str) -> list[str]:
     """Какие термины из словаря прозвучали в тексте — в порядке появления и в правильном написании."""
+    if not isinstance(text, str):
+        return []  # как у correct(): не текст — терминов нет, а не AttributeError на replace
     table, pattern = _full()
     if not table:
         return []
@@ -160,6 +162,8 @@ def _write_personal(pairs: list[tuple[str, str]]) -> None:
 
 def add_pair(variant: str, canonical: str) -> bool:
     """Добавляет пару в личный словарь: «как слышится» → «как правильно». Существующую переписывает."""
+    if not isinstance(variant, str) or not isinstance(canonical, str):
+        return False  # пара мусором в файл не попадёт, а не AttributeError на strip
     variant, canonical = norm(variant.strip()), canonical.strip()
     # таб, перевод строки и запятая ломали бы формат файла: варианты перечисляются через запятую,
     # «Сбер, банк» превратился бы в два варианта
@@ -176,6 +180,8 @@ def add_pair(variant: str, canonical: str) -> bool:
 
 def remove_pair(variant: str) -> bool:
     """Убирает вариант из личного словаря."""
+    if not isinstance(variant, str):
+        return False
     variant = norm(variant.strip())
     kept = [(c, v) for c, vs in _read_pairs(PERSONAL_FILE) for v in vs if v != variant]
     _write_personal(kept)
@@ -198,11 +204,13 @@ def suggest(lines: Iterable[str]) -> list[tuple[str, str]]:
     («теста»/«тесте» отсекаются стеммером). Канон — более частое написание, но только если слово в двух
     написаниях прозвучало в сумме достаточно раз, чтобы это не было случайностью.
     """
-    if lines is None:
-        return []
+    try:
+        iterator = iter(lines)
+    except TypeError:
+        return []  # строки мусором — подсказок нет, а не TypeError посреди разговора
     counts: Counter[str] = Counter()
     spellings: dict[str, Counter[str]] = {}
-    for line in lines:
+    for line in iterator:
         if not isinstance(line, str):
             continue
         for word in _WORDS.findall(line):
