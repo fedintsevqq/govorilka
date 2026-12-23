@@ -302,9 +302,10 @@ def _renumber(labels: list[int]) -> list[int]:
 
 def cluster_centroids(vectors: list[np.ndarray], seconds: list[float], labels: list[int]) -> dict[int, np.ndarray]:
     """Усреднённый голос каждого кластера: нужен, чтобы узнавать знакомых и запоминать новых."""
-    if not vectors:
-        return {}
-    if len(seconds) != len(vectors) or len(labels) != len(vectors):
+    if not isinstance(vectors, (list, tuple)) or not vectors:
+        return {}  # отпечатков не назвали — центроидов нет, а не TypeError на len
+    if (not isinstance(seconds, (list, tuple)) or not isinstance(labels, (list, tuple))
+            or len(seconds) != len(vectors) or len(labels) != len(vectors)):
         raise ValueError("Отпечатки, длительности и метки обязаны быть одной длины")
     result: dict[int, np.ndarray] = {}
     for label in sorted({label for label in labels if label is not None}):  # None-метка — битая фраза без центроида

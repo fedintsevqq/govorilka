@@ -385,6 +385,17 @@ def test_safe_markdown_looks_like_text_and_split_survive_garbage():
     assert summary._split_long_line("a b c", "x") == ["a", "b", "c"]  # лимит мусором — по одному слову
 
 
+def test_download_resumable_and_ensure_model_survive_garbage():
+    # файл мусором / модель мусором / модель без адресов: русский SummaryError, а не TypeError/IndexError
+    with pytest.raises(summary.SummaryError, match="файл"):
+        summary.download_resumable("https://github.com/x/f", 123, 0, "модель", ("github.com",), lambda s: None)
+    with pytest.raises(summary.SummaryError, match="модель"):
+        summary.ensure_model(123, lambda s: None)
+    no_urls = summary.LlmModel("k", "T", "b", "", "", 0, "", 1, 1, "MIT")
+    with pytest.raises(summary.SummaryError, match="адресов"):
+        summary.ensure_model(no_urls, lambda s: None)
+
+
 def test_server_with_broken_gpu_math_is_restarted_on_the_processor(monkeypatch, tmp_path):
     monkeypatch.setattr(summary, "_METAL_VERIFIED", False)
     started = []

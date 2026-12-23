@@ -282,3 +282,20 @@ def test_command_builders_survive_garbage_prompt(tmp_path):
     assert claude_bridge._ps_quote(123) == "'123'"
     assert "'123'" in claude_bridge.build_command(tmp_path / "claude", tmp_path, 123)
     assert "123" in claude_bridge.build_shell_command(tmp_path / "claude", tmp_path, 123)
+
+
+def test_int16_to_mono_survives_garbage_channels():
+    # число каналов NaN/Inf: int() на Inf ронял OverflowError мимо перехваченных TypeError/ValueError
+    from govorilka.audio_base import int16_to_mono
+
+    raw = b"\x00\x00" * 4
+    assert len(int16_to_mono(raw, float("nan"))) == 4  # как моно: один канал
+    assert len(int16_to_mono(raw, float("inf"))) == 4
+    assert len(int16_to_mono(raw, "x")) == 4
+
+
+def test_open_in_claude_survives_garbage_workdir(monkeypatch, tmp_path):
+    # рабочая папка мусором: понятный OSError до запуска, а не AttributeError на mkdir
+    monkeypatch.setattr(claude_bridge, "find_claude", lambda: tmp_path / "claude")
+    with pytest.raises(OSError, match="папку"):
+        claude_bridge.open_in_claude(tmp_path / "t.md", 123, "prompt")

@@ -360,7 +360,10 @@ def download_resumable(url: str, target: Path, size: int, label: str, allowed: t
     size — точный размер файла (0 — узнать из ответа сервера). Сервер отдаёт файл другого размера — значит, по этому
     адресу уже другой файл: SourceGone, и качаем с запасного адреса. sha256 сверяется у .part до переименования."""
     installer._check_url(url, allowed)  # noqa: SLF001 — та же проверка адреса, что у обновлений
-    target = Path(target)  # путь строкой от вызывающего — нормализуем
+    try:
+        target = Path(target)  # путь строкой от вызывающего — нормализуем; мусором — понятный отказ до сети
+    except (TypeError, ValueError) as exc:
+        raise SummaryError("Не указан файл для скачивания") from exc
     part = target.with_name(target.name + ".part")
     failures = 0
 
@@ -561,10 +564,17 @@ def _remove_old_engines() -> None:
 def ensure_model(model: LlmModel, on_status: Callable[[str], None], cancelled: Callable[[], bool] = lambda: False) -> Path:
     """Качает модель с первого живого адреса: Hugging Face, потом зеркала. Недокачанное продолжается и с другого
     адреса — файл тот же, это проверяет SHA-256."""
+    if not isinstance(model, LlmModel):  # модель мусором: понятный отказ, а не AttributeError на urls
+        raise SummaryError("Не скачал модель: не указаны данные модели")
+    on_status = on_status if callable(on_status) else (lambda _status: None)
+    cancelled = cancelled if callable(cancelled) else (lambda: False)
     if is_downloaded(model):
         return model.path
+    urls = model.urls
+    if not urls:  # без единого адреса качать нечего: раньше список ошибок был пуст и problems[-1] падал IndexError-ом
+        raise SummaryError(f"Модель {model.title} не скачалась: у неё нет адресов для скачивания")
     problems = []
-    for url in model.urls:
+    for url in urls:
         try:
             _fetch(url, model.path, model.size, model.sha256, f"модель {model.title}", MODEL_HOSTS, on_status, cancelled)
             return model.path

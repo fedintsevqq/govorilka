@@ -59,6 +59,26 @@ def test_verify_and_download_survive_garbage_path_info_and_missing_file(tmp_path
         installer.download("https://github.com/x/y.exe", 123, 0, lambda status: None)
 
 
+def test_designated_requirement_survives_missing_codesign(tmp_path):
+    # инструмента нет (или не ответил вовремя): отпечатка просто нет, а не английский FileNotFoundError
+    def broken(cmd):
+        raise OSError("нет инструмента")
+
+    def silent(cmd):
+        raise TimeoutError("не ответил")
+
+    assert installer.designated_requirement(tmp_path / "app", run=broken) == ""
+    assert installer.designated_requirement(tmp_path / "app", run=silent) == ""
+
+    def talking(cmd):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(stdout='designated => certificate leaf = H"AB12"', stderr="лог")
+
+    text = installer.designated_requirement(tmp_path / "app", run=talking)
+    assert 'certificate leaf = H"AB12"' in text and "лог" in text
+
+
 @pytest.fixture
 def server(tmp_path, monkeypatch):
     """Локальный HTTP-сервер вместо GitHub (проверка адреса отключена только в тесте)."""

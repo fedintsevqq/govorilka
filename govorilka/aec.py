@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 
@@ -113,8 +114,10 @@ class EchoCanceller:
                 samples = np.zeros(0, dtype=np.float32)
         try:
             t = float(t)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             t = 0.0
+        if not math.isfinite(t):
+            t = 0.0  # NaN/Inf: round() ниже падал ValueError-ом, а не начало куска
         start = round(t * SAMPLE_RATE)
         expected = self._pending_start + len(self._pending)
         if not len(self._pending) or abs(start - expected) > RESYNC_SAMPLES:

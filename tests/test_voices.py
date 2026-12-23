@@ -66,6 +66,10 @@ def test_clustering_edge_cases():
     assert cluster_samples([same, same, same], [2.0] * 3) == [0, 0, 0]
     with pytest.raises(ValueError, match="длительностей"):
         cluster_samples([same, same], None)  # длительности мусором: русский отказ о длине, а не TypeError на len
+    # центроиды: отпечатки мусором — пусто; длительности мусором — русский отказ о длине
+    assert cluster_centroids(123, 123, 123) == {}
+    with pytest.raises(ValueError, match="одной длины"):
+        cluster_centroids([same, same], None, [0, 0])
 
 
 def test_clustering_survives_unusable_vectors():

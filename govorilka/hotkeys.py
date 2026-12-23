@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import math
 import sys
 import threading
 from collections.abc import Callable
@@ -142,8 +143,16 @@ class HotkeyDetector:
 
     def update(self, snap: KeySnapshot, now: float) -> bool:
         """True ровно в тот момент, когда комбинация сработала."""
+        if not isinstance(snap, KeySnapshot) or not isinstance(self.chord, Chord):
+            return False  # снимок/комбинация мусором: просто не сработала, а не AttributeError в finally
         try:
-            return self._update(snap, now)
+            moment = float(now)
+        except (TypeError, ValueError, OverflowError):
+            return False  # момент мусором: не стреляем вслепую
+        if not math.isfinite(moment):
+            return False
+        try:
+            return self._update(snap, moment)
         finally:
             self._prev_keys = snap.keys
 

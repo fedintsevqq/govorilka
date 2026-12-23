@@ -175,6 +175,10 @@ def open_in_claude(transcript_file: Path, workdir: Path, prompt: str) -> None:
     claude = find_claude()
     if claude is None:
         raise ClaudeNotFoundError(INSTALL_HINT)
+    try:
+        workdir = Path(workdir)  # путь строкой принимаем; мусором — понятный отказ, а не AttributeError на mkdir
+    except (TypeError, ValueError) as exc:
+        raise OSError("Не могу открыть папку для запуска Claude: папка не указана") from exc
     workdir.mkdir(parents=True, exist_ok=True)
     if IS_LINUX:
         # Claude Code — консольная программа: открываем терминал, как на Mac

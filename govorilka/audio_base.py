@@ -108,7 +108,7 @@ def int16_to_mono(raw: bytes, channels: int) -> np.ndarray:
         return np.zeros(0, dtype=np.float32)  # звука нет — пусто, а не TypeError на len
     try:
         channels = int(channels)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # Inf числом каналов: int() на нём — OverflowError
         channels = 1
     frames = len(raw) // 2 // max(1, channels)
     data = np.frombuffer(raw, dtype=np.int16, count=frames * max(1, channels)).astype(np.float32) / 32768.0

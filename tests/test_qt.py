@@ -2309,6 +2309,11 @@ def test_unknown_icon_is_empty_svg_not_keyerror():
 
     assert svg("нет-такого-значка", "#000000").startswith(b"<svg")
     assert svg(None, "#000000").startswith(b"<svg")
+    # прозрачность мусором: обычная (полная), а не ValueError «Unknown format code» и не «nan» в разметке
+    valid = next(iter(ICONS))
+    assert svg(valid, "#000000", opacity="x").startswith(b"<svg")
+    assert b"nan" not in svg(valid, "#000000", opacity=float("nan"))
+    assert b"inf" not in svg(valid, "#000000", opacity=float("inf"))
 
 
 def test_calendar_feed_and_caldav_survive_non_string_input(backend):

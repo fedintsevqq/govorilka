@@ -340,7 +340,10 @@ def leaf_hash(requirement_text: str) -> str:
 
 
 def designated_requirement(app: Path, run: Runner = _run) -> str:
-    result = run(["codesign", "-d", "-r-", str(app)])
+    try:
+        result = run(["codesign", "-d", "-r-", str(app)])
+    except (OSError, subprocess.TimeoutExpired):  # инструмента нет или не ответил: отпечатка нет, а не английский FileNotFoundError
+        return ""
     return f"{result.stdout}\n{result.stderr}"
 
 

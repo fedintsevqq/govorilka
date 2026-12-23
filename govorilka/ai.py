@@ -68,6 +68,15 @@ BLOCKED_REGIONS = {"RU", "BY", "IR", "KP", "CU", "SY", "CN", "HK", "MO"}
 PROBE_TIMEOUT_S = 4.0
 
 
+def _probe_timeout(value: float) -> float:
+    """Таймаут проверки мусором: обычный срок, а не TypeError/ValueError из urlopen."""
+    try:
+        timeout = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return PROBE_TIMEOUT_S
+    return timeout if 0 < timeout < float("inf") else PROBE_TIMEOUT_S
+
+
 def probe_country(url: str, timeout: float = PROBE_TIMEOUT_S) -> str | None:
     """Код страны, как её видит сервис (например, «SE»). None — сервис не ответил (заблокирован или нет сети).
     Запрос анонимный: без cookies, аккаунта и текста разговора."""
@@ -75,7 +84,7 @@ def probe_country(url: str, timeout: float = PROBE_TIMEOUT_S) -> str | None:
         return None  # адреса нет: страна неизвестна, а не ValueError из urlopen мимо перехваченного OSError
     try:
         request = urllib.request.Request(url, headers={"User-Agent": "Govorilka"})
-        with urllib.request.urlopen(request, timeout=timeout, context=net.ssl_context()) as response:  # noqa: S310
+        with urllib.request.urlopen(request, timeout=_probe_timeout(timeout), context=net.ssl_context()) as response:  # noqa: S310
             body = response.read(4096).decode("ascii", "replace")
     except OSError as exc:
         log.info("Не достучался до %s: %s", url, exc)
@@ -92,7 +101,7 @@ def reachable(url: str, timeout: float = PROBE_TIMEOUT_S) -> bool:
         return False  # адреса нет: сайт не отвечает, а не ValueError из urlopen
     try:
         request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "Govorilka"})
-        with urllib.request.urlopen(request, timeout=timeout, context=net.ssl_context()):  # noqa: S310
+        with urllib.request.urlopen(request, timeout=_probe_timeout(timeout), context=net.ssl_context()):  # noqa: S310
             return True
     except urllib.error.HTTPError:
         return True  # 403, 405 и прочие ответы — сайт жив

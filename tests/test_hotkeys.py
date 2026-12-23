@@ -29,6 +29,17 @@ def test_snapshot_with_garbage_fields_is_empty():
     assert mixed.mods == frozenset({"ctrl"}) and mixed.keys == frozenset()
 
 
+def test_detector_survives_garbage_snapshot_chord_and_time():
+    # снимок/комбинация/момент мусором: просто «не сработала», а не AttributeError из finally и _update
+    from govorilka.hotkeys import HotkeyDetector
+
+    detector = HotkeyDetector(Chord(frozenset({"ctrl"})))
+    assert detector.update(123, 0.0) is False
+    assert detector.update(snap("ctrl"), "x") is False
+    assert detector.update(snap("ctrl"), float("nan")) is False
+    assert HotkeyDetector(123).update(snap("ctrl"), 0.0) is False
+
+
 def snap(mods="", keys=""):
     return KeySnapshot(frozenset(m for m in mods.split("+") if m), frozenset(k for k in keys.split("+") if k))
 

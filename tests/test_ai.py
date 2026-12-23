@@ -203,6 +203,34 @@ def test_country_probe_reads_the_cloudflare_trace(monkeypatch):
     assert ai.probe_country("https://chatgpt.com/cdn-cgi/trace") is None
 
 
+def test_probe_timeouts_survive_garbage(monkeypatch):
+    # таймаут мусором: обычный срок проверки, а не TypeError/ValueError из urlopen человеку в журнал и окно
+    seen = {}
+
+    class Answer:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self, _count=-1):
+            return b"loc=SE\n"
+
+    def fake_urlopen(request, timeout=None, context=None):
+        seen["timeout"] = timeout
+        return Answer()
+
+    monkeypatch.setattr(ai.urllib.request, "urlopen", fake_urlopen)
+    for bad in ("x", None, float("nan"), float("inf"), -1):
+        seen.clear()
+        assert ai.probe_country("https://chatgpt.com/cdn-cgi/trace", timeout=bad) == "SE"
+        assert seen["timeout"] == ai.PROBE_TIMEOUT_S
+        seen.clear()
+        assert ai.reachable("https://chatgpt.com/", timeout=bad) is True
+        assert seen["timeout"] == ai.PROBE_TIMEOUT_S
+
+
 def test_gemini_blocked_by_the_network_is_not_opened_even_if_chatgpt_works(tmp_path):
     c, _ = make_controller(tmp_path, "gemini", "SE")
     c._reachable = lambda url: "gemini" not in url

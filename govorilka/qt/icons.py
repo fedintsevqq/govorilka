@@ -7,6 +7,7 @@ QML просит картинку по адресу `image://icon/<имя>/<цв
 from __future__ import annotations
 
 import logging
+import math
 
 from PySide6.QtCore import QByteArray, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QImage, QPainter
@@ -98,7 +99,14 @@ def svg(name: str, color: str, opacity: float = 1.0) -> bytes:
     if entry is None:  # незнакомый значок — пустая картинка, а не KeyError в QML
         return b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"></svg>'
     body, filled = entry
-    style = (FILL if filled else STROKE).format(c=color, o=f"{opacity:.3f}")
+    try:
+        level = float(opacity)  # прозрачность мусором: полная, а не ValueError «Unknown format code» в провайдере
+    except (TypeError, ValueError, OverflowError):
+        level = 1.0
+    if not math.isfinite(level):
+        level = 1.0  # NaN/Inf в разметку не подставляем
+    level = min(1.0, max(0.0, level))
+    style = (FILL if filled else STROKE).format(c=color, o=f"{level:.3f}")
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g {style}>{body}</g></svg>'.encode()
 
 

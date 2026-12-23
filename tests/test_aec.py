@@ -236,6 +236,15 @@ def test_add_reference_survives_garbage():
     assert isinstance(cleaned, np.ndarray)
 
 
+def test_process_survives_garbage_time():
+    # момент мусором (NaN/Inf — round() на них падал ValueError-ом): считаем началом, очистка продолжается
+    canceller = EchoCanceller()
+    for bad_t in (float("nan"), float("inf"), float("-inf")):
+        cleaned, t_out = canceller.process(np.zeros(1600, dtype=np.float32), bad_t)
+        assert isinstance(cleaned, np.ndarray)
+        assert isinstance(t_out, float)
+
+
 def test_reference_tee_survives_broken_target():
     # целевая очередь сломана (None): кусок молча пропущен, а не AttributeError на put_nowait
     tee = ReferenceTee(None, EchoCanceller())
