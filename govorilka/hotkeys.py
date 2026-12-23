@@ -522,21 +522,22 @@ class HotkeyWatcher:
     ) -> None:
         import time
 
-        self._on_trigger = on_trigger
-        self._on_error = on_error
+        # обработчики/часы мусором: тихие заглушки и настоящие monotonic, а не TypeError из tick() до try
+        self._on_trigger = on_trigger if callable(on_trigger) else (lambda: None)
+        self._on_error = on_error if callable(on_error) else (lambda _text: None)
         # После срабатывания ждём, когда отпустят все клавиши: так работает жест кругового меню
         # «зажал → навёл мышь на сектор → отпустил».
-        self._on_release = on_release
+        self._on_release = on_release if callable(on_release) else (lambda: None)
         self._awaiting_release = False
         self._keyboard = keyboard
-        self._clock = clock or time.monotonic
+        self._clock = clock if callable(clock) else time.monotonic
         self._detector: HotkeyDetector | None = None
         # Диктовка: своя комбинация. Начало — после короткого удержания, конец — как только её отпустили
         # (а не когда отпущено всё). Если, держа её, начали печатать, это не диктовка: отменяем.
         self._dictation: HotkeyDetector | None = None
         self._dictating = False
-        self._on_dictate_start = on_dictate_start
-        self._on_dictate_stop = on_dictate_stop
+        self._on_dictate_start = on_dictate_start if callable(on_dictate_start) else (lambda: None)
+        self._on_dictate_stop = on_dictate_stop if callable(on_dictate_stop) else (lambda _cancelled: None)
         self._paused = threading.Event()  # пока в настройках записывают новую комбинацию, старая не должна срабатывать
         self._lock = threading.Lock()
         self._stop = threading.Event()

@@ -156,12 +156,15 @@ def open_link(url: str) -> None:
     """Открывает ссылку приложения (claude://…)."""
     if not isinstance(url, str) or not url:
         raise ValueError("Нужна ссылка приложения, например claude://claude.ai/new")
-    if sys.platform == "win32":
-        os.startfile(url)  # type: ignore[attr-defined]  # noqa: S606 — ссылка собрана нами
-    elif sys.platform == "darwin":
-        subprocess.Popen(["open", url])
-    else:
-        subprocess.Popen(["xdg-open", url])
+    try:
+        if sys.platform == "win32":
+            os.startfile(url)  # type: ignore[attr-defined]  # noqa: S606 — ссылка собрана нами
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", url])
+        else:
+            subprocess.Popen(["xdg-open", url])
+    except OSError as exc:  # программы открытия нет: по-русски, а не английский FileNotFoundError
+        raise OSError("Не получилось открыть ссылку приложения") from exc
 
 
 def launch(key: str) -> None:

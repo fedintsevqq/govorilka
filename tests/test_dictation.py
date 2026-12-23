@@ -364,6 +364,19 @@ def test_the_gate_survives_garbage_audio_level_and_released():
     assert gate.wait(123) is False
 
 
+def test_dictation_second_start_is_ignored_and_finish_before_start_is_empty():
+    # повторный старт: поток чтения запускается один раз, а не RuntimeError «threads can only be started once»;
+    # завершение до старта — пустой текст, а не падение
+    fresh = Dictation(FakeEngines(), FakeAudio([]))
+    assert fresh.finish() == ""
+    dictation = Dictation(FakeEngines(), FakeAudio(speech_script(("silence", 0.2))))
+    dictation.start()
+    try:
+        dictation.start()
+    finally:
+        dictation.finish()
+
+
 def test_the_gate_starts_dictation_without_words_after_a_long_hold(monkeypatch):
     from govorilka import dictation as dictation_module
 

@@ -40,6 +40,16 @@ def test_detector_survives_garbage_snapshot_chord_and_time():
     assert HotkeyDetector(123).update(snap("ctrl"), 0.0) is False
 
 
+def test_watcher_survives_garbage_callbacks_clock_and_keyboard():
+    # обработчики/часы мусором и клавиатура без snapshot(): опрос уходит в retry, а не TypeError из tick()
+    watcher = HotkeyWatcher(123, on_error=123, keyboard=object(), clock=123, external_ticks=True)
+    watcher.set_chord(parse_chord("ctrl"))
+    watcher.tick()
+    watcher2 = HotkeyWatcher(lambda: None, on_error=123, keyboard=object(), clock=lambda: 0.0, external_ticks=True)
+    watcher2.set_chord(parse_chord("ctrl"))
+    watcher2.tick()  # ошибка чтения доходит до on_error — а он заменён тихим, поток опроса жив
+
+
 def snap(mods="", keys=""):
     return KeySnapshot(frozenset(m for m in mods.split("+") if m), frozenset(k for k in keys.split("+") if k))
 

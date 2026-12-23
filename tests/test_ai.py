@@ -385,6 +385,23 @@ def test_desktop_apps_survive_garbage_keys():
         d.launch([])
 
 
+def test_open_link_survives_missing_opener_program(monkeypatch):
+    # программы открытия нет (xdg-open/open/startfile отказали): русский OSError, а не английский FileNotFoundError
+    import sys
+
+    from govorilka import desktop_apps
+
+    def broken(*args, **kwargs):
+        raise FileNotFoundError("opener")
+
+    if sys.platform == "win32":
+        monkeypatch.setattr(desktop_apps.os, "startfile", broken, raising=False)
+    else:
+        monkeypatch.setattr(desktop_apps.subprocess, "Popen", broken)
+    with pytest.raises(OSError, match="ссылку приложения"):
+        desktop_apps.open_link("claude://chatgpt")
+
+
 def test_region_check_uses_the_system_certificates(monkeypatch):
     """В собранном приложении на Mac у Python нет системных сертификатов: без certifi проверка всегда «не достучалась»."""
     seen = {}

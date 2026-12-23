@@ -109,9 +109,12 @@ class Dictation:
         self._heard_s = 0.0
         self._stop = threading.Event()
         self._reader = threading.Thread(target=self._read, name="dictation-reader", daemon=True)
+        self._started = False
 
     def start(self) -> None:
         """Открывает микрофон. AudioError / PermissionDeniedError — микрофона нет или нет доступа."""
+        if self._started:  # повторный старт: поток чтения запускается один раз, а не RuntimeError
+            return
         owns = self._audio is None
         audio = self._audio or AudioSystem()
         self._audio = audio
@@ -119,6 +122,7 @@ class Dictation:
         self._capture = audio.open_capture(audio.default_mic(), self._queue)
         for chunk in self._preroll:  # звук, накопленный пока грузились модели, распознаём без потерь
             self._feed(chunk)
+        self._started = True
         self._reader.start()
 
     def finish(self) -> str:
