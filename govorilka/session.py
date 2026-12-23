@@ -23,6 +23,7 @@ from govorilka.echo import is_echo
 from govorilka.engines import Engines
 from govorilka.names import assign_participants, suggest_names
 from govorilka.pipeline import LevelCallback, PhraseProcessor, SourcePipeline, TextEvent
+from govorilka.screenrec import RecordingInfo, ScreenError, ScreenRecorder, video_path_for, write_sidecar
 from govorilka.speakers import Diarizer
 from govorilka.transcript import AutoSaver, Transcript, Utterance
 from govorilka import windownames
@@ -56,6 +57,7 @@ class Session:
         on_text: Callable[[TextEvent], None],
         on_level: LevelCallback,
         on_notice: Callable[[str], None] = lambda _: None,
+        screen_source: object = None,  # источник кадров для записи экрана; None — Qt-источник при старте
     ) -> None:
         # настройки мусором: нет ни одного источника — тот же понятный отказ, а не AttributeError
         if not (getattr(settings, "capture_mic", False) or getattr(settings, "capture_system", False)):
@@ -81,6 +83,9 @@ class Session:
         self._closed = False
         self._started = True  # False — запуск не удался, и сохранять нечего
         self._canceller: EchoCanceller | None = None
+        self._screen_source = screen_source
+        self._recorder: ScreenRecorder | None = None
+        self.video_info: RecordingInfo | None = None  # итог записи экрана после остановки; None — экрана не было
         self._diarizers: dict[str, Diarizer] = {}
         self._t0 = time.monotonic()
         self.paused = False
@@ -124,6 +129,7 @@ class Session:
             # имена участников из окна созвона читаем в фоне: запись не ждёт ни окна, ни разрешений
             threading.Thread(target=self._read_window_names, name="window-names", daemon=True).start()
         self.saver.save()
+        self._start_screen()  # экран — дополнение: его отказ не прерывает уже идущую запись звука
 
     def diarizers(self) -> dict[str, Diarizer]:
         """Отпечатки голосов по источникам — для уточнения после созвона."""
@@ -389,6 +395,8 @@ class Session:
         self.paused = True
         for source in self._sources:
             source.pipeline.pause()
+        if self._recorder is not None:
+            self._recorder.set_paused(True)  # экран на паузе вместе со звуком
         self._add_note(SOURCE_NOTE, "Пауза")
 
     def resume(self) -> None:
@@ -397,6 +405,8 @@ class Session:
         self.paused = False
         for source in self._sources:
             source.pipeline.resume()
+        if self._recorder is not None:
+            self._recorder.set_paused(False)
         self._add_note(SOURCE_NOTE, "Запись продолжена")
 
     def add_mark(self, text: str = "Отметка") -> None:
@@ -409,6 +419,49 @@ class Session:
             self.transcript.add(Utterance("", now, text, now, source))
             self.saver.save()
         self._on_text(TextEvent(source, "", "final", text, now, now))
+
+    # ---------- запись экрана (дополнение к звуку) ----------
+
+    def _start_screen(self) -> None:
+        """Запускает рекордер экрана, если включено в настройках; отказ — только уведомление.
+
+        Видео нужно для синхронизации с репликами: offset_s рекордер считает от self._t0,
+        то есть от того же нуля, что и время реплик в транскрипте.
+        """
+        if not getattr(self._settings, "record_screen", False) or self._recorder is not None:
+            return
+        source = self._screen_source
+        if source is None:
+            from govorilka.screenrec import QtScreenSource  # лениво: Qt нужен только здесь, в GUI-потоке
+
+            source = QtScreenSource()
+        try:
+            recorder = ScreenRecorder(source, video_path_for(self.path), session_t0=self._t0)
+            recorder.start()
+        except ScreenError as exc:
+            self._notify(f"Запись экрана не началась: {exc}")
+            return
+        except Exception:  # noqa: BLE001 — экран не должен ронять запись разговора
+            log.exception("Запись экрана не началась")
+            self._notify("Запись экрана не началась")
+            return
+        self._recorder = recorder
+
+    def _finish_screen(self) -> None:
+        """Останавливает рекордер и кладёт рядом с транскриптом .video.json; сбой — только в журнал."""
+        recorder, self._recorder = self._recorder, None
+        if recorder is None:
+            return
+        try:
+            info = recorder.stop()
+        except Exception:  # noqa: BLE001 — транскрипт сохраняем ниже в любом случае
+            log.exception("Запись экрана не сохранилась")
+            return
+        self.video_info = info
+        try:
+            write_sidecar(self.path, info)
+        except Exception:  # noqa: BLE001
+            log.exception("Не записал описание видео рядом с транскриптом")
 
     # ---------- остановка ----------
 
@@ -427,6 +480,7 @@ class Session:
                 source.pipeline.stop()
             except Exception:
                 log.exception("Ошибка при остановке распознавания")
+        self._finish_screen()  # видео рядом с текстом: сбой здесь не должен мешать сохранить транскрипт
         if not self._started:
             return None
         with self._lock:

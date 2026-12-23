@@ -539,6 +539,7 @@ Window {
                 ToggleRow { title: "Микрофон"; hint: "Ваш голос — «Я»"; checked: win.draft.capture_mic === true; onToggled: (v) => win.setValue("capture_mic", v) }
                 ToggleRow { title: "Звук компьютера"; hint: "Собеседники из Zoom, Teams, Телемоста, браузера"; checked: win.draft.capture_system === true; onToggled: (v) => win.setValue("capture_system", v) }
                 ToggleRow { title: "Убирать эхо колонок"; hint: "Эхоподавление: без наушников слова собеседника не попадут в ваш микрофон"; checked: win.draft.echo_filter === true; onToggled: (v) => win.setValue("echo_filter", v) }
+                ToggleRow { title: "Записывать экран"; hint: "Видео рядом с транскриптом: по репликам видно, что было на экране в этот момент"; checked: win.draft.record_screen === true; onToggled: (v) => win.setValue("record_screen", v) }
                 ToggleRow { title: "Различать голоса"; hint: "«Собеседник 1», «Собеседник 2»… у каждого свой цвет. После созвона подписи уточняются по всем фразам сразу. Список участников Говорилка читает из окна Zoom или Телемоста сама. Нажмите на имя в ленте, чтобы подписать человека."; checked: win.draft.split_speakers === true; onToggled: (v) => win.setValue("split_speakers", v) }
                 ToggleRow {
                     title: "Запоминать голоса знакомых"
