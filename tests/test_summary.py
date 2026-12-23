@@ -769,3 +769,12 @@ def test_split_transcript_and_clean_answer_survive_garbage():
     assert summary.clean_answer(None) == ""
     assert summary.clean_answer(123) == ""
     assert summary.clean_answer([]) == ""
+
+
+def test_llama_server_ctor_rejects_garbage_paths(tmp_path, monkeypatch):
+    # пути движка мусором/отсутствуют: русский SummaryError, а не AttributeError/FileNotFoundError
+    monkeypatch.setattr(summary, "LLM_DIR", tmp_path)
+    with pytest.raises(summary.SummaryError):
+        summary.LlamaServer(123, 456)
+    with pytest.raises(summary.SummaryError):
+        summary.LlamaServer(tmp_path / "нет-движка", tmp_path / "нет-модели")

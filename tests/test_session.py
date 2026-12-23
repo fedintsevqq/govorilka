@@ -46,3 +46,19 @@ def test_session_garbage_callbacks_and_events(tmp_path):
     session._handle_text(TextEvent("mic", "Я", "partial", "текст", 0.0, 1.0))
     session._handle_text(TextEvent("mic", 123, "final", 456, "x", None, marks="мусор"))
     assert session._drop_echo(None) == (False, [])
+
+
+def test_session_start_rejects_garbage_engines(tmp_path):
+    # движки мусором: русский AudioError про модели, а не AttributeError на engines.recognizer
+    from types import SimpleNamespace
+
+    import pytest
+
+    from govorilka.audio_base import AudioError
+    from govorilka.session import Session
+
+    settings = SimpleNamespace(capture_mic=True, capture_system=False, participant_names=(),
+                               transcripts_path=tmp_path, echo_filter=False, split_speakers=False)
+    session = Session(settings, object(), "тест", lambda e: None, lambda *a: None)
+    with pytest.raises(AudioError, match="Модели не загружены"):
+        session.start()

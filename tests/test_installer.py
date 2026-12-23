@@ -406,3 +406,11 @@ def test_verify_app_signature_wraps_missing_codesign():
 
     with pytest.raises(installer.InstallError, match="подписи"):
         installer.verify_app_signature(123, None, run=missing)
+
+
+def test_command_and_bat_survive_garbage():
+    # части команды/текст мусором: приведены к строкам (None — пусто), а не TypeError/AttributeError
+    assert installer._command([123, None, "a b"]) == '123 None "a b"'
+    assert installer._command("строка") == ""
+    assert installer._bat(123) == "123"
+    assert installer._bat(None) == ""

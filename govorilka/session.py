@@ -130,11 +130,17 @@ class Session:
         return {name: d for name, d in self._diarizers.items() if d.history}
 
     def _add_source(self, name: str, speaker: str, find_device: str, t0: float, diarize: bool) -> None:
-        diarizer = Diarizer(self._engines.speakers.embed) if diarize else None
+        try:  # движки мусором/неполные: понятный отказ, а не AttributeError на engines.recognizer
+            embed = self._engines.speakers.embed if diarize else None
+            recognizer = self._engines.recognizer
+            detector = self._engines.vad.detector()
+        except (AttributeError, TypeError) as exc:
+            raise AudioError("Модели не загружены: запись не началась") from exc
+        diarizer = Diarizer(embed) if diarize else None
         if diarizer is not None:
             self._diarizers[name] = diarizer
         processor = PhraseProcessor(
-            name, speaker, self._engines.recognizer, self._handle_text, diarizer, on_problem=self._notify,
+            name, speaker, recognizer, self._handle_text, diarizer, on_problem=self._notify,
             on_relabel=self._relabel,
         )
         canceller = self._canceller
@@ -143,7 +149,7 @@ class Session:
             def prepare(chunk: AudioChunk) -> AudioChunk:
                 cleaned, start = canceller.process(chunk.samples, chunk.t)
                 return AudioChunk(cleaned, start)
-        pipeline = SourcePipeline(processor, self._engines.vad.detector(), t0, self._on_level, prepare)
+        pipeline = SourcePipeline(processor, detector, t0, self._on_level, prepare)
         pipeline.start()
         capture_queue = (
             ReferenceTee(pipeline.queue, canceller) if canceller is not None and name == SOURCE_SYSTEM else pipeline.queue

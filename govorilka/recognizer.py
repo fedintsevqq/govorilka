@@ -81,8 +81,14 @@ class Recognizer:
                 result = detailed.recognize(audio.astype(np.float32, copy=False), sample_rate=SAMPLE_RATE)
                 text = getattr(result, "text", result)  # некоторые модели отдают просто строку
                 text = "" if text is None else str(text).strip()  # text=None — тишина, а не слово «None»
-                tokens = tuple(result.tokens) if getattr(result, "tokens", None) else None
-                logprobs = tuple(float(p) for p in result.logprobs) if getattr(result, "logprobs", None) else None
+                try:  # токены/вероятности мусором: просто текст, а не ValueError/TypeError наружу
+                    tokens = tuple(result.tokens) if getattr(result, "tokens", None) else None
+                except (TypeError, ValueError):
+                    tokens = None
+                try:
+                    logprobs = tuple(float(p) for p in result.logprobs) if getattr(result, "logprobs", None) else None
+                except (TypeError, ValueError):
+                    logprobs = None
                 if tokens is not None and logprobs is not None and len(tokens) != len(logprobs):
                     tokens = logprobs = None
                 return Recognition(text, tokens, logprobs)

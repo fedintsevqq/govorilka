@@ -177,11 +177,17 @@ def verify(path: Path, info: UpdateInfo, windows_exe: bool = True) -> None:
 
 
 def _command(parts: list[str]) -> str:
-    return " ".join(f'"{part}"' if " " in part or "\\" in part else part for part in parts)
+    if not isinstance(parts, (list, tuple)):
+        return ""  # части мусором: пустая команда, а не TypeError на переборе
+    quoted = []
+    for raw_part in parts:  # часть мусором: просто строка, а не TypeError на поиске пробела в числе
+        part = str(raw_part)
+        quoted.append(f'"{part}"' if " " in part or "\\" in part else part)
+    return " ".join(quoted)
 
 
 def _bat(text: str) -> str:
-    return text.replace("%", "%%")
+    return str(text).replace("%", "%%") if text is not None else ""
 
 
 def swap_script(

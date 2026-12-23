@@ -122,3 +122,10 @@ def test_transcribe_survives_garbage_audio(make):
     assert result is not None and result.text == ""
     result = recognizer.transcribe_detailed([0.0] * 100)
     assert result is not None and result.text == ""
+
+
+def test_garbage_tokens_and_logprobs_fall_back_to_text(make):
+    # tokens/logprobs от модели мусором: остаётся только текст, а не ValueError/TypeError наружу
+    speech = np.zeros(SAMPLE_RATE, np.float32)
+    result = make(_Model(tokens=123, logprobs=["x"])).transcribe_detailed(speech)
+    assert result.text == "привет" and result.tokens is None and result.logprobs is None

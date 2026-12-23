@@ -683,6 +683,16 @@ class LlamaServer:
     с ключом, который знает Говорилка: другие программы на компьютере не прочитают через него разговор."""
 
     def __init__(self, engine: Path, model: Path, threads: int | None = None, gpu: bool = True) -> None:
+        try:
+            engine, model = Path(engine), Path(model)  # путь строкой принимаем; мусором — понятный отказ ниже
+        except (TypeError, ValueError) as exc:
+            raise SummaryError("Не указан файл движка итогов") from exc
+        try:
+            threads_count = int(threads) if threads else 0  # число потоков мусором: обычное число ядер, а не строка в аргументах
+        except (OverflowError, TypeError, ValueError):
+            threads_count = 0
+        if threads_count <= 0:
+            threads_count = max(2, (os.cpu_count() or 4) - 1)
         self._port = _free_port()
         self._url = f"http://127.0.0.1:{self._port}"
         self.api_key = secrets.token_urlsafe(24)
@@ -693,7 +703,7 @@ class LlamaServer:
         gpu_layers = ["-ngl", "99" if self.metal else "0"]
         command = [
             str(engine), "-m", str(model), "--host", "127.0.0.1", "--port", str(self._port),
-            "-c", str(CONTEXT_TOKENS), "--threads", str(threads or max(2, (os.cpu_count() or 4) - 1)),
+            "-c", str(CONTEXT_TOKENS), "--threads", str(threads_count),
             "--no-webui", "--api-key", self.api_key, *gpu_layers,
         ]
         flags = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW: без чёрного окна консоли
@@ -707,6 +717,8 @@ class LlamaServer:
                 command, stdin=subprocess.DEVNULL, stdout=log_file, stderr=subprocess.STDOUT,
                 creationflags=flags, cwd=str(engine.parent), preexec_fn=preexec,  # noqa: PLW1509 — нужен PR_SET_PDEATHSIG
             )
+        except OSError as exc:  # файла движка нет/не запускается: человеку по-русски, а не сырой FileNotFoundError
+            raise SummaryError(f"Не запустил движок итогов: {exc.strerror or exc}") from exc
         finally:
             log_file.close()  # у процесса своя копия
         _kill_with_parent(self._process)
