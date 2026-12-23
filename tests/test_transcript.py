@@ -206,3 +206,9 @@ def test_docx_write_survives_none_text(tmp_path):
     path = tmp_path / "пустой.docx"
     docx_export.write(path, None)
     assert path.exists() and path.stat().st_size > 0
+
+
+def test_safe_filename_survives_none_title():
+    # None вместо названия — пустой суффикс, а не TypeError из re: имя файла соберётся из даты
+    assert safe_filename(None) == ""
+    assert Transcript(datetime(2026, 12, 19), None).default_filename().endswith(".md")

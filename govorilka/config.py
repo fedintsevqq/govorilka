@@ -161,7 +161,8 @@ class Settings:
     @property
     def transcripts_path(self) -> Path:
         # пустая папка (битый файл настроек) — прежнее умолчание, а не текущая папка «.»
-        path = Path(self.transcripts_dir) if self.transcripts_dir.strip() else DEFAULT_TRANSCRIPTS_DIR
+        raw = self.transcripts_dir if isinstance(self.transcripts_dir, str) else ""
+        path = Path(raw) if raw.strip() else DEFAULT_TRANSCRIPTS_DIR
         if path.is_file():  # папкой указан существующий файл: запись падала бы позже и непонятно где
             return DEFAULT_TRANSCRIPTS_DIR
         return path
@@ -169,11 +170,13 @@ class Settings:
     @property
     def participant_names(self) -> tuple[str, ...]:
         """Имена участников созвона, которые человек ввёл в настройках."""
-        return tuple(name.strip() for name in self.participants.split(",") if name.strip())
+        text = self.participants if isinstance(self.participants, str) else ""
+        return tuple(name.strip() for name in text.split(",") if name.strip())
 
     @property
     def claude_path(self) -> Path:
-        return Path(self.claude_workdir) if self.claude_workdir else self.transcripts_path
+        workdir = self.claude_workdir if isinstance(self.claude_workdir, str) else ""
+        return Path(workdir) if workdir else self.transcripts_path
 
 
 RECOVERED: list[Path] = []  # куда отложен испорченный файл настроек: окно скажет об этом при запуске

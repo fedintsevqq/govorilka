@@ -366,3 +366,12 @@ def test_mac_location_problem_accepts_string_path():
     # строка пути вместо Path раньше роняла AttributeError на .parent
     assert installer.mac_location_problem("/Applications/Govorilka.app") != "Программа запущена не из .app"  # путь строкой принят, .parent не падал
     assert installer.mac_location_problem(123) == "Программа запущена не из .app"
+
+
+def test_verify_and_sha256_survive_garbage_inputs(tmp_path):
+    # путь строкой — норма; нет данных о релизе — русская ошибка про проверку, а не AttributeError
+    f = tmp_path / "x.bin"
+    f.write_bytes(b"MZabc")
+    assert installer.sha256_of(str(f)) == installer.sha256_of(f)
+    with pytest.raises(installer.InstallError):
+        installer.verify(f, None)

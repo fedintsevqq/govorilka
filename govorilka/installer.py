@@ -96,6 +96,7 @@ def _check_url(url: str, allowed: tuple[str, ...] = ALLOWED_HOSTS) -> None:
 
 
 def sha256_of(path: Path) -> str:
+    path = Path(path)
     digest = hashlib.sha256()
     with path.open("rb") as handle:
         for block in iter(lambda: handle.read(1024 * 1024), b""):
@@ -158,7 +159,8 @@ def download(
 
 def verify(path: Path, info: UpdateInfo, windows_exe: bool = True) -> None:
     """Размер и SHA-256 должны совпасть с тем, что опубликовал GitHub; для Windows это ещё и программа (MZ)."""
-    if not info.sha256:
+    path = Path(path)
+    if info is None or not info.sha256:
         raise InstallError("У релиза нет контрольной суммы: проверить файл нельзя. Скачайте его вручную")
     if info.size and path.stat().st_size != info.size:
         raise InstallError("Размер скачанного файла не совпал с релизом: скачивание оборвалось")

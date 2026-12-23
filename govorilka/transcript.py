@@ -56,6 +56,8 @@ WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10
 
 
 def safe_filename(title: str) -> str:
+    if not isinstance(title, str):
+        return ""
     cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", title).strip().strip(".")
     cleaned = re.sub(r"\s+", "_", cleaned)[:60]
     if cleaned.upper() in WINDOWS_RESERVED:

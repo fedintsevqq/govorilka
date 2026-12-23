@@ -152,3 +152,12 @@ def test_startup_failure_text_survives_non_exception():
     text = app.startup_failure_text(None)
     assert "NoneType" not in text
     assert "не смогла запуститься" in text
+
+
+def test_settings_properties_survive_bad_field_types():
+    # битые поля настроек (не только из JSON: Settings собирают и в коде) — умолчания, а не падения на strip/split
+    assert Settings(transcripts_dir=None).transcripts_path == Settings().transcripts_path
+    assert Settings(transcripts_dir=123).transcripts_path == Settings().transcripts_path
+    assert Settings(participants=None).participant_names == ()
+    assert Settings(participants=123).participant_names == ()
+    assert Settings(claude_workdir=123).claude_path == Settings(claude_workdir=123).transcripts_path
