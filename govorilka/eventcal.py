@@ -128,6 +128,8 @@ class CalendarStore:
 
     def upsert(self, event: CalEvent) -> None:
         """Новая встреча — добавить, существующая — переписать (по uid)."""
+        if not isinstance(event, CalEvent):
+            return  # мусор вместо встречи не кладём: один None отравлял всё хранилище
         with self._lock:
             events = self._load()
             events[:] = [event if old.uid == event.uid else old for old in events]
@@ -136,6 +138,8 @@ class CalendarStore:
             self._save()
 
     def delete(self, uid: str) -> bool:
+        if not isinstance(uid, str):
+            return False
         with self._lock:
             events = self._load()
             kept = [event for event in events if event.uid != uid]

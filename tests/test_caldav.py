@@ -199,3 +199,19 @@ def test_put_event_goes_to_its_own_address():
     server = FakeServer({("PUT", "https://dav.example/calendars/user/main/abc.ics"): b""})
     caldav.put_event(event, "user", "pass", open_url=server)
     assert server.seen == [("PUT", "https://dav.example/calendars/user/main/abc.ics")]
+
+
+def test_caldav_entry_points_survive_none_inputs():
+    # None вместо адреса/события/коллекции — русские ValueError до сети, а не AttributeError
+    with pytest.raises(ValueError, match="Неверный адрес"):
+        caldav.discover(None, "u", "p")
+    with pytest.raises(ValueError, match="Неверный адрес"):
+        caldav.discover(123, "u", "p")
+    with pytest.raises(ValueError, match="Нет данных встречи"):
+        caldav.event_to_ics(None)
+    with pytest.raises(ValueError, match="Нет данных встречи"):
+        caldav.put_event(None, "u", "p")
+    with pytest.raises(ValueError, match="Нет данных встречи"):
+        caldav.delete_event(None, "u", "p")
+    with pytest.raises(ValueError, match="Нет календаря"):
+        caldav.fetch_events(None, "u", "p")

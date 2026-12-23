@@ -139,3 +139,15 @@ def test_parse_fields_non_dict_is_human_value_error():
     for data in (None, "строка", [1, 2]):
         with pytest.raises(ValueError, match="Нет данных"):
             parse_fields(data)
+
+
+def test_store_survives_garbage_upsert_and_delete(tmp_path):
+    # мусорный upsert раньше отравлял всё хранилище None-ом и ломал последующие чтения;
+    # delete(None) — просто «не было такой встречи»
+    store = CalendarStore(tmp_path / "cal.json")
+    store.upsert(None)
+    assert store.delete(None) is False
+    assert store.events() == []
+    event = parse_fields({"title": "Планёрка", "date": "21.12.2026", "startTime": "15:00", "endTime": "16:00"})
+    store.upsert(event)
+    assert [e.uid for e in store.events()] == [event.uid]

@@ -96,6 +96,8 @@ def _propfind(url: str, user: str, password: str, depth: str, open_url: Callable
 
 def discover(url: str, user: str, password: str, open_url: Callable | None = None) -> list[CalCollection]:
     """Найти под календарным адресом настоящие коллекции: что сервер считает календарём, то и подключаем."""
+    if not isinstance(url, str):
+        raise ValueError("Неверный адрес календаря: нужна ссылка, начинающаяся с https://")
     try:
         parts = urllib.parse.urlsplit(url.strip())
     except ValueError:
@@ -138,6 +140,8 @@ def discover(url: str, user: str, password: str, open_url: Callable | None = Non
 
 def fetch_events(collection: CalCollection, user: str, password: str, open_url: Callable | None = None) -> list[CalEvent]:
     """Все события календаря. href каждого события запоминаем — по нему потом правки уходят обратно."""
+    if not isinstance(collection, CalCollection):
+        raise ValueError("Нет календаря: сначала подключите его в настройках")
     body = (
         '<?xml version="1.0" encoding="UTF-8"?>'
         f'<c:calendar-query xmlns:d="{_NS_D}" xmlns:c="{_NS_C}">'
@@ -173,6 +177,8 @@ def fetch_events(collection: CalCollection, user: str, password: str, open_url: 
 
 def event_to_ics(event: CalEvent) -> str:
     """Встреча — в файл .ics для сервера. Время уходит в UTC, так CalDAV и ждёт."""
+    if not isinstance(event, CalEvent):
+        raise ValueError("Нет данных встречи для отправки на сервер")
     def stamp(value: str, label: str) -> str:
         try:
             moment = datetime.fromisoformat(value)
@@ -214,6 +220,8 @@ def event_to_ics(event: CalEvent) -> str:
 
 def put_event(event: CalEvent, user: str, password: str, open_url: Callable | None = None) -> None:
     """Отправить правку встречи на сервер: её собственный адрес, а если его нет — новым файлом в календарь."""
+    if not isinstance(event, CalEvent):
+        raise ValueError("Нет данных встречи для отправки на сервер")
     url = event.href or f"{event.calendar.removeprefix('caldav:').rstrip('/')}/{event.uid}.ics"
     _call(url, "PUT", user, password, event_to_ics(event).encode("utf-8"),
           {"Content-Type": "text/calendar; charset=utf-8"}, open_url)
@@ -222,6 +230,8 @@ def put_event(event: CalEvent, user: str, password: str, open_url: Callable | No
 def delete_event(event: CalEvent, user: str, password: str, open_url: Callable | None = None,
                  calendar_url: str | None = None) -> None:
     """Убрать встречу с сервера. Без адреса у события — как у put_event: файл по uid в календаре."""
+    if not isinstance(event, CalEvent):
+        raise ValueError("Нет данных встречи для отправки на сервер")
     base = calendar_url or event.calendar.removeprefix("caldav:")
     url = event.href or f"{base.rstrip('/')}/{event.uid}.ics"
     _call(url, "DELETE", user, password, None, None, open_url)
