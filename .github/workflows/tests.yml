@@ -61,7 +61,7 @@ jobs:
         env:
           PYTHONIOENCODING: utf-8   # консоль Windows в CI не печатает кириллицу
           QT_QPA_PLATFORM: offscreen   # без экрана: программная отрисовка; без него на ubuntu Qt стабильно падает
-          QT_QUICK_BACKEND: software   # GL-рендер QtQuick на headless-раннере сегонфаит; программный стабилен
+          GOVORILKA_DATA_DIR: ${{ github.workspace }}/ci-data   # как в release.yml: с ним UI на ubuntu не падает
       # вывод тестов — в сводку запуска: из неё видно, что именно упало, без поиска в логах
       - name: Report UI test failures
         if: failure()
