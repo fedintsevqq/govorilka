@@ -39,3 +39,11 @@ def test_is_echo_survives_garbage_others():
     assert is_echo(mic, None) is False
     assert is_echo(mic, [None, 123]) is False
     assert is_echo(mic, "строка") is False
+
+
+def test_words_survive_garbage_text():
+    from govorilka import echo
+
+    # текст мусором: слов нет, а не TypeError из re в потоке уточнения эха
+    assert echo.words(None) == set()
+    assert echo.words(123) == set()

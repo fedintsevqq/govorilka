@@ -752,3 +752,19 @@ def test_refine_survives_garbage_diarizer_bits():
     diarizer2 = SimpleNamespace(history=[good], short=None)
     result2 = refine_transcript(fresh(), {"system": diarizer2}, {}, voicebook=123)
     assert result2.speakers == 1  # короткий список None и чужая память голосов уточнению не мешают
+
+
+def test_diarizer_assign_survives_garbage_audio_and_embed():
+    from govorilka.speakers import Diarizer
+
+    long_audio = np.zeros(48000, dtype=np.float32)
+    # звука нет вовсе: прежняя подпись, а не TypeError на len
+    assert Diarizer(embed=None).assign(None) == 1
+    # отпечаток посчитать нечем: подпись прежняя, история не отравлена
+    diarizer = Diarizer(embed=None)
+    assert diarizer.assign(long_audio) == 1
+    assert diarizer.history == []
+    # ключ мусором: фраза идёт как без истории, битый ключ в историю не попадает
+    keyed = Diarizer(embed=lambda audio: np.array([1.0, 0.0]))
+    assert keyed.assign(long_audio, key="мусор") == 1
+    assert keyed.history == []

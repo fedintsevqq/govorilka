@@ -151,3 +151,10 @@ def test_non_string_word_is_treated_as_empty():
 def test_correct_survives_none_text():
     # None вместо фразы: пустая строка, а не TypeError из re
     assert words.correct(None) == ""
+
+
+def test_candidates_survive_garbage_limit():
+    # лимит мусором: обычный (3), а не TypeError на сравнении/срезе
+    assert isinstance(words.candidates("марына", limit="мусор"), list)
+    assert isinstance(words.candidates("марына", limit=None), list)
+    assert len(words.candidates("марына", limit=2.5)) <= 2

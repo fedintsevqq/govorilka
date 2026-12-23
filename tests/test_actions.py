@@ -228,3 +228,15 @@ def test_toggle_survives_garbage_inputs():
     assert actions.toggle("текст [ ] задача", "0") == "текст [ ] задача"
     assert actions.toggle(None, 0) is None
     assert actions.toggle_inplace("текст [ ] задача", None, 0) == []
+
+
+def test_extract_and_to_markdown_survive_garbage():
+    # итоги мусором: задач нет, а не AttributeError на splitlines
+    assert actions.extract(None) == []
+    assert actions.extract(123) == []
+    assert actions.extract([]) == []
+    # пункты мусором: заголовок по умолчанию, битые пункты пропущены, заголовок мусором — обычный
+    assert actions.to_markdown(None) == "### Задачи\n"
+    assert actions.to_markdown("строка") == "### Задачи\n"
+    assert actions.to_markdown([object()], 123) == "### Задачи\n"
+    assert actions.to_markdown([actions.ActionItem("дело", "", "", False, 0)], None) == "### Задачи\n- [ ] дело\n"

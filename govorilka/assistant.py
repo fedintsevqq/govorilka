@@ -281,7 +281,7 @@ def build_messages(question: str, context: list[str], profile: str) -> list[dict
     спрашивает про то, что обсуждали в начале, — модель должна это видеть.
     """
     profile = profile if isinstance(profile, str) else ""
-    context = [line for line in (context or []) if isinstance(line, str)]  # битые реплики не должны ронять запрос
+    context = [line for line in context if isinstance(line, str)] if isinstance(context, (list, tuple)) else []
     about = f"Сведения о человеке и теме:\n{profile.strip()}\n\n" if profile.strip() else ""
     history = "\n".join(context[-CONTEXT_LINES:])
     earlier = context[: -CONTEXT_LINES] if len(context) > CONTEXT_LINES else []
@@ -307,8 +307,8 @@ class CallAssistant:
     def __init__(self, connect: Callable[[Callable[[], bool]], ChatEndpoint], profile: str, on_event: Event,
                  auto: bool = True, stop_server: Callable[[], None] = lambda: None) -> None:
         self._connect = connect  # получает «остановлены ли подсказки»: долгую загрузку модели можно прервать
-        self._profile = profile
-        self._on_event = on_event
+        self._profile = profile if isinstance(profile, str) else ""
+        self._on_event = on_event if callable(on_event) else lambda _kind, _text: None
         self._auto = auto
         self._stop_server = stop_server
         self._endpoint: ChatEndpoint | None = None

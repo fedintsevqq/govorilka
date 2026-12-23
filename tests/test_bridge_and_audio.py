@@ -259,3 +259,13 @@ def test_npm_shim_check_survives_garbage_path():
     assert claude_bridge._npm_shim_is_alive("строка") is False
     assert claude_bridge._npm_shim_is_alive(None) is False
     assert claude_bridge._npm_shim_is_alive(123) is False
+
+
+def test_command_builders_survive_garbage_prompt(tmp_path):
+    # путь мусором: просто «не запускаемый», а не AttributeError на is_file
+    assert claude_bridge._is_runnable("строка") is False
+    assert claude_bridge._is_runnable(None) is False
+    # запрос числом: кавычки вокруг приведённого текста, а не TypeError на итерации
+    assert claude_bridge._ps_quote(123) == "'123'"
+    assert "'123'" in claude_bridge.build_command(tmp_path / "claude", tmp_path, 123)
+    assert "123" in claude_bridge.build_shell_command(tmp_path / "claude", tmp_path, 123)

@@ -197,6 +197,10 @@ def _recover(path: Path, reason: object) -> Settings:
 
 def load_settings(path: Path = SETTINGS_FILE) -> Settings:
     """Читает настройки; битый или чужой файл не должен мешать запуску."""
+    try:
+        path = Path(path)  # путь строкой принимаем, а мусор — как отсутствующий файл
+    except (TypeError, ValueError):
+        return Settings()
     if not path.exists():
         return Settings()
     try:
@@ -251,9 +255,11 @@ def save_settings(settings: Settings, path: Path = SETTINGS_FILE) -> bool:
     """False — не сохранились (нет места, нет прав): окно должно об этом сказать."""
     from govorilka.transcript import write_atomic  # через временный файл: сбой посреди записи не портит настройки
 
+    if not isinstance(settings, Settings):
+        return False  # сохранять нечего: окно честно скажет, что настройки не записаны
     try:
         write_atomic(path, json.dumps(asdict(settings), ensure_ascii=False, indent=2))
-    except OSError as exc:
+    except (OSError, TypeError, ValueError) as exc:  # путь мусором — тот же отказ, а не TypeError наружу
         log.error("Не сохранил настройки в %s: %s", path, exc)
         return False
     return True

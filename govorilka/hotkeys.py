@@ -55,6 +55,8 @@ class Chord:
     key: str | None = None
 
     def __post_init__(self) -> None:
+        if not isinstance(self.mods, (set, frozenset)):
+            raise ValueError("Модификаторы комбинации должны быть набором клавиш-модификаторов")
         if not self.mods:
             # без модификатора буква сработала бы при обычном наборе текста
             raise ValueError("В комбинации нужна хотя бы одна клавиша-модификатор")
@@ -177,6 +179,8 @@ class ChordRecorder:
         self._active = False
 
     def feed(self, snap: KeySnapshot) -> Chord | None:
+        if not isinstance(snap, KeySnapshot):
+            return None  # снимка нет: комбинация не собрана, а не AttributeError на mods
         if snap.mods or snap.keys:
             self._active = True
             self._mods |= snap.mods
@@ -405,6 +409,8 @@ def windows_language_switch() -> frozenset[str] | None:
 
 def conflicts_with_language_switch(chord: Chord, switch: frozenset[str] | None) -> bool:
     """Комбинация из одних модификаторов совпадает с переключением языка: при записи сменится и раскладка."""
+    if not isinstance(chord, Chord):
+        return False
     return chord.key is None and switch is not None and chord.mods == switch
 
 

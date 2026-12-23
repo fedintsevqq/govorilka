@@ -375,3 +375,16 @@ def test_verify_and_sha256_survive_garbage_inputs(tmp_path):
     assert installer.sha256_of(str(f)) == installer.sha256_of(f)
     with pytest.raises(installer.InstallError):
         installer.verify(f, None)
+
+
+def test_bundle_and_hash_helpers_survive_garbage(tmp_path):
+    # исполняемый файл мусором: .app не найден, а не AttributeError на parents
+    assert installer.app_bundle(123) is None
+    assert installer.app_bundle("строка") is None
+    # отпечаток мусором: пустая строка, а не TypeError из re
+    assert installer.leaf_hash(None) == ""
+    assert installer.leaf_hash(123) == ""
+    # папка мусором или отсутствующая: честная InstallError «нет программы», а не AttributeError/FileNotFoundError
+    for folder in (123, "строка", tmp_path / "нет-папки"):
+        with pytest.raises(installer.InstallError):
+            installer.find_app(folder)

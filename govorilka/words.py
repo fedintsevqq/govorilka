@@ -182,6 +182,10 @@ def candidates(word: str, limit: int = 3) -> list[str]:
     if not isinstance(word, str):
         return []
     morph = _analyzer()
+    try:
+        limit = int(limit)
+    except (TypeError, ValueError):
+        limit = 3  # лимит мусором — обычный, а не TypeError на сравнении и срезе
     if limit <= 0:
         return []  # «покажи минус один вариант» срезом [:limit] отдавал почти весь список вместо пустого
     if morph is None or not MIN_LEN <= len(word) <= MAX_LEN or not all(c in _ALPHABET for c in word):

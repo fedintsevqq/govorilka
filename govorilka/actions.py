@@ -159,6 +159,8 @@ def _fence_marker(line: str) -> str | None:
 
 def extract(summary: str) -> list[ActionItem]:
     """Пункты-действия из Markdown итогов: строки разделов с задачами."""
+    if not isinstance(summary, str):
+        return []  # итоги мусором: задач нет, а не AttributeError на splitlines
     items: list[ActionItem] = []
     in_tasks = False
     fence: str | None = None
@@ -222,8 +224,12 @@ def toggle_inplace(summary: str, items: list[ActionItem], index: int) -> list[Ac
 
 def to_markdown(items: list[ActionItem], title: str = "Задачи") -> str:
     """Чек-лист для выгрузки: одна строка на пункт."""
+    if not isinstance(title, str):
+        title = "Задачи"
     lines = [f"### {title}"]
-    for item in items:
+    for item in items if isinstance(items, (list, tuple)) else []:
+        if not isinstance(item, ActionItem):
+            continue  # пункт мусором в чек-лист не попадёт
         box = "x" if item.done else " "
         who = f"{item.owner} — " if item.owner else ""
         when = f" — {item.due}" if item.due else ""

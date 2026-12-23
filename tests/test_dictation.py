@@ -440,3 +440,21 @@ def test_energy_detector_survives_garbage_params():
     for kwargs in ({"factor": 0}, {"factor": None}, {"min_threshold": "x"}, {"adapt": None}):
         detector = EnergyDetector(**kwargs)
         assert detector.is_speech(np.zeros(480, dtype=np.float32)) is False
+
+
+def test_silero_detector_survives_garbage_threshold_and_frame():
+    from types import SimpleNamespace
+
+    from govorilka.vad import SileroDetector
+
+    quiet_model = SimpleNamespace(run=lambda window, state: (0.0, state))
+    # порог мусором: умолчание, а не TypeError при сравнении с вероятностью; кадр мусором — тишина
+    detector = SileroDetector(quiet_model, threshold="мусор", neg_threshold=None)
+    assert detector.is_speech(np.zeros(512, dtype=np.float32)) is False
+    assert detector.is_speech(None) is False
+
+
+def test_join_phrases_survives_garbage_list():
+    # список мусором: пустая строка, а не TypeError на переборе
+    assert join_phrases(123) == ""
+    assert join_phrases([None, 123, " текст "]) == "текст"

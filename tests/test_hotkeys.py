@@ -405,3 +405,17 @@ def test_acquire_accepts_string_folder(tmp_path):
     lock = single_instance.acquire(lambda: None, folder=str(tmp_path / "sub"))
     assert lock is not None
     lock.close()
+
+
+def test_chord_and_recorder_survive_garbage():
+    # модификаторы мусором: понятный ValueError, а не TypeError на сравнении с множеством
+    with pytest.raises(ValueError, match="Модификаторы"):
+        Chord(123)
+    with pytest.raises(ValueError, match="Модификаторы"):
+        Chord("ctrl")
+    # проверка конфликта и запись комбинации мусором: просто «нет», а не AttributeError
+    assert hotkeys.conflicts_with_language_switch(None, None) is False
+    assert hotkeys.conflicts_with_language_switch(object(), frozenset({"ctrl"})) is False
+    recorder = ChordRecorder()
+    assert recorder.feed(None) is None
+    assert recorder.feed("строка") is None

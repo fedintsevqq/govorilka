@@ -96,14 +96,26 @@ class SileroDetector:
 
     def __init__(self, model: SileroModel, threshold: float = 0.5, neg_threshold: float = 0.35) -> None:
         self._model = model
-        self._threshold = threshold
-        self._neg = neg_threshold
+        try:
+            threshold, neg_threshold = float(threshold), float(neg_threshold)
+        except (TypeError, ValueError):
+            threshold, neg_threshold = 0.5, 0.35  # пороги мусором — умолчания, как у EnergyDetector
+        if not np.isfinite(threshold):
+            threshold = 0.5
+        if not np.isfinite(neg_threshold):
+            neg_threshold = 0.35
+        self._threshold = min(1.0, max(0.0, threshold))
+        self._neg = min(self._threshold, max(0.0, neg_threshold))  # нижний порог не выше верхнего: гистерезис не наоборот
         self._state = np.zeros((2, 1, 128), dtype=np.float32)
         self._context = np.zeros(self.CONTEXT, dtype=np.float32)
         self._speaking = False
 
     def is_speech(self, frame: np.ndarray) -> bool:
-        window = np.concatenate([self._context, frame.astype(np.float32, copy=False)])
+        try:
+            frame = np.asarray(frame, dtype=np.float32).reshape(-1)
+        except (TypeError, ValueError):
+            return False  # кадра нет или он не массив: тишина, а не AttributeError на astype
+        window = np.concatenate([self._context, frame])
         prob, self._state = self._model.run(window, self._state)
         self._context = window[-self.CONTEXT :]
         # начало речи — по высокому порогу, конец — по низкому: так фраза не дрожит на границе

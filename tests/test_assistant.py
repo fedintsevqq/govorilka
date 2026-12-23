@@ -344,3 +344,13 @@ def test_call_assistant_feed_and_retract_survive_garbage():
     assistant_obj.feed("Гость", "как дела?", True)
     assert assistant_obj.answer_last() is True
     assistant_obj.stop()
+
+
+def test_build_messages_and_ctor_survive_garbage():
+    # контекст мусором: пустой, а не TypeError на переборе; профиль мусором — просто без него
+    messages = assistant.build_messages("Когда дедлайн?", 123, None)
+    assert [m["role"] for m in messages] == ["system", "user"]
+    # помощник с мусором в настройках: профиль пуст, обработчик событий — тихий, а не падение в рабочем потоке
+    helper = assistant.CallAssistant(connect=123, profile=123, on_event=123)
+    assert helper._profile == ""
+    helper._on_event("status", "текст")  # не вызывает «123» как функцию

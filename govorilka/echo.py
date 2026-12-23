@@ -19,6 +19,8 @@ _WORD = re.compile(r"[\wё]+", re.IGNORECASE)
 
 
 def words(text: str) -> set[str]:
+    if not isinstance(text, str):
+        return set()  # не текст — слов нет, а не TypeError из findall
     return {w.lower().replace("ё", "е") for w in _WORD.findall(text)}
 
 

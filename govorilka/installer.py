@@ -58,7 +58,11 @@ class InstallError(RuntimeError):
 
 def app_bundle(executable: Path | None = None) -> Path | None:
     """`.app`, внутри которого запущена программа (Mac)."""
-    for parent in (executable or Path(sys.executable)).parents:
+    try:
+        exe = Path(executable) if executable else Path(sys.executable)
+    except (TypeError, ValueError):
+        return None  # путь мусором: бандла не нашли, а не AttributeError на parents
+    for parent in exe.parents:
         if parent.suffix == ".app":
             return parent
     return None
@@ -302,6 +306,8 @@ def _run(command: list[str], timeout: float = 300) -> "subprocess.CompletedProce
 
 def leaf_hash(requirement_text: str) -> str:
     """Отпечаток сертификата из строки `designated => … certificate leaf = H"…"` ('' — программа без такого условия)."""
+    if not isinstance(requirement_text, str):
+        return ""  # условие мусором: отпечатка нет, а не TypeError из re
     match = LEAF_HASH.search(requirement_text)
     return match.group(1).lower() if match else ""
 
@@ -327,7 +333,11 @@ def verify_app_signature(new_app: Path, current_app: Path, run: Runner = _run) -
 
 
 def find_app(folder: Path) -> Path:
-    apps = sorted(p for p in folder.iterdir() if p.suffix == ".app" and p.is_dir())
+    try:
+        folder = Path(folder)  # путь строкой принимаем; мусор/отсутствие папки — «нет программы» ниже
+        apps = sorted(p for p in folder.iterdir() if p.suffix == ".app" and p.is_dir())
+    except (OSError, TypeError, ValueError):
+        apps = []
     if not apps:
         raise InstallError("В скачанном образе нет программы")
     return apps[0]

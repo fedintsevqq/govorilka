@@ -180,6 +180,6 @@ def join_phrases(texts: list[str]) -> str:
     начинается с заглавной, точку не дописываем: лучше оставить как сказано, чем угадывать."""
     if isinstance(texts, str):  # одна фраза строкой — одна фраза, а не буквы по пробелам
         texts = [texts]
-    if not texts:
-        return ""
+    if not isinstance(texts, (list, tuple)) or not texts:
+        return ""  # список мусором — фраз нет, а не TypeError на переборе
     return " ".join(t.strip() for t in texts if isinstance(t, str) and t.strip())

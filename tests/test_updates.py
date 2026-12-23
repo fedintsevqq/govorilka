@@ -141,3 +141,24 @@ def test_fetch_latest_survives_garbage_url():
         updates.fetch_latest(123, timeout=1)
     with pytest.raises(updates.UpdateError):
         updates.fetch_latest(None, timeout=1)
+
+
+def test_asset_helpers_survive_garbage(monkeypatch):
+    # суффикс мусором: файл не подбираем, а не TypeError на endswith; размер мусором — ноль
+    assert updates.pick_asset([{"name": "x.dmg"}], 123) is None
+    info = updates.parse_release({**RELEASE, "assets": [{"name": "a.dmg", "browser_download_url": "https://x/a.dmg"}]},
+                                  suffix=123)
+    assert info is not None and info.asset_url == ""
+    assert updates._asset_size(None) == 0
+    assert updates._asset_size({"size": "мусор"}) == 0
+    # таймаут мусором: обычный, а не TypeError из urllib ещё до запроса
+    seen = {}
+
+    def fake_urlopen(request, timeout=None, context=None):
+        seen["timeout"] = timeout
+        raise OSError("сети нет")
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    with pytest.raises(updates.UpdateError):
+        updates.fetch_latest(timeout="мусор")
+    assert seen["timeout"] == updates.TIMEOUT_S

@@ -55,12 +55,14 @@ def asset_suffix(system: str | None = None, machine: str | None = None) -> str:
 
 
 def pick_asset(assets: object, suffix: str) -> dict | None:
-    if not suffix or not isinstance(assets, list):  # пустой суффикс endswith() угоден всему: без него файл не подбираем
-        return None
+    if not isinstance(suffix, str) or not suffix or not isinstance(assets, list):
+        return None  # суффикс мусором/пустой: endswith() угоден всему или падает — файл не подбираем
     return next((a for a in assets if isinstance(a, dict) and str(a.get("name", "")).endswith(suffix)), None)
 
 
 def _asset_size(asset: dict) -> int:
+    if not isinstance(asset, dict):
+        return 0
     size = asset.get("size")
     if isinstance(size, bool):
         return 0  # True — не размер файла
@@ -95,6 +97,11 @@ def parse_release(data: dict, suffix: str | None = None) -> UpdateInfo | None:
 def fetch_latest(url: str = API_URL, timeout: float = TIMEOUT_S) -> dict:
     if not isinstance(url, str) or not url:
         raise UpdateError("Не указан адрес проверки обновлений")  # иначе ValueError из Request ещё до try
+    try:
+        coerced = float(timeout)
+    except (TypeError, ValueError):
+        coerced = TIMEOUT_S
+    timeout = coerced if 0 < coerced < float("inf") else TIMEOUT_S  # таймаут мусором — обычный, а не TypeError из urllib
     request = urllib.request.Request(
         url, headers={"Accept": "application/vnd.github+json", "User-Agent": f"Govorilka/{version.VERSION}"}
     )

@@ -97,7 +97,11 @@ def _version_key(version_dir: str) -> tuple[int, ...]:
 
 
 def _is_runnable(path: Path) -> bool:
-    return path.is_file() and (sys.platform == "win32" or os.access(path, os.X_OK))
+    try:
+        candidate = Path(path)  # путь строкой принимаем, а мусор — просто «не запускаемый»
+    except (TypeError, ValueError):
+        return False
+    return candidate.is_file() and (sys.platform == "win32" or os.access(candidate, os.X_OK))
 
 
 def find_bundled_claude(base: Path | None = None) -> Path | None:
@@ -137,6 +141,8 @@ _PS_SINGLE_QUOTES = "'‘’‚‛"
 
 def _ps_quote(value: str) -> str:
     """Строка в одинарных кавычках PowerShell: каждая кавычка внутри удваивается."""
+    if not isinstance(value, str):
+        value = str(value)  # запрос мусором приводим к тексту, а не падаем на итерации числа
     escaped = "".join(ch * 2 if ch in _PS_SINGLE_QUOTES else ch for ch in value)
     # PowerShell 5.1 съедает двойные кавычки в аргументах внешних программ
     return "'" + escaped.replace('"', "«") + "'"
@@ -154,7 +160,7 @@ def encode_command(command: str) -> str:
 
 
 def build_shell_command(claude: Path, workdir: Path, prompt: str) -> str:
-    return f"cd {shlex.quote(str(workdir))} && {shlex.quote(str(claude))} {shlex.quote(prompt)}"
+    return f"cd {shlex.quote(str(workdir))} && {shlex.quote(str(claude))} {shlex.quote(str(prompt))}"
 
 
 def build_applescript(shell_command: str) -> str:

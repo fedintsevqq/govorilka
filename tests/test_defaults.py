@@ -170,3 +170,12 @@ def test_is_echo_survives_garbage_utterance():
     assert echo.is_echo(None, []) is False
     assert echo.is_echo(None, None) is False
     assert echo.is_echo("строка", []) is False
+
+
+def test_settings_io_survives_garbage_path_and_value(tmp_path):
+    # путь мусором: настройки по умолчанию, а не AttributeError на exists
+    assert isinstance(load_settings(123), Settings)
+    assert isinstance(load_settings(None), Settings)
+    # сами настройки мусором: честное False «не сохранились», а не TypeError из asdict/Path
+    assert config.save_settings(None, tmp_path / "s.json") is False
+    assert config.save_settings(Settings(), 123) is False

@@ -108,9 +108,23 @@ class Diarizer:
     _dim: int = 0  # размерность отпечатков этой записи: чужая размерность отпечаток отравляет, как пустой
 
     def assign(self, audio: np.ndarray, key: float | None = None) -> int:
+        try:
+            audio = np.asarray(audio, dtype=np.float32).reshape(-1)
+        except (TypeError, ValueError):
+            return self.last  # звука нет или он не массив: подпись прежняя, а не TypeError на len
+        if key is not None:
+            try:
+                key = float(key)
+            except (TypeError, ValueError):
+                key = None  # ключ мусором: фраза как без истории, битый ключ в историю не попадает
+            else:
+                if key != key or key in (float("inf"), float("-inf")):
+                    key = None
         seconds = len(audio) / SAMPLE_RATE
         if seconds < MIN_SHORT_S or (key is None and seconds < MIN_EMBED_S):
             return self.last  # короткое «да», «угу» — скорее всего, тот же человек
+        if not callable(self.embed):
+            return self.last  # отпечаток посчитать нечем: подпись прежняя, история не отравлена
         vector = self.embed(audio)
         if not _usable_vector(vector):
             return self.last  # пустой/битый отпечаток не отравляет историю: иначе regroup падал на каждой следующей фразе
