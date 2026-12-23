@@ -1052,6 +1052,41 @@ def test_tray_survives_garbage_backend_and_callbacks(qapp):
     tray.deleteLater()
 
 
+def test_tray_screen_toggle_mirrors_record_screen_setting(backend, qapp, monkeypatch):
+    # M1 шаг 6 (AC-13.1): пункт трея — тот же record_screen, что чип и настройки; клик меняет настройку
+    import govorilka.controller as controller_module
+    from govorilka.qt.tray import Tray
+
+    monkeypatch.setattr(controller_module, "save_settings", lambda s: True)
+    tray = Tray(backend, lambda: None, lambda: None, lambda: None)
+
+    def screen_action():
+        tray._rebuild()
+        actions = [a for a in tray._menu.actions() if a.text() == "Записывать экран"]
+        assert len(actions) == 1
+        return actions[0]
+
+    action = screen_action()
+    assert action.isCheckable() and not action.isChecked()
+    backend.setOption("record_screen", True)
+    assert screen_action().isChecked()  # единое состояние: настройка отразилась в трее
+    screen_action().trigger()
+    assert backend.controller.settings.record_screen is False
+    screen_action().trigger()
+    assert backend.controller.settings.record_screen is True
+    tray.deleteLater()
+
+
+def test_main_window_has_live_screen_chip():
+    # M1 шаг 6 (FR-13): чип «Экран» рядом с остальными, пишет тот же record_screen и жив во время записи
+    from pathlib import Path
+
+    main_qml = (Path(__file__).parent.parent / "govorilka" / "qml" / "Main.qml").read_text(encoding="utf-8")
+    assert 'text: "Экран"' in main_qml
+    assert 'backend.setOption("record_screen", checked)' in main_qml
+    assert "window.idle || window.live" in main_qml  # выключить видео можно прямо посреди записи (AC-13.2)
+
+
 def test_icons_render_survives_garbage(qapp):
     # размер/цвет мусором: картинка по умолчанию, а не TypeError из PySide на конструкторах
     from govorilka.qt import icons

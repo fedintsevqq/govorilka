@@ -1108,6 +1108,14 @@ class Controller:
                     self._stop_assistant()
                     if settings.assistant_enabled and self.session is not None:
                         self._start_assistant()
+            if before.record_screen != settings.record_screen and self.session is not None:
+                # M1 шаг 6 (AC-13.2): чип/трей/настройки едины; выключение видео — сразу, включение — со следующей записи
+                apply_screen = getattr(self.session, "set_screen_enabled", None)
+                if callable(apply_screen):
+                    try:
+                        apply_screen(settings.record_screen)
+                    except Exception:  # noqa: BLE001 — переключение экрана не должно ронять запись разговора
+                        log.exception("Не применил переключение записи экрана на лету")
         saved = save_settings(settings)
         self.apply_hotkey()
         if settings.check_updates and not before.check_updates:  # включили проверку: первая — вскоре, не после перезапуска

@@ -95,6 +95,27 @@ class Tray(QObject):
         self._menu.addAction(action)
         return action
 
+    def _screen_enabled(self) -> bool:
+        """Запись экрана по настройкам бэкенда (мусором — выключена): единый источник с чипом и настройками."""
+        settings = getattr(self._backend, "settings", None)
+        return isinstance(settings, dict) and settings.get("record_screen") is True
+
+    def _add_screen_action(self) -> None:
+        """Пункт «Записывать экран» (M1 шаг 6, FR-13): тот же record_screen, что чип и настройки."""
+        action = QAction("Записывать экран", self._menu)
+        action.setCheckable(True)
+        action.setChecked(self._screen_enabled())
+
+        def run(checked: bool = False) -> None:
+            try:
+                value = checked if isinstance(checked, bool) else not self._screen_enabled()
+                self._backend.setOption("record_screen", value)
+            except Exception:  # noqa: BLE001 — пункт меню не должен ронять приложение
+                log.exception("Трей: не переключил запись экрана")
+
+        action.triggered.connect(run)
+        self._menu.addAction(action)
+
     def _rebuild(self) -> None:
         # бэкенд мусором/неполный: меню собирается из того, что есть, а не падает на атрибутах
         state = getattr(self._backend, "state", None)
@@ -105,6 +126,7 @@ class Tray(QObject):
         if live:
             self._action("Продолжить" if state == "paused" else "Пауза", getattr(self._backend, "togglePause", None) or (lambda: None))
             self._action("Поставить отметку ★", getattr(self._backend, "addMark", None) or (lambda: None))
+        self._add_screen_action()
         self._menu.addSeparator()
         target = getattr(self._backend, "aiTarget", None)
         if not isinstance(target, dict):

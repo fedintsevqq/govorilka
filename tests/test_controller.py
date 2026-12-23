@@ -60,6 +60,7 @@ class FakeSession:
         self.path = Path(settings.transcripts_dir) / "call.md"
         self.paused = False
         self.marks = 0
+        self.screen_calls = []
         self.stopped = threading.Event()
         FakeSession.created.append(self)
 
@@ -72,6 +73,9 @@ class FakeSession:
         time.sleep(0.05)  # дописывание последних фраз
         self.stopped.set()
         return self.path
+
+    def set_screen_enabled(self, enabled):
+        self.screen_calls.append(enabled)
 
     def pause(self):
         self.paused = True
@@ -650,3 +654,19 @@ def test_save_as_and_set_summary_survive_garbage(app):
     # итоги мусором: прежние не заменены, а не записаны числом в транскрипт
     assert ctrl.set_summary(123) is False
     assert ctrl.transcript.summary == ""
+
+
+def test_screen_toggle_applies_live_only_when_changed_during_recording(app):
+    # M1 шаг 6 (AC-13.1/13.2): чип/трей/настройки — один record_screen; смена во время записи
+    # уходит в живую сессию один раз, прочие правки настроек экран не трогают
+    from dataclasses import replace
+
+    c, _listener = app
+    assert c.start_recording()
+    assert wait_for(lambda: c.state == AppState.RECORDING)
+    session = FakeSession.created[-1]
+    c.update_settings(replace(c.settings, participants="Аня"))  # экран не менялся — сессию не дёргаем
+    assert session.screen_calls == []
+    c.update_settings(replace(c.settings, record_screen=True))
+    c.update_settings(replace(c.settings, record_screen=False))
+    assert session.screen_calls == [True, False]

@@ -133,6 +133,43 @@ def test_session_screen_source_false_means_audio_only_without_notice(tmp_path):
     session._finish_screen()
 
 
+def test_session_screen_toggle_off_mid_recording_finalizes_video(tmp_path):
+    # M1 шаг 6 (AC-13.2): выключение на лету штатно завершает видео сейчас;
+    # включение в этой же записи ничего не запускает (действует со следующей)
+    import time
+
+    from govorilka.screenrec import Frame, read_sidecar
+
+    class Source:
+        def start(self, on_frame):
+            self._on_frame = on_frame
+
+        def stop(self):
+            pass
+
+        def push(self, frame):
+            self._on_frame(frame)
+
+    source = Source()
+    session, notices = _screen_session(tmp_path, True, source)
+    session._start_screen()
+    assert session._recorder is not None
+    started_at = time.monotonic()
+    for i in range(3):
+        source.push(Frame(rgb=bytes([90]) * (32 * 24 * 3), width=32, height=24, taken_at=started_at + i * 0.25))
+    session.set_screen_enabled(None)  # мусор — не выключение: видео продолжает писаться
+    assert session._recorder is not None
+    session.set_screen_enabled(False)
+    assert session._recorder is None
+    assert session.video_info is not None and session.video_info.frames_written == 3
+    assert read_sidecar(session.path) is not None and read_sidecar(session.path).frames_written == 3
+    assert any("остановлена" in text.lower() for text in notices)
+    session.set_screen_enabled(True)  # включение посреди этой записи видео не возвращает
+    assert session._recorder is None
+    session._finish_screen()  # штатная остановка после уже завершённого видео — без вреда
+    assert session.video_info.frames_written == 3
+
+
 def test_session_taps_capture_audio_into_screen_recording(tmp_path):
     # M1 шаг 1: отвод от очереди захвата (тот же приём, что ReferenceTee у эхоподавления):
     # кусок сначала уходит в распознавание, одновременно — в звуковую дорожку видео;

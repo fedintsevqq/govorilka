@@ -439,13 +439,14 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.topMargin: 8
                         spacing: 7
-                        enabled: window.idle
-                        opacity: enabled ? 1 : 0.55
-                        ChipToggle { text: "Микрофон"; iconName: "mic"; checked: window.opts.capture_mic; onToggled: backend.setOption("capture_mic", checked); tip: "Записывать ваш микрофон — реплики «Я»" }
-                        ChipToggle { text: "Звук компьютера"; iconName: "speaker"; checked: window.opts.capture_system; onToggled: backend.setOption("capture_system", checked); tip: "Записывать звук компьютера — голоса собеседников из Zoom, Телемоста, Teams" }
-                        ChipToggle { text: "Без эха"; iconName: "echo"; checked: window.opts.echo_filter; onToggled: backend.setOption("echo_filter", checked); tip: "Убирать из микрофона звук колонок, чтобы собеседники не попадали в «Я». В наушниках можно выключить" }
-                        ChipToggle { text: "Голоса"; iconName: "people"; checked: window.opts.split_speakers; onToggled: backend.setOption("split_speakers", checked); tip: "Различать собеседников по голосу: «Собеседник 1», «Собеседник 2»…" }
-                        ChipToggle { text: "Перевод"; iconName: "translate"; checked: window.opts.translate_enabled; onToggled: backend.setOption("translate_enabled", checked); tip: "Живой перевод реплик с русского на английский второй строкой в ленте. Модель скачивается в настройках" }
+                        // чипы-источники действуют до записи; «Экран» (M1 шаг 6, FR-13) — ещё и во время неё:
+                        // выключить видео можно сразу (AC-13.2), включить — со следующей записи
+                        ChipToggle { enabled: window.idle; text: "Микрофон"; iconName: "mic"; checked: window.opts.capture_mic; onToggled: backend.setOption("capture_mic", checked); tip: "Записывать ваш микрофон — реплики «Я»" }
+                        ChipToggle { enabled: window.idle; text: "Звук компьютера"; iconName: "speaker"; checked: window.opts.capture_system; onToggled: backend.setOption("capture_system", checked); tip: "Записывать звук компьютера — голоса собеседников из Zoom, Телемоста, Teams" }
+                        ChipToggle { enabled: window.idle; text: "Без эха"; iconName: "echo"; checked: window.opts.echo_filter; onToggled: backend.setOption("echo_filter", checked); tip: "Убирать из микрофона звук колонок, чтобы собеседники не попадали в «Я». В наушниках можно выключить" }
+                        ChipToggle { enabled: window.idle; text: "Голоса"; iconName: "people"; checked: window.opts.split_speakers; onToggled: backend.setOption("split_speakers", checked); tip: "Различать собеседников по голосу: «Собеседник 1», «Собеседник 2»…" }
+                        ChipToggle { enabled: window.idle; text: "Перевод"; iconName: "translate"; checked: window.opts.translate_enabled; onToggled: backend.setOption("translate_enabled", checked); tip: "Живой перевод реплик с русского на английский второй строкой в ленте. Модель скачивается в настройках" }
+                        ChipToggle { enabled: window.idle || window.live; text: "Экран"; iconName: "window"; checked: window.opts.record_screen; onToggled: backend.setOption("record_screen", checked); tip: "Писать экран в видео рядом с расшифровкой. Во время записи выключение остановит видео сразу, включение подействует со следующей записи" }
                     }
 
                     Item { Layout.fillHeight: true }

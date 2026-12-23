@@ -680,6 +680,20 @@ class Session:
         self._recorder = recorder
         self._screen_hub.attach(recorder)  # с этого момента отводы захвата несут звук в видео
 
+    def set_screen_enabled(self, enabled: object) -> None:
+        """Переключение записи экрана на лету (M1 шаг 6, AC-13.2; решает OQ-1).
+
+        Выключение немедленно и штатно завершает видео (файл + sidecar), запись звука и текста
+        продолжаются. Включение в этой же записи ничего не запускает — подействует со следующей.
+        """
+        if enabled is not False or self._recorder is None:
+            return
+        self._finish_screen()  # тот же штатный путь, что остановка записи: файл не теряем
+        if self.video_info is not None:
+            self._notify("Запись экрана остановлена: видео сохранено рядом с транскриптом")
+        else:  # _finish_screen уже записал причину в журнал; врём не больше, чем случилось
+            self._notify("Запись экрана остановлена")
+
     def _finish_screen(self) -> None:
         """Останавливает рекордер и кладёт рядом с транскриптом .video.json; сбой — только в журнал."""
         self._screen_hub.detach()
