@@ -432,3 +432,58 @@ def test_session_pending_translation_ids_track_queue(tmp_path):
     translator.gate.set()
     assert _wait_for(lambda: session.pending_translation_ids() == set())
     session.stop()
+
+
+def test_session_finalizes_video_when_recorder_stops_it_for_disk(tmp_path, monkeypatch):
+    # M1 шаг 7 (AC-9.2): рекордер сам остановился из-за места — сессия штатно завершает видео,
+    # звук и транскрипт продолжаются; диалог человека пробрасывается в рекордер как есть
+    from types import SimpleNamespace
+
+    import govorilka.session as session_module
+    from govorilka.screenrec import RecordingInfo
+    from govorilka.session import Session
+
+    seen = {}
+
+    class AutoStopRecorder:
+        def __init__(self, source, path, **kwargs):
+            self.path = path
+            self.kwargs = kwargs
+            seen["kwargs"] = kwargs
+
+        def start(self):
+            self.kwargs["on_disk_stop"]()  # как рекордер из своего потока после финализации
+
+        def stop(self):
+            return RecordingInfo(path=self.path, width=32, height=24, fps=30.0, frames_written=3,
+                                 frames_dropped=0, started_at=0.0)
+
+        def set_paused(self, paused):
+            pass
+
+    monkeypatch.setattr(session_module, "ScreenRecorder", AutoStopRecorder)
+
+    def make(dialog):
+        notices = []
+        settings = SimpleNamespace(capture_mic=True, capture_system=False, participant_names=(),
+                                   transcripts_path=tmp_path, echo_filter=False, record_screen=True)
+        session = Session(settings, object(), "тест", lambda e: None, lambda *a: None,
+                          on_notice=notices.append, screen_source=object(), disk_low_dialog=dialog)
+        return session, notices
+
+    session, notices = make(None)
+    session._start_screen()
+    assert session._recorder is None  # видео уже завершено, рекордер не висит
+    assert session.video_info is not None and session.video_info.frames_written == 3
+    assert any("мест" in text for text in notices)
+    assert seen["kwargs"]["on_disk_low"] is not None  # обёртка диалога всегда передаётся
+
+    session, _ = make(lambda free: True)
+    session._start_screen()
+    assert seen["kwargs"]["on_disk_low"](0) is True  # человек освободил место — пишем дальше
+    session._finish_screen()
+
+    session, _ = make(lambda free: "да")  # мусорный ответ — не «продолжить»
+    session._start_screen()
+    assert seen["kwargs"]["on_disk_low"](0) is False
+    session._finish_screen()

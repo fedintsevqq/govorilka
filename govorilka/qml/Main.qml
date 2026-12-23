@@ -742,6 +742,52 @@ ApplicationWindow {
         function onMeetingProposal(dateText, timeText, title) { eventSheet.askProposal(dateText, timeText, title) }
     }
     SpeechSheet { id: speechSheet }
+    // M1 шаг 7 (FR-9): рекордер экрана ждёт ответа — окно на экране, значит, диалог можно показать
+    Popup {
+        id: diskLowDialog
+        objectName: "diskLowDialog"
+        modal: true
+        anchors.centerIn: Overlay.overlay
+        width: 430
+        padding: 20
+        background: Rectangle { radius: 18; color: Theme.coreRaised; border.color: Theme.shellLine }
+        contentItem: ColumnLayout {
+            spacing: 12
+            Text {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: "На диске почти не осталось места"
+                font.pixelSize: 16
+                font.weight: Font.DemiBold
+                color: Theme.text
+            }
+            Text {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: "Свободно около " + backend.diskLowFreeMb + " МБ. Освободите место и продолжите запись видео — или остановите видео: звук и транскрипт будут записываться дальше."
+                font.pixelSize: 13
+                color: Theme.textSecondary
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+                Item { Layout.fillWidth: true }
+                PillButton {
+                    text: "Остановить видео"
+                    variant: "danger"
+                    implicitHeight: 38
+                    onClicked: { backend.answerDiskLow(false); diskLowDialog.close() }
+                }
+                PillButton {
+                    text: "Продолжить"
+                    variant: "primary"
+                    implicitHeight: 38
+                    onClicked: { backend.answerDiskLow(true); diskLowDialog.close() }
+                }
+            }
+        }
+        onClosed: backend.answerDiskLow(false)  // закрыли не кнопкой — безопаснее остановить видео
+    }
     ScreenPicker {
         id: screenPicker
         onChosen: (index, remember) => { backend.chooseScreen(index, remember); backend.toggleRecording(titleField.text) }
@@ -787,6 +833,7 @@ ApplicationWindow {
         function onSettingsRequested() { window.showWindow(); settingsWindow.open() }
         function onFeaturesRequested(mode) { window.showWindow(); featureGuide.show(mode) }
         function onTourRequested() { window.showWindow(); tour.begin() }
+        function onDiskLowAsked(mb) { diskLowDialog.open() }  // M1 шаг 7 (FR-9): рекордер ждёт ответа
     }
 
     // на Mac эти сочетания — в строке меню (⌘, настройки, ⌘⇧M отметка, ⌘W спрятать окно): то же сочетание здесь

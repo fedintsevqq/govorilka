@@ -107,7 +107,19 @@ CHOICES = {
     "ai_open_in": ("auto", "browser"),
     "assistant_source": ("local", "api"),
     "record_resolution": ("native", "1080", "720"),  # потолок разрешения видео (M1 шаг 2)
+    "record_keep_days": (0, 30, 90, 365),  # срок хранения видео в днях; 0 — никогда не удалять (M1 шаг 7)
 }
+
+
+def sanitize_keep_days(value: object) -> int:
+    """Срок хранения видео мусором — год по умолчанию (M1 шаг 7, AC-8.1); валидны только 0/30/90/365."""
+    if isinstance(value, bool):
+        return 365
+    try:
+        days = int(value)  # type: ignore[call-overload]  # намеренно: мусор отсекается исключением ниже
+    except (TypeError, ValueError, OverflowError):
+        return 365
+    return days if days in (0, 30, 90, 365) else 365
 
 
 @dataclass(frozen=True)
@@ -127,6 +139,8 @@ class Settings:
     record_fps: int = 30  # частота кадров видео: 5/15/30; мусор отсекается при загрузке, дальше — sanitize_fps
     record_resolution: str = "native"  # native/1080/720: потолок разрешения видео (M1 шаг 2)
     record_screen_always_main: bool = False  # пикер не показываем: всегда главный экран (M1 шаг 4, AC-1.4)
+    record_keep_days: int = 365  # видео старше этого срока автоудаляется при запуске/старте записи (M1 шаг 7)
+    video_cleanup_on: str = ""  # день последней автоочистки видео (ISO): не чаще раза в сутки (AC-8.2)
     translate_enabled: bool = False  # живой перевод реплик RU→EN второй строкой в ленте (LT-1)
     split_speakers: bool = True  # различать собеседников по голосу: «Собеседник 1», «Собеседник 2»
     participants: str = ""  # имена участников созвона через запятую: реплики подписываются сразу

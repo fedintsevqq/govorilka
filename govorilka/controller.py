@@ -43,7 +43,7 @@ from govorilka.pipeline import TextEvent
 from govorilka.refine import refine_transcript, remember_names
 from govorilka.recognizer import RecognizerError
 from govorilka.session import Session
-from govorilka.transcript import Transcript, Utterance, organize_transcripts, write_atomic
+from govorilka.transcript import Transcript, Utterance, organize_transcripts, prune_old_videos, write_atomic
 from govorilka.voices import VoiceBook
 
 log = logging.getLogger(__name__)
@@ -99,6 +99,8 @@ class Listener:
     def on_dictation(self, phase: str) -> None: ...  # "loading" / "listening" / "recognizing" / "" — диктовка закончилась
     def on_dictation_text(self, text: str) -> None: ...  # распознанный текст: окно вставит его у курсора
     def on_assistant(self, kind: str, text: str) -> None: ...  # подсказки: ready / question / answer / done / error / status / off
+    def on_disk_low(self, free_bytes: int) -> bool:  # M1 шаг 7 (FR-9): True — человек освободил место, пишем дальше
+        return False  # диалог показывать некому: видео остановится само (AC-9.2)
 
 
 @dataclass
@@ -178,9 +180,22 @@ class Controller:
         pending, self._screen_source_pending = self._screen_source_pending, _SCREEN_UNSET
         return None if pending is _SCREEN_UNSET else pending
 
+    def _disk_low_dialog(self, free_bytes: object) -> bool:
+        """Диалог «мало места» для рекордера экрана (M1 шаг 7, AC-9.1): слушатель решает синхронно.
+
+        Только явное True слушателя значит «место освободили, продолжаем»; всё остальное —
+        остановить видео (звук и транскрипт продолжаются в любом случае).
+        """
+        try:
+            return self.listener.on_disk_low(int(free_bytes)) is True  # type: ignore[arg-type]
+        except Exception:  # noqa: BLE001 — диалог не состоялся: видео остановится само
+            log.exception("Диалог о месте на диске не состоялся")
+            return False
+
     def start(self) -> None:
         self.hotkeys.start()
         self._schedule_update_check(AUTO_CHECK_DELAY_S)
+        self._maybe_cleanup_videos()  # M1 шаг 7: автоудаление устаревшего видео — в фоне, не чаще раза в сутки
         if not self.settings.folders_migrated:  # M1 шаг 3: первый запуск — раскладываем старое по папкам в фоне
             threading.Thread(target=self._migrate_folders_once, name="folders-migration", daemon=True).start()
 
@@ -199,6 +214,35 @@ class Controller:
             log.info("Разложил по папкам созвонов %d старых записей", moved)
         self.settings = replace(self.settings, folders_migrated=True)
         save_settings(self.settings)
+
+    def _maybe_cleanup_videos(self) -> None:
+        """Автоудаление видео старше срока (M1 шаг 7, FR-8): при запуске и старте записи, не чаще раза в сутки.
+
+        День последней проверки хранится в настройках; сама чистка — отдельный поток: окно не ждёт,
+        а сбой — только журнал (видео человек удалит руками, транскрипт чистка не трогает никогда).
+        """
+        from govorilka.config import sanitize_keep_days
+
+        days = sanitize_keep_days(getattr(self.settings, "record_keep_days", 365))
+        if days <= 0:
+            return  # «никогда»: чистки нет, и день не отмечаем — срок включат позже
+        from datetime import datetime
+
+        today = datetime.now().date().isoformat()
+        if getattr(self.settings, "video_cleanup_on", "") == today:
+            return
+        self.settings = replace(self.settings, video_cleanup_on=today)
+        save_settings(self.settings)
+        threading.Thread(target=self._cleanup_videos, args=(days,), name="video-cleanup", daemon=True).start()
+
+    def _cleanup_videos(self, days: int) -> None:
+        try:
+            removed = prune_old_videos(self.settings.transcripts_path, days)
+        except Exception:  # noqa: BLE001 — чистка не должна ронять запуск приложения
+            log.exception("Не почистил устаревшее видео")
+            return
+        if removed:
+            log.info("Удалил устаревшее видео: %d записей (транскрипты остались)", removed)
 
     # ---------- обновления ----------
 
@@ -432,6 +476,7 @@ class Controller:
             self.listener.on_status(reason)
             return False
         self._set_state(AppState.STARTING)
+        self._maybe_cleanup_videos()  # M1 шаг 7: на старте записи тоже проверяем срок видео (фоном)
         threading.Thread(target=self._start_worker, args=(title,), name="start-recording", daemon=True).start()
         return True
 
@@ -455,6 +500,7 @@ class Controller:
                 on_level=self.listener.on_level,
                 on_notice=self.listener.on_status,
                 screen_source=self._take_screen_source(),
+                disk_low_dialog=self._disk_low_dialog,
             )
             session.start()
         except PermissionDeniedError as exc:

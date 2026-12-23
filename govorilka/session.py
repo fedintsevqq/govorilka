@@ -125,6 +125,7 @@ class Session:
         on_level: LevelCallback,
         on_notice: Callable[[str], None] = lambda _: None,
         screen_source: object = None,  # источник кадров для записи экрана; None — Qt-источник при старте
+        disk_low_dialog: object = None,  # диалог «мало места» (M1 шаг 7, FR-9): True — пишем дальше; None — нет диалога
         translator: object = None,  # движок живого перевода (LT-1); None — локальная модель при первом переводе
         on_translation: Callable[[Utterance], None] = lambda _: None,  # реплика получила перевод: обновить ленту
     ) -> None:
@@ -153,6 +154,7 @@ class Session:
         self._started = True  # False — запуск не удался, и сохранять нечего
         self._canceller: EchoCanceller | None = None
         self._screen_source = screen_source
+        self._disk_low_dialog = disk_low_dialog if callable(disk_low_dialog) else None
         self._screen_hub = _ScreenAudioHub()
         self._recorder: ScreenRecorder | None = None
         self.video_info: RecordingInfo | None = None  # итог записи экрана после остановки; None — экрана не было
@@ -662,23 +664,59 @@ class Session:
                 log.exception("Не выбрал источник записи экрана")
                 self._notify("Запись экрана не началась")
                 return
+        dialog = self._disk_low_dialog
+
+        def ask_disk_low(free_bytes: int) -> bool:
+            # M1 шаг 7 (FR-9): диалог человека; без него или мусором — не продолжать
+            if dialog is None:
+                return False
+            try:
+                return dialog(free_bytes) is True
+            except Exception:  # noqa: BLE001 — диалог упал: рекордер остановит видео сам
+                log.exception("Диалог о месте на диске не состоялся")
+                return False
+
+        recorder: ScreenRecorder | None = None
         try:
             recorder = ScreenRecorder(
                 source, video_path_for(self.path), session_t0=self._t0, fps=fps, resolution=resolution,
                 with_audio=bool(getattr(self._settings, "capture_mic", False)
                                 or getattr(self._settings, "capture_system", False)),
-                audio_rate=SAMPLE_RATE,
+                audio_rate=SAMPLE_RATE, on_disk_low=ask_disk_low, on_disk_stop=self._on_video_disk_stop,
             )
+            # рекордер может сам остановиться из-за места ещё до конца start(): он зовёт колбэк
+            # из своего потока, поэтому себя мы публикуем раньше и хаб вешаем только на живого
+            self._recorder = recorder
             recorder.start()
         except ScreenError as exc:
+            if self._recorder is recorder:
+                self._recorder = None
             self._notify(f"Запись экрана не началась: {exc}")
             return
         except Exception:  # noqa: BLE001 — экран не должен ронять запись разговора
+            if self._recorder is recorder:
+                self._recorder = None
             log.exception("Запись экрана не началась")
             self._notify("Запись экрана не началась")
             return
-        self._recorder = recorder
-        self._screen_hub.attach(recorder)  # с этого момента отводы захвата несут звук в видео
+        if self._recorder is recorder:  # не успели остановить из-за диска — звук в видео не несём
+            self._screen_hub.attach(recorder)  # с этого момента отводы захвата несут звук в видео
+
+    def _on_video_disk_stop(self) -> None:
+        """Рекордер сам завершил видео из-за места на диске (M1 шаг 7, AC-9.2).
+
+        Зовётся из потока рекордера уже после финализации файла: штатно кладём итог рядом
+        с транскриптом (повторный stop() рекордера отдаёт тот же итог), звук и текст идут дальше.
+        """
+        if self._recorder is None:
+            self._notify("Видео остановлено: закончилось место на диске. Звук и транскрипт продолжаются")
+            return
+        self._finish_screen()
+        if self.video_info is not None:
+            self._notify("Видео остановлено: закончилось место на диске. Видео сохранено рядом "
+                         "с транскриптом, звук и транскрипт продолжаются")
+        else:
+            self._notify("Видео остановлено: закончилось место на диске. Звук и транскрипт продолжаются")
 
     def set_screen_enabled(self, enabled: object) -> None:
         """Переключение записи экрана на лету (M1 шаг 6, AC-13.2; решает OQ-1).

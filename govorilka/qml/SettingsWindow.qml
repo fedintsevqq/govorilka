@@ -80,6 +80,7 @@ Window {
         actionBox.currentIndex = draft.hotkey_action === "record" ? 1 : 0
         recordFpsBox.currentIndex = Math.max(0, [5, 15, 30].indexOf(draft.record_fps))
         recordResBox.currentIndex = Math.max(0, ["native", "1080", "720"].indexOf(draft.record_resolution || "native"))
+        recordKeepBox.currentIndex = Math.max(0, [0, 30, 90, 365].indexOf(draft.record_keep_days ?? 365))
         glossaryList.reload()
         show()
         raise()
@@ -555,6 +556,19 @@ Window {
                     visible: win.draft.record_screen === true
                     model: ["Родное разрешение экрана", "Не выше 1080p", "Не выше 720p — слабым компьютерам"]
                     onActivated: win.setValue("record_resolution", ["native", "1080", "720"][currentIndex])
+                }
+                Label { text: "Видео хранить"; visible: win.draft.record_screen === true }
+                ComboField {
+                    id: recordKeepBox
+                    visible: win.draft.record_screen === true
+                    model: ["Всегда — видео не удаляется", "30 дней", "90 дней", "365 дней (год)"]
+                    onActivated: win.setValue("record_keep_days", [0, 30, 90, 365][currentIndex])
+                }
+                Label {
+                    visible: win.draft.record_screen === true
+                    text: "Видео старше срока Говорилка удаляет сама при запуске и при старте записи. Транскрипты не трогаются."
+                    font.pixelSize: 12
+                    color: Theme.textTertiary
                 }
                 RowLayout {   // M1 шаг 4 (AC-1.4): запоминание «всегда главный» сбрасывается здесь же
                     Layout.fillWidth: true
@@ -1199,7 +1213,7 @@ Window {
     // Esc в открытом списке закрывает только список, а не всё окно
     Shortcut {
         sequences: ["Escape"]
-        enabled: !actionBox.popup.visible && !apiBox.popup.visible && !themeBox.popup.visible && !aiBox.popup.visible && !unloadBox.popup.visible && !customType.popup.visible && !recordFpsBox.popup.visible && !recordResBox.popup.visible
+        enabled: !actionBox.popup.visible && !apiBox.popup.visible && !themeBox.popup.visible && !aiBox.popup.visible && !unloadBox.popup.visible && !customType.popup.visible && !recordFpsBox.popup.visible && !recordResBox.popup.visible && !recordKeepBox.popup.visible
         onActivated: win.close()
     }
 }

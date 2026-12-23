@@ -497,3 +497,46 @@ def test_add_returns_stored_utterance():
     stored = t.add(Utterance("Я", 1.0, "бюджет принят", 2.0, "mic"))
     assert stored is not None and stored == t.utterances[0]
     assert t.add("мусор") is None  # мусор вместо реплики — по-прежнему тихий пропуск
+
+
+def test_prune_old_videos_removes_only_expired_ours(tmp_path):
+    # M1 шаг 7 (FR-8/AC-8.1): старше срока — mp4 и sidecar удалены, транскрипт остаётся; чужие не трогаем
+    from datetime import date
+
+    from govorilka.transcript import prune_old_videos
+
+    today = date(2026, 12, 19)
+    old_folder = tmp_path / "2025-01-01_10-00"
+    old_folder.mkdir()
+    (old_folder / "2025-01-01_10-00.mp4").write_bytes(b"video")
+    (old_folder / "2025-01-01_10-00.video.json").write_text("{}", encoding="utf-8")
+    (old_folder / "2025-01-01_10-00.md").write_text("# Старый", encoding="utf-8")
+    fresh_folder = tmp_path / "2026-12-01_10-00"
+    fresh_folder.mkdir()
+    (fresh_folder / "2026-12-01_10-00.mp4").write_bytes(b"video")
+    (fresh_folder / "2026-12-01_10-00.video.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "2025-01-01_10-00.mp4").write_bytes(b"video")  # старый плоский формат — тоже наш
+    (tmp_path / "чужой.mp4").write_bytes(b"video")  # не наш корень — не трогаем
+    (tmp_path / "2025-02-30_10-00.mp4").write_bytes(b"video")  # битая дата — не трогаем и не падаем
+
+    removed = prune_old_videos(tmp_path, 365, today=today)
+    assert removed == 2
+    assert not (old_folder / "2025-01-01_10-00.mp4").exists()
+    assert not (old_folder / "2025-01-01_10-00.video.json").exists()
+    assert (old_folder / "2025-01-01_10-00.md").exists()  # транскрипт остаётся всегда
+    assert (fresh_folder / "2026-12-01_10-00.mp4").exists()
+    assert (tmp_path / "чужой.mp4").exists()
+    assert (tmp_path / "2025-02-30_10-00.mp4").exists()
+
+
+def test_prune_old_videos_never_and_garbage_keep_days(tmp_path):
+    # «никогда» (0) отключает чистку; мусорный срок — умолчание 365 дней
+    from datetime import date
+
+    from govorilka.transcript import prune_old_videos
+
+    (tmp_path / "2025-01-01_10-00.mp4").write_bytes(b"video")
+    assert prune_old_videos(tmp_path, 0, today=date(2026, 12, 19)) == 0
+    assert (tmp_path / "2025-01-01_10-00.mp4").exists()
+    assert prune_old_videos(tmp_path, "мусор", today=date(2026, 12, 19)) == 1
+    assert not (tmp_path / "2025-01-01_10-00.mp4").exists()

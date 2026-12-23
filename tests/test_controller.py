@@ -18,6 +18,11 @@ from govorilka.transcript import Transcript
 class Recorder(Listener):
     def __init__(self):
         self.states, self.errors, self.statuses, self.finished, self.permissions = [], [], [], [], []
+        self.disk_answers, self.disk_frees = [False], []
+
+    def on_disk_low(self, free_bytes):
+        self.disk_frees.append(free_bytes)
+        return self.disk_answers.pop(0) if self.disk_answers else False
 
     def on_state(self, state):
         self.states.append(state)
@@ -54,8 +59,10 @@ class FakeSession:
     fail_with: Exception | None = None
     gate = threading.Event()  # пока не открыт, запись «ещё стартует»
 
-    def __init__(self, settings, engines, title, on_text, on_level, on_notice, on_translation=None, screen_source=None):
+    def __init__(self, settings, engines, title, on_text, on_level, on_notice, on_translation=None,
+                 screen_source=None, disk_low_dialog=None):
         self.screen_source = screen_source
+        self.disk_low_dialog = disk_low_dialog
         self.transcript = Transcript(datetime(2026, 1, 1), title)
         self.path = Path(settings.transcripts_dir) / "call.md"
         self.paused = False
@@ -670,3 +677,61 @@ def test_screen_toggle_applies_live_only_when_changed_during_recording(app):
     c.update_settings(replace(c.settings, record_screen=True))
     c.update_settings(replace(c.settings, record_screen=False))
     assert session.screen_calls == [True, False]
+
+
+def _old_video(tmp_path):
+    folder = tmp_path / "2025-01-01_10-00"
+    folder.mkdir(exist_ok=True)
+    (folder / "2025-01-01_10-00.mp4").write_bytes(b"video")
+    (folder / "2025-01-01_10-00.md").write_text("# Старый", encoding="utf-8")
+    return folder
+
+
+def test_video_cleanup_at_app_start_once_a_day(app, tmp_path, monkeypatch):
+    # M1 шаг 7 (FR-8/AC-8.2): при запуске видео старше срока удаляется один раз в сутки, транскрипт остаётся
+    c, _events = app
+    folder = _old_video(tmp_path)
+    calls = []
+    real_prune = controller_module.prune_old_videos
+
+    def spy(root, days):
+        calls.append(days)
+        return real_prune(root, days)
+
+    monkeypatch.setattr(controller_module, "prune_old_videos", spy)
+    c.start()
+    assert wait_for(lambda: not (folder / "2025-01-01_10-00.mp4").exists())
+    assert (folder / "2025-01-01_10-00.md").exists()
+    assert c.start_recording("Планёрка")
+    assert wait_for(lambda: c.state == AppState.RECORDING)
+    assert len(calls) == 1  # в тот же день повторно не чистим
+    c.stop_recording()
+    assert wait_for(lambda: c.state == AppState.IDLE)
+
+
+def test_video_cleanup_at_recording_start_and_never_setting(app, tmp_path):
+    # проверка срабатывает и при старте записи; «никогда» (0 дней) чистку отключает полностью
+    from dataclasses import replace
+
+    c, _events = app
+    folder = _old_video(tmp_path)
+    c.update_settings(replace(c.settings, record_keep_days=0))
+    c.start()
+    time.sleep(0.2)
+    assert (folder / "2025-01-01_10-00.mp4").exists()
+    c.update_settings(replace(c.settings, record_keep_days=365, video_cleanup_on=""))
+    assert c.start_recording("Планёрка")
+    assert wait_for(lambda: not (folder / "2025-01-01_10-00.mp4").exists())
+    assert wait_for(lambda: c.state == AppState.RECORDING)
+    c.stop_recording()
+    assert wait_for(lambda: c.state == AppState.IDLE)
+
+
+def test_disk_low_dialog_goes_to_listener_and_garbage_means_stop(app):
+    # M1 шаг 7 (AC-9.1/9.2): свободное место пробрасывается слушателю; только явное True — «продолжить»
+    c, events = app
+    events.disk_answers = [True, False, "да"]
+    assert c._disk_low_dialog(123) is True
+    assert c._disk_low_dialog(456) is False
+    assert c._disk_low_dialog(789) is False
+    assert events.disk_frees == [123, 456, 789]

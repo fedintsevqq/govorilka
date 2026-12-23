@@ -310,6 +310,7 @@ class Backend(QObject):
     capturedDictationHotkey = Signal(str, str, str)  # noqa: N815 — строка для настроек, подпись, предупреждение
     _finished_in = Signal(object, str)
     _ai_in = Signal(object)
+    _disk_ask_in = Signal(int)  # M1 шаг 7: рекордер просит диалог о месте — переносим в поток окна
 
     # ---------- для QML ----------
     stateChanged = Signal()  # noqa: N815
@@ -331,6 +332,8 @@ class Backend(QObject):
     practiced = Signal(str)  # действие кругового меню, выбранное на тренировке в инструкции
     hiddenToTray = Signal()  # noqa: N815 — окно закрыли крестиком, приложение осталось в трее
     quitRequested = Signal()  # noqa: N815
+    diskLowAsked = Signal(int)  # noqa: N815 — M1 шаг 7: свободно мегабайт, окно показывает диалог о месте
+    diskLowChanged = Signal()  # noqa: N815
 
     def __init__(self, controller_factory=None, parent: QObject | None = None) -> None:  # noqa: ANN001
         super().__init__(parent)
@@ -396,6 +399,12 @@ class Backend(QObject):
         self._install_error = ""
         self._reminder_fired = ""  # слот напоминания, о котором уже напомнили: «2026-12-21 10:00»
         self._window_hidden = False  # окно спрятано в трей: плашки в нём никто не видит
+        self._gui_thread = threading.current_thread()  # диалог о месте отвечает только поток окна
+        self._disk_answer = threading.Event()  # ответ человека рекордеру ждёт здесь (M1 шаг 7, FR-9)
+        self._disk_result = False
+        self._disk_asking = False
+        self._disk_free_mb = 0
+        self._disk_ask_in.connect(self._on_disk_ask)
         self._capture_protected: set[int] = set()  # свои окна, спрятанные из собственной записи экрана (FR-3)
         self._calendar = CalendarStore(DATA_DIR / "calendar.json")
         self._meeting_proposed = ""  # какую встречу уже предлагали: «24.12.2026 15:00»
@@ -495,9 +504,55 @@ class Backend(QObject):
         self._refresh_feeds()  # чужие календари по ссылке — сразу, не дожидаясь часового таймера
 
     def shutdown(self) -> None:
+        self.answerDiskLow(False)  # ждущий диалог о месте рекордер не должен висеть при выходе
         self._summary_cancel.set()  # итоги и загрузки моделей прерываются, а не держат программу
         self._llm_cancel.set()
         self.controller.shutdown()
+
+    # ---------- диалог «мало места на диске» для записи видео (M1 шаг 7, FR-9) ----------
+
+    def _ask_disk_low(self, free_bytes: int) -> bool:
+        """Спрашиваем человека и ждём ответ не в потоке окна (QML ответит из него же).
+
+        Окно в трее, выход приложения или вызов из самого потока окна — диалог показать
+        нельзя: видео останавливается само (AC-9.2). Ответа нет пять минут — тоже стоп:
+        писать в кончающийся диск дольше нечестно.
+        """
+        if self._quitting or self._window_hidden or threading.current_thread() is self._gui_thread:
+            return False
+        self._disk_result = False
+        self._disk_answer.clear()
+        self._disk_asking = True
+        self._disk_free_mb = max(0, int(free_bytes) // (1024 * 1024))
+        self.diskLowChanged.emit()
+        self._disk_ask_in.emit(int(free_bytes))
+        try:
+            self._disk_answer.wait(timeout=300)
+        finally:
+            self._disk_asking = False
+        return self._disk_result is True
+
+    def _on_disk_ask(self, _free_bytes: int) -> None:
+        """Поток окна: окно спрятали, пока сигнал шёл, — отвечаем «стоп», иначе диалог покажет QML."""
+        if self._quitting or self._window_hidden:
+            self.answerDiskLow(False)
+            return
+        self.diskLowAsked.emit(self._disk_free_mb)
+
+    @Slot(bool)
+    def answerDiskLow(self, keep_going: bool) -> None:  # noqa: N802 — имя зовёт QML
+        """Ответ человека из диалога: True — место освободили, видео пишется дальше.
+
+        Первый ответ побеждает: закрытие попапа после кнопки не должно его перезаписать.
+        """
+        if not self._disk_answer.is_set():
+            self._disk_result = keep_going is True
+        self._disk_answer.set()
+
+    def _get_disk_low_free_mb(self) -> int:
+        return self._disk_free_mb
+
+    diskLowFreeMb = Property(int, _get_disk_low_free_mb, notify=diskLowChanged)  # noqa: N815
 
     # ---------- свойства ----------
 
@@ -2796,6 +2851,13 @@ class _Relay(Listener):
 
     def on_finished(self, path: Path | None, message: str) -> None:
         self._b._finished_in.emit(path, message)
+
+    def on_disk_low(self, free_bytes: int) -> bool:
+        # M1 шаг 7: рекордер ждёт в своём потоке, окно отвечает через _disk_ask_in/answerDiskLow
+        try:
+            return self._b._ask_disk_low(free_bytes)
+        except Exception:  # noqa: BLE001 — диалог не состоялся: рекордер остановит видео сам
+            return False
 
 
 def _repeating(parent: QObject, interval: int, slot) -> QTimer:  # noqa: ANN001

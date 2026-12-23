@@ -2595,3 +2595,25 @@ def test_screen_picker_logic(backend, monkeypatch):
     assert protected_calls == [(4242, True)]
     b._own_windows_protected(False)
     assert protected_calls == [(4242, True), (4242, False)] and b._capture_protected == set()
+
+
+def test_disk_low_dialog_stops_video_when_window_hidden(backend):
+    # M1 шаг 7 (AC-9.2): окно в трее — диалог показать некому, видео останавливается само
+    import threading
+
+    backend._window_hidden = True
+    assert backend._listener.on_disk_low(10**6) is False
+    backend._window_hidden = False
+    results = []
+    worker = threading.Thread(target=lambda: results.append(backend._listener.on_disk_low(50 * 1024 * 1024)))
+    worker.start()
+    import time
+
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline and not backend._disk_asking:
+        time.sleep(0.01)
+    assert backend._disk_asking
+    assert backend.diskLowFreeMb == 50
+    backend.answerDiskLow(True)  # человек освободил место и нажал «Продолжить»
+    worker.join(timeout=2)
+    assert results == [True]

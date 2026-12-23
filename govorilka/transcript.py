@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import logging
 import math
@@ -12,7 +13,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import date, datetime
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -511,6 +512,65 @@ def organize_transcripts(directory: object) -> int:
         if _move_into_folder(root, folder, stem):
             moved += 1
     return moved
+
+
+def prune_old_videos(directory: object, keep_days: object, today: date | None = None) -> int:
+    """Автоудаление видео старше срока хранения (M1 шаг 7, FR-8): mp4 и его .video.json; транскрипт остаётся.
+
+    Срок — 0 (никогда), 30, 90 или 365 дней; мусором — 365. Трогаем только свои mp4 (плоские у корня
+    и в папках созвонов с тем же именем); чужие и битые имена пропускаем, сбой одного файла не роняет
+    остальные. Возвращает, сколько видео удалено.
+    """
+    if isinstance(keep_days, bool):
+        days = 365
+    else:
+        try:
+            days = int(keep_days)  # type: ignore[call-overload]
+        except (TypeError, ValueError, OverflowError):
+            days = 365
+    if days == 0:
+        return 0
+    if days not in (30, 90, 365):
+        days = 365
+    try:
+        root = Path(directory)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return 0
+    if not root.is_dir():
+        return 0
+    today = today if isinstance(today, date) else date.today()
+    removed = 0
+    try:
+        videos = sorted(root.rglob("*.mp4"))
+    except OSError:
+        log.exception("Не прочитал папку записей для очистки видео")
+        return 0
+    for video in videos:
+        if video.name.endswith(".part.mp4"):
+            continue  # недописанный файл — забота crash-recovery (M1 шаг 9), не очистки
+        parent = video.parent
+        if parent != root and not (parent.name == video.stem and parent.parent == root):
+            continue  # не плоский и не в своей папке созвона — чужое дерево
+        if not _is_our_stem(video.stem):
+            continue
+        match = _STEM_DATE_RE.search(video.stem)
+        if match is None:
+            continue
+        try:
+            recorded = date(int(match.group(1)), int(match.group(2)), int(match.group(3)))
+        except ValueError:
+            continue  # дата в имени битая (например, 30 февраля) — не наш такой
+        if (today - recorded).days <= days:
+            continue
+        try:
+            video.unlink()
+        except OSError:
+            log.exception("Не удалил устаревшее видео %s", video)
+            continue
+        removed += 1
+        with contextlib.suppress(OSError):  # sidecar — спутник видео: нет и ладно
+            video.with_name(video.stem + ".video.json").unlink(missing_ok=True)
+    return removed
 
 
 def _disk_error_text(exc: OSError) -> str:

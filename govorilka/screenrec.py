@@ -23,8 +23,10 @@ import json
 import logging
 import math
 import queue
+import shutil
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -33,6 +35,8 @@ from typing import Protocol
 log = logging.getLogger(__name__)
 
 DEFAULT_FPS = 5  # кадров в секунду для записи экрана созвона: текст на экране — слайды, а не кино
+VIDEO_DISK_LOW_MIN = 200 * 1024 * 1024  # ниже этого места на диске видео нечестно продолжать (M1 шаг 7, FR-9)
+DISK_CHECK_S = 10.0  # как часто пробовать остаток места во время записи экрана
 
 
 class ScreenError(RuntimeError):
@@ -45,6 +49,28 @@ def _seconds_or(value: object, default: float = 0.0) -> float:
     except (OverflowError, TypeError, ValueError):
         return default
     return number if math.isfinite(number) else default
+
+
+def _disk_low_or(value: object) -> int:
+    """Порог остатка места мусором — VIDEO_DISK_LOW_MIN (M1 шаг 7, FR-9); bool и неположительное — тоже."""
+    if isinstance(value, bool):
+        return VIDEO_DISK_LOW_MIN
+    try:
+        number = int(float(value))  # type: ignore[arg-type]
+    except (OverflowError, TypeError, ValueError):
+        return VIDEO_DISK_LOW_MIN
+    return number if number > 0 else VIDEO_DISK_LOW_MIN
+
+
+def _check_interval_or(value: object) -> float:
+    """Интервал проверки места мусором — DISK_CHECK_S; не конечный и неположительный — тоже."""
+    number = _seconds_or(value, DISK_CHECK_S)
+    return number if number > 0 else DISK_CHECK_S
+
+
+def _default_free_space(folder: Path) -> int:
+    """Свободное место на диске папки видео; исключение пробника ловит вызывающий."""
+    return shutil.disk_usage(folder).free
 
 
 def _fps_or(value: object) -> int:
@@ -316,7 +342,11 @@ class ScreenRecorder:
 
     def __init__(self, source: object, target: Path, session_t0: float | None = None,
                  fps: float = DEFAULT_FPS, queue_size: int = 90,
-                 with_audio: bool = False, audio_rate: int = 16000, resolution: object = "native") -> None:
+                 with_audio: bool = False, audio_rate: int = 16000, resolution: object = "native",
+                 on_disk_low: Callable[[int], bool] | None = None,
+                 on_disk_stop: Callable[[], None] | None = None,
+                 free_space: Callable[[Path], object] | None = None,
+                 disk_check_s: float = DISK_CHECK_S, disk_low_bytes: int = VIDEO_DISK_LOW_MIN) -> None:
         if not callable(getattr(source, "start", None)) or not callable(getattr(source, "stop", None)):
             raise ScreenError("Не задан источник экрана для записи")
         try:
@@ -339,6 +369,13 @@ class ScreenRecorder:
         self._lock = threading.Lock()
         self._dropped = 0
         self._paused = False
+        # M1 шаг 7 (FR-9): watchdog места — ниже порога спрашиваем человека (on_disk_low),
+        # отказ/нет диалога — штатно завершаем видео и зовём on_disk_stop уже после финализации
+        self._on_disk_low = on_disk_low if callable(on_disk_low) else None
+        self._on_disk_stop = on_disk_stop if callable(on_disk_stop) else None
+        self._free_space = free_space if callable(free_space) else _default_free_space
+        self._disk_check_s = _check_interval_or(disk_check_s)
+        self._disk_low_bytes = _disk_low_or(disk_low_bytes)
 
     @property
     def started(self) -> bool:
@@ -405,7 +442,8 @@ class ScreenRecorder:
         except Exception:  # noqa: BLE001 — источник мог уже остановиться сам
             log.exception("Источник экрана не остановился чисто")
         self._stop.set()
-        self._thread.join(timeout=60)
+        if threading.current_thread() is not self._thread:  # колбэк о месте зовёт stop из нашего же потока
+            self._thread.join(timeout=60)
         if self._error is not None:
             raise ScreenError("Не получилось записать видео экрана") from self._error
         if self._info is None:
@@ -444,6 +482,29 @@ class ScreenRecorder:
         with self._lock:
             self._dropped += 1
 
+    def _disk_low_now(self) -> bool:
+        """Места ниже порога прямо сейчас (M1 шаг 7, AC-9.1)? Мусорный пробник — «не мешаем писать»."""
+        try:
+            free = self._free_space(self._target.parent)
+        except Exception:  # noqa: BLE001 — диск не узнали: честнее продолжать, чем ронять видео
+            log.exception("Не узнал свободное место на диске")
+            return False
+        if isinstance(free, bool):
+            return False
+        try:
+            free_bytes = int(free)  # type: ignore[arg-type]
+        except (OverflowError, TypeError, ValueError):
+            return False
+        if free_bytes != free_bytes or free_bytes >= self._disk_low_bytes:  # NaN и норма — мимо
+            return False
+        if self._on_disk_low is None:
+            return True  # диалога нет — видео останавливается само (AC-9.2)
+        try:
+            return self._on_disk_low(free_bytes) is not True  # «продолжить» — только явное True
+        except Exception:  # noqa: BLE001 — диалог упал: безопаснее остановить видео, чем писать в пустоту
+            log.exception("Диалог о месте на диске не состоялся")
+            return True
+
     def _encode_loop(self) -> None:
         import av
         import numpy as np
@@ -467,6 +528,8 @@ class ScreenRecorder:
         emit_pos = 0   # следующий сэмпл звука, которого ещё не видел кодер
         audio_sent = 0
         pending_audio: list[tuple] = []  # куски, пришедшие до известного нуля
+        disk_stop = False  # M1 шаг 7 (FR-9): место кончилось — завершаем файл штатно и зовём сессию
+        next_disk_check = time.monotonic() + self._disk_check_s
 
         def integrate(samples: object, taken_at: float) -> None:
             """Кусок в микс-буфер по абсолютной позиции: источники суммируются, дырки — тишина."""
@@ -527,6 +590,12 @@ class ScreenRecorder:
                 drain_audio()
                 if self._stop.is_set() and frame is None and self._queue.empty() and self._audio_queue.empty():
                     break
+                now = time.monotonic()
+                if not self._paused and now >= next_disk_check:  # на паузе видео и так не растёт
+                    next_disk_check = now + self._disk_check_s
+                    if self._disk_low_now():
+                        disk_stop = True
+                        break
                 if frame is None:
                     continue
                 if first_t is None:
@@ -597,3 +666,7 @@ class ScreenRecorder:
                 if container is not None:
                     container.close()
             temp.unlink(missing_ok=True)
+        if disk_stop and self._on_disk_stop is not None:
+            # файл уже завершён выше; сессия по колбэку положит sidecar и скажет человеку (AC-9.2)
+            with contextlib.suppress(Exception):
+                self._on_disk_stop()

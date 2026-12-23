@@ -372,3 +372,86 @@ def test_quality_helpers_sanitize_and_preset():
     assert auto_preset(16, 32.0) == (30, "native")
     assert auto_preset(None, None) == (30, "native")
     assert auto_preset("мусор", "x") == (30, "native")
+
+
+def _wait_recorder_info(recorder, timeout=5.0):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if recorder._info is not None:
+            return recorder._info
+        time.sleep(0.01)
+    return None
+
+
+def test_recorder_stops_video_cleanly_when_disk_low_and_user_says_stop(tmp_path):
+    # M1 шаг 7 (AC-9.1/9.2): ниже порога — вопрос человеку; «остановить» → валидный короткий mp4
+    source = ManualSource()
+    asked = []
+    started = time.monotonic()
+
+    def free_space(_path):
+        return 10**12 if time.monotonic() - started < 0.35 else 0  # место кончилось через треть секунды
+
+    def ask(free):
+        asked.append(free)
+        return False
+
+    recorder = ScreenRecorder(source, tmp_path / "low.mp4", session_t0=1000.0, fps=5,
+                              on_disk_low=ask, free_space=free_space, disk_check_s=0.05)
+    recorder.start()
+    for i in range(3):
+        source.push(solid_frame(taken_at=1000.0 + i * 0.25))
+    info = _wait_recorder_info(recorder)  # рекордер сам завершил файл — остановка записи уже не нужна диалогу
+    assert info is not None and info.frames_written >= 1
+    assert asked and asked[0] == 0
+    assert recorder.stop().frames_written == info.frames_written  # повторный stop — тот же итог
+    assert info.path.exists()
+    av = pytest.importorskip("av")
+    with av.open(str(info.path)) as container:
+        assert sum(1 for _ in container.decode(video=0)) == info.frames_written
+
+
+def test_recorder_continues_after_user_frees_space(tmp_path):
+    # «Освободите место и продолжите»: после ответа кадр снова пишется, второй вопрос не нужен
+    source = ManualSource()
+    state = {"freed": False, "asked": 0}
+    started = time.monotonic()
+
+    def free_space(_path):
+        return 10**12 if state["freed"] or time.monotonic() - started < 0.3 else 0
+
+    def ask(_free):
+        state["asked"] += 1
+        state["freed"] = True
+        return True
+
+    recorder = ScreenRecorder(source, tmp_path / "again.mp4", session_t0=1000.0, fps=5,
+                              on_disk_low=ask, free_space=free_space, disk_check_s=0.05)
+    recorder.start()
+    source.push(solid_frame(taken_at=1000.0))
+    time.sleep(0.5)  # порог crossed, спросили и отпустили
+    source.push(solid_frame(taken_at=1000.25))
+    source.push(solid_frame(taken_at=1000.5))
+    info = recorder.stop()
+    assert info.frames_written >= 2
+    assert state["asked"] == 1
+
+
+def test_recorder_disk_garbage_probe_and_missing_dialog_stop_safely(tmp_path):
+    # пробник места мусором — не мешаем писать; диалога нет (None) — видео останавливается само (AC-9.2)
+    source = ManualSource()
+    garbage = ScreenRecorder(source, tmp_path / "garbage.mp4", session_t0=1000.0, fps=5,
+                             on_disk_low=lambda free: False, free_space=lambda _p: "мусор", disk_check_s=0.05)
+    garbage.start()
+    source.push(solid_frame(taken_at=1000.0))
+    source.push(solid_frame(taken_at=1000.25))
+    assert garbage.stop().frames_written >= 1
+
+    source2 = ManualSource()
+    nodialog = ScreenRecorder(source2, tmp_path / "nodialog.mp4", session_t0=1000.0, fps=5,
+                              free_space=lambda _p: 0, disk_check_s=0.05)
+    nodialog.start()
+    source2.push(solid_frame(taken_at=1000.0))
+    source2.push(solid_frame(taken_at=1000.25))
+    info = _wait_recorder_info(nodialog)
+    assert info is not None and info.frames_written >= 1 and info.path.exists()

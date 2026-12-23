@@ -193,3 +193,12 @@ def test_screen_quality_settings_survive_garbage(tmp_path):
     path.write_text(json.dumps({"record_fps": 15, "record_resolution": "1080"}), encoding="utf-8")
     loaded = load_settings(path)
     assert loaded.record_fps == 15 and loaded.record_resolution == "1080"
+
+
+def test_record_keep_days_defaults_to_a_year_and_validates():
+    # M1 шаг 7 (FR-8): умолчание — 365 дней; мусор в файле настроек отсекается загрузкой
+    assert Settings().record_keep_days == 365
+    assert config.CHOICES["record_keep_days"] == (0, 30, 90, 365)
+    assert config.sanitize_keep_days(30) == 30 and config.sanitize_keep_days(0) == 0
+    assert config.sanitize_keep_days("мусор") == 365 and config.sanitize_keep_days(7) == 365
+    assert config.sanitize_keep_days(True) == 365
