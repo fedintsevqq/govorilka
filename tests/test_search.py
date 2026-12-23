@@ -241,6 +241,9 @@ def test_search_entry_survives_garbage_inputs(tmp_path):
     assert len(search(tmp_path, "привет", days="7", now=now)) == 1
     assert len(search(tmp_path, "привет", limit=None, now=now)) == 1
     assert len(search(tmp_path, "привет", limit="5", now=now)) == 1
+    # момент мусором при фильтре по дням: поиск продолжается от сегодняшнего дня, а не AttributeError на replace
+    assert isinstance(search(tmp_path, "привет", days=1, now=123), list)
+    assert isinstance(search(tmp_path, "привет", days=7, now="x"), list)
 
 
 def test_relevant_lines_and_parse_when_survive_garbage():

@@ -149,6 +149,14 @@ def test_reset_is_offered_only_for_the_packaged_mac_app(monkeypatch):
     assert not permissions.can_reset()
 
 
+def test_request_ignores_a_garbage_key(monkeypatch):
+    # ключ мусором (нехешируемый список ронял проверку в словаре): просто ничего не делаем
+    monkeypatch.setattr(permissions.sys, "platform", "darwin")
+    assert permissions.request([]) is None
+    assert permissions.request(123) is None
+    assert permissions.request(None) is None
+
+
 def test_bundle_id_matches_the_one_in_the_build_spec():
     from govorilka.config import BUNDLE_ID
 

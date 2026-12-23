@@ -103,6 +103,14 @@ def test_unfinished_phrase_of_a_named_speaker_shows_the_name():
     assert rows[0].speaker == "Аня" and rows[0].voice_id == "Собеседник 1"
 
 
+def test_row_line_survives_garbage_row():
+    # строка ленты мусором: пустой текст (или заданный текст), а не AttributeError на kind/text
+    from govorilka.qt.models import row_line
+
+    assert row_line(123) == ""
+    assert row_line(None, "текст") == "текст"
+
+
 def test_features_render_and_platform_survive_garbage():
     # возможность мусором: пустой словарь/список, а не AttributeError/TypeError всего окна новинок
     from govorilka import features

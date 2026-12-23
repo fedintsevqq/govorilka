@@ -224,13 +224,14 @@ def cluster_samples(vectors: list[np.ndarray], seconds: list[float], threshold: 
     Иерархическая кластеризация со средней связью по косинусному расстоянию: смотрит на все фразы сразу, а не
     по очереди, поэтому первые фразы, на которых голос ещё не «выучен», попадают в правильную группу.
     """
-    if not vectors:
+    if not isinstance(vectors, (list, tuple)) or not vectors:
         return []  # отпечатков не назвали — кластеров нет, а не TypeError на len
     count = len(vectors)
     if count == 1:
         return [0]
-    if len(seconds) != count:
-        raise ValueError(f"Отпечатков {count}, а длительностей {len(seconds)}: списки обязаны быть одной длины")
+    if not isinstance(seconds, (list, tuple)) or len(seconds) != count:
+        given = len(seconds) if isinstance(seconds, (list, tuple)) else 0
+        raise ValueError(f"Отпечатков {count}, а длительностей {given}: списки обязаны быть одной длины")
     usable = [_usable_vector(vector) for vector in vectors]
     if any(usable):
         # размерность основной массы голосов: чужая — битый отпечаток, иначе vstack всей выборки падает

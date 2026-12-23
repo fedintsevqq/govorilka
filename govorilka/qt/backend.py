@@ -133,8 +133,8 @@ def has_model_files(folder: Path) -> bool:
 
 def copy_mime(source: QMimeData | None) -> QMimeData | None:
     """Копия содержимого буфера обмена во всех форматах: после диктовки вернём его на место."""
-    if source is None or not source.formats():
-        return None
+    if source is None or not callable(getattr(source, "formats", None)):
+        return None  # источник мусором вместо буфера: копировать нечего, а не AttributeError на formats()
     copy = QMimeData()
     for name in source.formats():
         copy.setData(name, source.data(name))

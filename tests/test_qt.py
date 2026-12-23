@@ -2466,6 +2466,14 @@ def test_save_event_garbage_payload_speaks_russian(backend):
     assert "dictionary" not in message
 
 
+def test_copy_mime_survives_garbage_source(qapp):
+    # источник мусором вместо буфера: копировать нечего, а не AttributeError на formats()
+    from govorilka.qt.backend import copy_mime
+
+    assert copy_mime(None) is None
+    assert copy_mime(123) is None
+
+
 def test_selection_text_survives_garbage_rows(qapp):
     # строки/позиции выделения мусором: пустой текст, а не TypeError на сравнении с int
     model = TranscriptModel()

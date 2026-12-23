@@ -76,6 +76,8 @@ def _call(
         raise ValueError("Неверный адрес календаря: нужна ссылка, начинающаяся с https://") from None
     except OSError as exc:
         raise ValueError(f"Календарь не отвечает: {net.unreachable_text(exc)}") from None
+    except (AttributeError, TypeError):
+        raise ValueError("Календарь прислал непонятный ответ") from None  # транспорт мусором: не вызывается/не открывает
 
 
 def _text(tag: str) -> str:

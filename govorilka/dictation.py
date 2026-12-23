@@ -37,12 +37,17 @@ class SpeechGate:
     """
 
     def __init__(self, audio: AudioSystem | None = None, on_level: Callable[[float], None] = lambda _: None) -> None:
-        self._audio = audio
-        self._on_level = on_level
+        # звук мусором: своя система при старте ожидания, а не AttributeError на open_capture
+        self._audio = audio if audio is None or (
+            callable(getattr(audio, "open_capture", None)) and callable(getattr(audio, "default_mic", None))
+        ) else None
+        self._on_level = on_level if callable(on_level) else (lambda _level: None)
         self.preroll: list[AudioChunk] = []  # звук до решения: он же достаётся диктовке без потерь
 
     def wait(self, released: Callable[[], bool]) -> bool:
         """True — пора начинать диктовку; False — комбинацию отпустили молча и быстро."""
+        if not callable(released):  # проверка отпускания мусором: молча «нет», а не TypeError в цикле ожидания
+            return False
         audio = self._audio or AudioSystem()
         chunks: queue.Queue[AudioChunk] = queue.Queue(maxsize=QUEUE_LIMIT)
         capture = audio.open_capture(audio.default_mic(), chunks)

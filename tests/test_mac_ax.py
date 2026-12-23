@@ -529,6 +529,18 @@ def test_pick_input_survives_garbage_nodes():
     assert mac_ax.pick_input([("el", "AXTextArea", 1000.0, None)]) == "el"
 
 
+def test_failure_for_survives_garbage_error_text():
+    # строка ошибки помощника мусором: обычная AudioError с именем устройства,
+    # а не AttributeError на startswith
+    from govorilka.audio_base import AudioError
+    from govorilka.audio_mac import failure_for
+
+    for bad in (None, 123, ["x"]):
+        err = failure_for("Микрофон", bad)
+        assert isinstance(err, AudioError)
+        assert "Микрофон" in str(err)
+
+
 def test_objc_send_survives_garbage_without_runtime():
     from govorilka import objc_bridge
 

@@ -354,6 +354,16 @@ def test_the_gate_cancels_when_the_chord_is_released_silently():
     assert gate.wait(lambda: True) is False  # отпустили сразу и молча — случайное нажатие
 
 
+def test_the_gate_survives_garbage_audio_level_and_released():
+    # звук мусором — своя система звука при старте; проверка отпускания мусором — молча «нет»
+    from govorilka.dictation import SpeechGate
+
+    gate = SpeechGate(audio=object(), on_level=123)
+    assert gate._audio is None
+    gate._on_level(0.5)  # обработчик мусором заменён тихим, а не TypeError в ожидании
+    assert gate.wait(123) is False
+
+
 def test_the_gate_starts_dictation_without_words_after_a_long_hold(monkeypatch):
     from govorilka import dictation as dictation_module
 

@@ -229,6 +229,8 @@ class TranscriptModel(QAbstractListModel):
 
 def row_line(row: Row, text: str | None = None) -> str:
     """Строка ленты в том же виде, что и в скопированном разговоре: «[00:05] Собеседник 1: текст»."""
+    if not isinstance(row, Row):  # строка мусором: только заданный текст, а не AttributeError на kind/text
+        return "" if text is None else str(text)
     body = row.text if text is None else text
     if row.kind == "mark":
         return f"[{row.time}] ★ {body}"

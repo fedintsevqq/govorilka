@@ -105,12 +105,23 @@ def format_chord(chord: Chord, mac: bool = IS_MAC) -> str:
     return " + ".join(parts)
 
 
+def _key_names(value: object) -> frozenset[str]:
+    """Поле снимка мусором: только строки из набора, прочее — пусто, а не TypeError на проверке в наборах."""
+    if not isinstance(value, (set, frozenset)):
+        return frozenset()
+    return frozenset(name for name in value if isinstance(name, str))
+
+
 @dataclass(frozen=True)
 class KeySnapshot:
     """Что зажато прямо сейчас: модификаторы и все остальные клавиши (неизвестные как 'vk123')."""
 
     mods: frozenset[str] = frozenset()
     keys: frozenset[str] = frozenset()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "mods", _key_names(self.mods))
+        object.__setattr__(self, "keys", _key_names(self.keys))
 
 
 class Keyboard(Protocol):

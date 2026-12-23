@@ -201,6 +201,8 @@ def search(folder: Path | str, query: str, limit: int = MAX_RESULTS, speaker: st
         limit = int(limit)
     except (TypeError, ValueError):
         limit = MAX_RESULTS  # лимит мусором — обычный максимум, а не TypeError на вычитании
+    if not isinstance(now, datetime):
+        now = None  # момент мусором — как не задан (сегодня), а не AttributeError на replace
     if days == 1:
         # «сегодня» — календарный день: вчерашний вечерний созвон в 1 утра уже не сегодня
         deadline = (now or datetime.now()).replace(hour=0, minute=0, second=0, microsecond=0)

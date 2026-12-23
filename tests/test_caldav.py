@@ -105,6 +105,14 @@ def test_discover_rejects_a_bad_url_in_russian_before_any_request():
     assert calls == []
 
 
+def test_discover_survives_garbage_transport():
+    # транспорт мусором: русский отказ, а не английский TypeError «object is not callable» человеку
+    with pytest.raises(ValueError, match="непонятный"):
+        caldav.discover("https://dav.example", "user", "pw", open_url=object())
+    with pytest.raises(ValueError, match="непонятный"):
+        caldav.discover("https://dav.example", "user", "pw", open_url=lambda req, timeout=None: 123)
+
+
 def test_discover_survives_a_server_answering_garbage():
     # сервер (или прокси перед ним) отвечает не XML: раньше ParseError пробивал discover насквозь
     server = FakeServer({("PROPFIND", "https://dav.example/"): "<not xml"})

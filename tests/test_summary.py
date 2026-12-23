@@ -374,6 +374,17 @@ def test_garbage_from_the_model_is_recognised():
     assert not summary.looks_like_text("   ")
 
 
+def test_safe_markdown_looks_like_text_and_split_survive_garbage():
+    # текст/лимит мусором: пусто/«не текст», а не TypeError из re и сравнения
+    assert summary.safe_markdown(123) == ""
+    assert summary.safe_markdown(None) == ""
+    assert not summary.looks_like_text(123)
+    assert not summary.looks_like_text(None)
+    assert not summary.looks_like_text(b"bytes")
+    assert summary._split_long_line(123, 5) == []
+    assert summary._split_long_line("a b c", "x") == ["a", "b", "c"]  # лимит мусором — по одному слову
+
+
 def test_server_with_broken_gpu_math_is_restarted_on_the_processor(monkeypatch, tmp_path):
     monkeypatch.setattr(summary, "_METAL_VERIFIED", False)
     started = []

@@ -119,6 +119,12 @@ def download(
 ) -> None:
     """Скачивает файл в target (сначала в target.part). Процент идёт в on_status в том виде, который понимает кольцо загрузки."""
     _check_url(url, allowed)
+    try:
+        target = Path(target)  # путь строкой принимаем; мусором — понятный отказ ещё до сети, а не AttributeError
+    except (TypeError, ValueError) as exc:
+        raise InstallError("Не указан файл для скачивания обновления") from exc
+    on_status = on_status if callable(on_status) else (lambda _status: None)  # обработчик мусором: тихий
+    cancelled = cancelled if callable(cancelled) else (lambda: False)
     part = target.with_name(target.name + ".part")
     request = urllib.request.Request(url, headers={"User-Agent": "Govorilka-updater"})
     done, last_report = 0, 0.0
@@ -163,16 +169,31 @@ def download(
 
 def verify(path: Path, info: UpdateInfo, windows_exe: bool = True) -> None:
     """Размер и SHA-256 должны совпасть с тем, что опубликовал GitHub; для Windows это ещё и программа (MZ)."""
-    path = Path(path)
-    if info is None or not info.sha256:
+    try:
+        path = Path(path)  # путь строкой принимаем; мусором — понятный отказ, а не TypeError
+    except (TypeError, ValueError) as exc:
+        raise InstallError("Не указан файл обновления для проверки") from exc
+    sha = getattr(info, "sha256", None)  # данные обновления мусором: контрольной суммы у них просто нет
+    if not isinstance(sha, str) or not sha:
         raise InstallError("У релиза нет контрольной суммы: проверить файл нельзя. Скачайте его вручную")
-    if info.size and path.stat().st_size != info.size:
-        raise InstallError("Размер скачанного файла не совпал с релизом: скачивание оборвалось")
-    if windows_exe:
-        with path.open("rb") as handle:
-            if handle.read(2) != b"MZ":
-                raise InstallError("Скачанный файл не похож на программу Windows")
-    if sha256_of(path).lower() != info.sha256.lower():
+    raw_size = getattr(info, "size", 0)
+    if isinstance(raw_size, bool):
+        size = 0  # True — не размер файла
+    else:
+        try:
+            size = int(raw_size or 0)  # размер мусором: размер не проверяем, а не TypeError на сравнении
+        except (TypeError, ValueError, OverflowError):
+            size = 0
+    try:
+        if size and path.stat().st_size != size:
+            raise InstallError("Размер скачанного файла не совпал с релизом: скачивание оборвалось")
+        if windows_exe:
+            with path.open("rb") as handle:
+                if handle.read(2) != b"MZ":
+                    raise InstallError("Скачанный файл не похож на программу Windows")
+    except OSError as exc:  # файла нет (скачивание оборвалось молча): по-русски, а не FileNotFoundError
+        raise InstallError("Скачанный файл не нашёлся: скачайте обновление ещё раз") from exc
+    if sha256_of(path).lower() != sha.lower():
         raise InstallError("Контрольная сумма не совпала: файл повреждён или подменён. Он не будет установлен")
 
 

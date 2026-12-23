@@ -32,7 +32,11 @@ def fetch(url: str, timeout: float = TIMEOUT_S, opener: Callable | None = None) 
     if not isinstance(url, str) or not url.lower().startswith(("http://", "https://")):
         raise ValueError("Ссылка должна начинаться с http:// или https://")
     request = urllib.request.Request(url, headers={"User-Agent": "Govorilka calendar"})
-    open_url = opener or (lambda req, **kw: urllib.request.urlopen(req, context=net.ssl_context(), **kw))  # noqa: S310
+    open_url = opener if callable(opener) else (lambda req, **kw: urllib.request.urlopen(req, context=net.ssl_context(), **kw))  # noqa: S310 — открыватель мусором: обычный urlopen
+    try:
+        timeout = float(timeout)  # срок мусором: обычный, а не TypeError из urlopen
+    except (TypeError, ValueError, OverflowError):
+        timeout = TIMEOUT_S
     try:
         with open_url(request, timeout=timeout) as response:
             raw = response.read(MAX_BYTES)

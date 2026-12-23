@@ -44,6 +44,21 @@ def test_verify_accepts_the_published_file_and_rejects_anything_else(tmp_path):
         installer.verify(text, info_for(text.read_bytes()))
 
 
+def test_verify_and_download_survive_garbage_path_info_and_missing_file(tmp_path):
+    # путь/данные обновления мусором и потерянный файл: русский InstallError,
+    # а не TypeError/AttributeError/FileNotFoundError наружу
+    good = tmp_path / "new.exe"
+    good.write_bytes(EXE)
+    with pytest.raises(installer.InstallError, match="Не указан файл"):
+        installer.verify(123, info_for(EXE))
+    with pytest.raises(installer.InstallError, match="нет контрольной суммы"):
+        installer.verify(good, 123)
+    with pytest.raises(installer.InstallError, match="не нашёлся"):
+        installer.verify(tmp_path / "нет файла.exe", info_for(EXE))  # скачивание оборвалось молча
+    with pytest.raises(installer.InstallError, match="Не указан файл"):
+        installer.download("https://github.com/x/y.exe", 123, 0, lambda status: None)
+
+
 @pytest.fixture
 def server(tmp_path, monkeypatch):
     """Локальный HTTP-сервер вместо GitHub (проверка адреса отключена только в тесте)."""

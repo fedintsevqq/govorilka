@@ -17,6 +17,18 @@ from govorilka.hotkeys import (
 )
 
 
+def test_snapshot_with_garbage_fields_is_empty():
+    # поля снимка мусором: приведены к пустому набору при создании, а не TypeError в подсказке/детекторе
+    from govorilka.hotkeys import chord_held, format_snapshot
+
+    snap_garbage = KeySnapshot(mods=123, keys="x")
+    assert snap_garbage.mods == frozenset() and snap_garbage.keys == frozenset()
+    assert format_snapshot(snap_garbage) == "ничего"
+    assert not chord_held(Chord(frozenset({"ctrl"})), snap_garbage)
+    mixed = KeySnapshot(mods={"ctrl", 5}, keys={7})
+    assert mixed.mods == frozenset({"ctrl"}) and mixed.keys == frozenset()
+
+
 def snap(mods="", keys=""):
     return KeySnapshot(frozenset(m for m in mods.split("+") if m), frozenset(k for k in keys.split("+") if k))
 

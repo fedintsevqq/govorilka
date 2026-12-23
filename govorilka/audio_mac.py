@@ -87,6 +87,8 @@ def failure_for(device_name: str, error: str) -> AudioError:
     Подсказку про разрешения показываем только если помощник сам сказал, что доступа нет.
     Любая другая причина выводится как есть, чтобы её можно было разобрать.
     """
+    if not isinstance(error, str):  # строка ошибки мусором: обычной ошибки нет, а не AttributeError на startswith
+        error = ""
     if error.startswith(PERMISSION_PREFIX):
         kind, _, details = error.removeprefix(PERMISSION_PREFIX).strip().partition(":")
         kind = kind.strip()

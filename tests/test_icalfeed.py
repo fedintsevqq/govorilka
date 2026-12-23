@@ -81,6 +81,27 @@ def test_fetch_checks_the_scheme_and_reports_network_trouble():
             return False
 
     text = icalfeed.fetch("https://example.com/cal.ics", opener=lambda req, timeout=0: Response(SAMPLE.encode()))
+
+
+def test_fetch_survives_garbage_opener_and_timeout(monkeypatch):
+    # открыватель мусором — обычный urlopen; таймаут мусором — обычный срок, а не TypeError
+    class Response(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    seen = {}
+
+    def fake_urlopen(request, context=None, timeout=None):
+        seen["timeout"] = timeout
+        return Response(SAMPLE.encode())
+
+    monkeypatch.setattr(icalfeed.urllib.request, "urlopen", fake_urlopen)
+    text = icalfeed.fetch("https://example.com/cal.ics", timeout="x", opener=123)
+    assert "VEVENT" in text
+    assert isinstance(seen["timeout"], float)
     assert "VEVENT" in text
 
     def broken(req, timeout=0):

@@ -874,6 +874,8 @@ def clean_answer(text: str) -> str:
 def looks_like_text(text: str) -> bool:
     """Ответ модели похож на человеческий текст: в основном буквы русского или латинского алфавита, цифры и знаки.
     Сломанный расчёт на видеоядре выдаёт смесь иероглифов, кусков кода и случайных символов."""
+    if not isinstance(text, str):  # ответ мусором: не текст, а не TypeError на переборе
+        return False
     letters = [c for c in text if not c.isspace()]
     if not letters:
         return False
@@ -926,6 +928,8 @@ def _launch(engine: Path, model: Path, cancelled: Callable[[], bool], gpu: bool 
 def safe_markdown(text: str) -> str:
     """Текст нейросети для показа в окне: без картинок, ссылок и HTML. Ответ из интернета или итоги по чужим словам не
     должны ничего подгружать из сети и не должны вести по ссылке, которую подсказал собеседник."""
+    if not isinstance(text, str):  # ответ мусором: пусто, а не TypeError из re
+        return ""
     text = re.sub(r"<!--[\s\S]{0,500}?-->", "", text)  # HTML-комментарии в окно не показываем
     text = re.sub(r"(?is)<(script|style)\b[^>]*>.*?</\1\s*>", "", text)  # содержимое скриптов и стилей — тоже мусор
     text = re.sub(r"!\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)", r"\1", text)  # картинка → её подпись
@@ -945,6 +949,12 @@ def safe_markdown(text: str) -> str:
 
 def _split_long_line(line: str, limit: int) -> list[str]:
     """Реплика длиннее куска (монолог без точек): режем по словам, а не посреди слова."""
+    if not isinstance(line, str):  # реплика мусором: кусков нет, а не TypeError на len
+        return []
+    try:
+        limit = int(limit)  # лимит мусором: по одному слову за раз, а не TypeError на сравнении
+    except (OverflowError, TypeError, ValueError):
+        limit = 1
     limit = max(1, limit)  # limit<=0 иначе зацикливал: кусок пустой, а строка та же
     pieces = []
     while len(line) > limit:

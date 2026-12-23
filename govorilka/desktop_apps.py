@@ -124,6 +124,8 @@ def _windows_exe_on_any_drive(app: DesktopApp) -> str | None:
 def find(key: str) -> str | None:
     """Чем открывать приложение: путь, схема ссылок или идентификатор в меню «Пуск». None — не установлено.
     Результат запоминается: поиск в системе небыстрый."""
+    if not isinstance(key, str):
+        return None  # ключ мусором: нехешируемый тип ронял поиск в словаре TypeError-ом
     app = APPS.get(key)
     if app is None:
         return None

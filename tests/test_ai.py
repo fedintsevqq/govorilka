@@ -344,6 +344,19 @@ def test_missing_app_is_rechecked_after_a_few_minutes_found_one_is_remembered(mo
     d.forget()
 
 
+def test_desktop_apps_survive_garbage_keys():
+    # ключ мусором (нехешируемый список ронял поиск в словаре): «не установлено», а не TypeError
+    import pytest
+
+    from govorilka import desktop_apps as d
+
+    assert d.find([]) is None
+    assert d.find(123) is None
+    assert not d.installed(None)
+    with pytest.raises(OSError, match="не установлен"):
+        d.launch([])
+
+
 def test_region_check_uses_the_system_certificates(monkeypatch):
     """В собранном приложении на Mac у Python нет системных сертификатов: без certifi проверка всегда «не достучалась»."""
     seen = {}

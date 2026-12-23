@@ -237,8 +237,8 @@ REQUESTS = {
 def request(key: str) -> None:
     """Показывает системный запрос на доступ, если macOS его ещё не показывала (иначе ничего не делает). Блокирует до
     ответа человека: зовите из фонового потока. Ошибки проглатываются: дальше откроем нужный раздел настроек."""
-    if sys.platform != "darwin" or key not in REQUESTS:
-        return
+    if sys.platform != "darwin" or not isinstance(key, str) or key not in REQUESTS:
+        return  # ключ мусором: нехешируемый тип ронял проверку в словаре TypeError-ом
     try:
         REQUESTS[key]()
     except Exception:  # noqa: BLE001
