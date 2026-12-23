@@ -287,8 +287,12 @@ _LOCKS_GUARD = threading.Lock()
 def _lock_for(path: Path) -> threading.Lock:
     """Один замок на файл: модель качают кнопка «Скачать», «Сделать итоги» и подсказки в звонке. Без замка два потока
     дописывали в один .part вперемешку, и файл не сходился по SHA-256."""
+    try:
+        resolved = Path(path).resolve()
+    except (TypeError, ValueError, OSError):
+        resolved = Path("").resolve()  # путь мусором: общий замок-заглушка, а не AttributeError
     with _LOCKS_GUARD:
-        return _LOCKS.setdefault(path.resolve(), threading.Lock())
+        return _LOCKS.setdefault(resolved, threading.Lock())
 
 
 RETRIES = 20  # обрывы связи на многочасовой загрузке — обычное дело: продолжаем с того же места
@@ -303,7 +307,11 @@ _DISK_ERRNOS = (errno.ENOSPC, errno.EACCES, errno.EROFS, errno.EDQUOT if hasattr
 
 
 def _gb(size: int) -> str:
-    return f"{size / 1024**3:.1f}".replace(".", ",")
+    try:
+        value = float(size)
+    except (TypeError, ValueError):
+        value = 0.0  # размер мусором — ноль гигабайт в сообщении, а не TypeError
+    return f"{value / 1024**3:.1f}".replace(".", ",")
 
 
 def _check_space(folder: Path, need: int, label: str) -> None:
@@ -566,6 +574,8 @@ def ensure_model(model: LlmModel, on_status: Callable[[str], None], cancelled: C
 
 def delete_model(model: LlmModel) -> int:
     """Удаляет файл модели и недокачанный остаток. Возвращает, сколько мегабайт освободилось."""
+    if not isinstance(model, LlmModel):
+        return 0  # модели нет: освобождать нечего, а не AttributeError на path
     freed = 0
     for path in (model.path, model.path.with_name(model.path.name + ".part")):
         try:

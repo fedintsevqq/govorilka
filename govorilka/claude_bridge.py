@@ -86,6 +86,8 @@ def bundled_base() -> Path:
 
 
 def _version_key(version_dir: str) -> tuple[int, ...]:
+    if not isinstance(version_dir, str):
+        return (0,)  # имя папки не строкой: самая старая версия, а не TypeError из regex
     match = _VERSION.search(version_dir)
     return tuple(int(part) for part in match.group().split(".")) if match else (0,)
 
@@ -96,7 +98,10 @@ def _is_runnable(path: Path) -> bool:
 
 def find_bundled_claude(base: Path | None = None) -> Path | None:
     """Самая свежая встроенная копия. Версии сравниваем по числам: 2.10.0 новее 2.9.5, а не наоборот."""
-    base = base or bundled_base()
+    try:
+        base = Path(base) if base else bundled_base()  # путь строкой от вызывающего — нормализуем
+    except (TypeError, ValueError):
+        return None  # база мусором: встроенной копии не нашлось, а не AttributeError на iterdir
     try:
         version_dirs = [d for d in base.iterdir() if d.is_dir()]
     except OSError:

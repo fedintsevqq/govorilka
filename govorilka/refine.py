@@ -34,8 +34,13 @@ class RefineResult:
 
 def _usable(sample: Sample) -> bool:
     """Пустой, нулевой или испорченный отпечаток (например, из тишины) нельзя кластеризовать: scipy на нём падает."""
-    vector = sample.vector
-    return bool(np.isfinite(vector).all() and np.linalg.norm(vector) > 0)
+    vector = getattr(sample, "vector", None)
+    if vector is None:
+        return False  # отпечатка нет: кластеризовать нечего
+    try:
+        return bool(np.isfinite(vector).all() and np.linalg.norm(vector) > 0)
+    except (TypeError, ValueError):
+        return False
 
 
 def refine_transcript(
@@ -45,12 +50,16 @@ def refine_transcript(
     voicebook: VoiceBook | None = None,
 ) -> RefineResult:
     """Переподписывает реплики собеседников. diarizers и base_names — по источникам звука («system», «file»)."""
-    diarizers = diarizers or {}  # словарь не назвали — переподписывать нечем, а не AttributeError
+    if not isinstance(transcript, Transcript):
+        return RefineResult(0, 0, [])  # транскрипта нет: переподписывать нечего
+    diarizers = diarizers if isinstance(diarizers, dict) else {}  # не словарь — переподписывать нечем
+    if not isinstance(base_names, dict):
+        base_names = {}
     items, aliases, user_named = transcript.snapshot()
     label_for: dict[tuple[str, float], str] = {}
     centroids: dict[str, np.ndarray] = {}
     for source, diarizer in diarizers.items():
-        samples = [s for s in diarizer.history if _usable(s)]
+        samples = [s for s in (getattr(diarizer, "history", None) or []) if _usable(s)]
         if not samples:
             continue
         vectors, seconds = [s.vector for s in samples], [s.seconds for s in samples]
@@ -160,6 +169,8 @@ def _recognize(centroids: dict[str, np.ndarray], voicebook: VoiceBook | None, na
 def remember_names(transcript: Transcript, voicebook: VoiceBook) -> int:
     """Запоминает в памяти голосов тех, кого пользователь назвал сам. Угаданных по памяти не трогаем: ошибка
     узнавания иначе закреплялась бы и дрейфовала от созвона к созвону."""
+    if not isinstance(voicebook, VoiceBook) or not isinstance(transcript, Transcript):
+        return 0  # памяти голосов нет или транскрипта нет: запоминать нечего, а не AttributeError
     _items, aliases, user_named = transcript.snapshot()
     centroids = transcript.centroids_snapshot()
     saved = 0

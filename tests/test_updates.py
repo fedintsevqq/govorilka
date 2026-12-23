@@ -133,3 +133,11 @@ def test_asset_suffix_survives_garbage_types(monkeypatch):
     assert updates.asset_suffix(123, None) == updates.asset_suffix(None, None)
     assert updates.asset_suffix("darwin", 123) == "macos-apple-silicon.dmg"  # машина — настоящая (ARM64 замокали)
     assert updates.asset_suffix("darwin", []) == "macos-apple-silicon.dmg"
+
+
+def test_fetch_latest_survives_garbage_url():
+    # адрес не строкой: русская UpdateError, а не ValueError из конструктора Request вне try
+    with pytest.raises(updates.UpdateError):
+        updates.fetch_latest(123, timeout=1)
+    with pytest.raises(updates.UpdateError):
+        updates.fetch_latest(None, timeout=1)

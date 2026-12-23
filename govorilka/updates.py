@@ -93,6 +93,8 @@ def parse_release(data: dict, suffix: str | None = None) -> UpdateInfo | None:
 
 
 def fetch_latest(url: str = API_URL, timeout: float = TIMEOUT_S) -> dict:
+    if not isinstance(url, str) or not url:
+        raise UpdateError("Не указан адрес проверки обновлений")  # иначе ValueError из Request ещё до try
     request = urllib.request.Request(
         url, headers={"Accept": "application/vnd.github+json", "User-Agent": f"Govorilka/{version.VERSION}"}
     )

@@ -169,3 +169,12 @@ def test_suggest_survives_garbage_lines():
     # None вместо строк/внутри — пустой список подсказок, а не TypeError
     assert glossary.suggest(None) == []
     assert glossary.suggest([None, 123, "текст"]) == []
+
+
+def test_known_forms_survives_garbage_names():
+    # имена числом/None: пустая основа, а не TypeError на переборе
+    from govorilka import lexicon
+
+    assert lexicon.known_forms(None) == {}
+    assert lexicon.known_forms(123) == {}
+    assert lexicon.known_forms([None, "Аня"]) == {"ан": "Аня"}

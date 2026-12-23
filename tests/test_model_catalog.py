@@ -263,3 +263,15 @@ def test_merge_skips_garbage_entries():
     assert model_catalog.merge(None, None) == []
     merged = model_catalog.merge([summary.CATALOG[0], None], [])
     assert [m.key for m in merged] == [summary.CATALOG[0].key]
+
+
+def test_delete_model_and_helpers_survive_garbage():
+    # модель мусором: ноль освобождённых мегабайт; замки/гигабайты на битых путях/размерах — без падений
+    assert summary.delete_model(None) == 0
+    assert summary.delete_model(object()) == 0
+    assert summary._lock_for("строка") is summary._lock_for("строка")
+    assert summary._lock_for(None) is summary._lock_for(None)
+    assert summary._lock_for(123) is summary._lock_for(None)
+    assert summary._gb("5") == "0,0"
+    summary._gb(None)  # размер мусором — ноль, а не TypeError
+    summary._gb("мусор")

@@ -695,3 +695,22 @@ def test_phrase_processor_ignores_events_with_broken_fields():
     proc.handle(SegmentEvent("discard", None, 0.0))
     proc.handle(SegmentEvent("final", 123, 0.0))
     proc.handle(SegmentEvent("final", np.zeros(0, np.float32), "x"))
+
+
+def test_refine_survives_garbage_inputs():
+    # уточнение мусором: пустой результат/ноль сохранённых, а не AttributeError посреди созвона
+    from datetime import datetime
+
+    import numpy as np
+
+    from govorilka import refine
+    from govorilka.transcript import Transcript
+
+    tr = Transcript(datetime(2026, 12, 19), "тест")
+    state = tr.full_state()
+    tr.restore((state[0], {"Собеседник 1": "Аня"}, {"Собеседник 1"}, {"Собеседник 1": np.array([1.0, 0.0])}))
+    assert refine.remember_names(tr, None) == 0
+    assert refine.remember_names(tr, object()) == 0
+    assert refine.refine_transcript(tr, 123, {}) == refine.RefineResult(0, 0, [])
+    assert refine.refine_transcript(tr, {"system": None}, None) == refine.RefineResult(0, 0, [])
+    assert refine.refine_transcript(None, {}, {}) == refine.RefineResult(0, 0, [])

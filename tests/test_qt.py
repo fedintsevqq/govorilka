@@ -2364,3 +2364,45 @@ def test_build_rows_and_common_prefix_survive_garbage():
     assert common_prefix(None, []) == 0
     assert common_prefix([], None) == 0
     assert common_prefix(5, []) == 0
+
+
+def test_safe_slot_returns_false_for_bool_slots_with_string_annotations():
+    # аннотации с future-import — строки: bool-слот при ошибке обязан вернуть False, а не None
+    from govorilka.qt.backend import safe_slot
+
+    class _Signal:
+        def __init__(self):
+            self.sent = []
+
+        def emit(self, *args):
+            self.sent.append(args)
+
+    class _Fake:
+        toast = _Signal()
+
+    def boom_bool(self) -> bool:
+        raise ValueError("Не разобрал дату")
+
+    boom_bool.__annotations__ = {"return": "bool"}  # как выглядит под future-annotations
+    assert safe_slot(boom_bool)(_Fake()) is False
+    assert _Fake.toast.sent[-1][1] == "error"
+
+    def boom_none(self):
+        raise OSError("disk")
+
+    boom_none.__annotations__ = {}
+    assert safe_slot(boom_none)(_Fake()) is None
+
+
+def test_backend_model_slots_survive_garbage_keys(backend):
+    # ключи моделей мусором: слоты не падают (safe_slot/проверки), а честно возвращают пусто/False
+    assert backend.downloadLlm(None) is None
+    assert backend.deleteLlm(None) is None
+    assert backend.deleteModel(123) is None
+    assert isinstance(backend.modelLabel(None), str)
+    label = backend.modelLabel([])
+    assert label is None or isinstance(label, str)
+    assert backend.isCustomModel([]) is False
+    assert backend.isCustomModel(None) is False
+    backend.setAssistantKey(None)  # без падения: пустой ключ — обычный случай
+    backend.showFeatures(None)

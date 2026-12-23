@@ -242,3 +242,13 @@ def test_stream_resampler_survives_garbage_rate_and_chunk():
     resampler = StreamResampler(16000)
     assert resampler.process("строка").size == 0
     assert resampler.process(None).size == 0
+
+
+def test_find_bundled_claude_survives_garbage_base(tmp_path):
+    # база строкой — нормальный случай; числом — «не нашлось», а не AttributeError на iterdir
+    from govorilka import claude_bridge
+
+    assert claude_bridge.find_bundled_claude(123) is None
+    assert claude_bridge.find_bundled_claude(str(tmp_path / "нет-папки")) is None
+    assert claude_bridge._version_key(None) == (0,)
+    assert claude_bridge._version_key("2.10.0") == (2, 10, 0)
