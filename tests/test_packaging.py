@@ -130,3 +130,26 @@ def test_spec_version_fields_are_always_numeric():
     spec = (ROOT / "govorilka.spec").read_text(encoding="utf-8")
     assert '"CFBundleShortVersionString": PLIST_VERSION' in spec
     assert '"CFBundleVersion": PLIST_VERSION' in spec
+
+
+def _pinned(name: str) -> str:
+    for line in (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines():
+        if line.startswith(f"{name}=="):
+            return line.split("==", 1)[1].split()[0]
+    raise AssertionError(f"{name} не запинен в requirements.txt")
+
+
+def test_pyside6_addons_pinned_same_version_as_essentials():
+    # M2 шаг 4: QtMultimedia живёт в Addons; версии Essentials и Addons обязаны совпадать —
+    # pip такую пару не соберёт, а рассинхрон в requirements.txt дал бы нерабочую сборку
+    assert _pinned("PySide6-Addons") == _pinned("PySide6-Essentials")
+
+
+def test_spec_ships_qtmultimedia_but_does_not_exclude_it():
+    # M2 шаг 4: плеер видео импортирует только QML — PyInstaller увидит модуль лишь по hiddenimports,
+    # а QML-плагин доберётся только если QtMultimedia есть в списке qt_qml_modules и не в excludes
+    spec = (ROOT / "govorilka.spec").read_text(encoding="utf-8")
+    assert '"PySide6.QtMultimedia"' in spec
+    assert '"QtMultimedia"' in spec
+    excludes = spec.split("excludes=[", 1)[1].split("]")[0]
+    assert "QtMultimedia" not in excludes
