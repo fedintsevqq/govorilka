@@ -56,6 +56,7 @@ jobs:
           exit 1
         env:
           PYTHONIOENCODING: utf-8   # консоль Windows в CI не печатает кириллицу
+          QT_QPA_PLATFORM: offscreen   # без экрана: программная отрисовка; без него на ubuntu Qt стабильно падает
       # вывод тестов — в сводку запуска: из неё видно, что именно упало, без поиска в логах
       - name: Report UI test failures
         if: failure()

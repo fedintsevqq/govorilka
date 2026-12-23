@@ -604,6 +604,7 @@ def test_open_path_times_out_in_russian(monkeypatch, tmp_path):
         assert kwargs.get("timeout")  # без таймаута не вызываем
         raise subprocess.TimeoutExpired(args[0] if args else "xdg-open", 15)
 
+    monkeypatch.setattr(controller_module.sys, "platform", "linux")  # на Windows ветка через os.startfile, subprocess не при делах
     monkeypatch.setattr(controller_module.subprocess, "run", hanging)
     with pytest.raises(OSError, match="не ответила"):
         open_path(tmp_path / "f.md")
