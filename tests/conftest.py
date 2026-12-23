@@ -16,6 +16,12 @@ def qapp():
     QQuickStyle.setStyle("Basic")
     app = QApplication.instance() or QApplication(["govorilka-tests"])
     yield app
+    # Гасим цикл событий до завершения интерпретатора: иначе на ubuntu-раннерах Qt-библиотеки
+    # выгружаются в случайном порядке, и процесс падает сегфолтом (139) уже после зелёного прогона.
+    # Сам объект не удаляем насильно: живые QObject из тестов ещё могут на него ссылаться.
+    app.quit()
+    app.processEvents()
+    del app
 
 
 def pump(app, condition, timeout: float = 3.0) -> bool:

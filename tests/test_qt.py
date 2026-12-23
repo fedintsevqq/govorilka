@@ -1011,6 +1011,7 @@ def test_tray_menu_follows_the_state(backend, qapp):
     tray._rebuild()
     starting = [a for a in tray._menu.actions() if a.text() == "Начать запись"]
     assert starting and not starting[0].isEnabled()
+    tray.deleteLater()  # иначе трей переживёт тест в связке с бэкендом и умрёт в чужом цикле событий
 
 
 def test_tray_icons_exist_for_every_state(qapp):
@@ -1027,6 +1028,7 @@ def test_tray_survives_garbage_backend_and_callbacks(qapp):
     tray = Tray(None, None, None, None)
     tray._rebuild()
     tray.hide()
+    tray.deleteLater()
 
 
 # ---------- тихие ошибки QML ----------
@@ -1227,7 +1229,15 @@ def test_window_action_brings_back_a_minimized_window(qapp, tmp_path, monkeypatc
     backend.windowRequested.emit()  # окно было убрано в трей
     assert pump(qapp, window.isVisible)
     window.hide()
-    engine.deleteLater()
+    # Уничтожаем оба объекта здесь же, не откладывая: удаление через deleteLater/сборку мусора
+    # в чужом pump() позже роняло процесс сегфолтом (QML ссылается на бэкенд, у бэкенда таймеры).
+    import shiboken6
+
+    shiboken6.delete(engine)
+    backend.shutdown()
+    backend.setParent(None)
+    shiboken6.delete(backend)
+    assert not shiboken6.isValid(backend)
 
 
 def test_mac_overlay_sets_the_three_window_properties_in_order():

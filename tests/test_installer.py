@@ -247,7 +247,8 @@ def test_stage_from_dmg_copies_the_app_and_always_detaches(tmp_path):
 
 
 def test_mac_refuses_to_replace_itself_from_a_dmg_or_quarantine():
-    assert installer.app_bundle(PurePosixPath("/Applications/Govorilka.app/Contents/MacOS/Govorilka")) == PurePosixPath("/Applications/Govorilka.app")
+    # сравниваем строкой: на Windows app_bundle вернёт WindowsPath, и равенство с PurePosixPath там ложно
+    assert installer.app_bundle(PurePosixPath("/Applications/Govorilka.app/Contents/MacOS/Govorilka")).as_posix() == "/Applications/Govorilka.app"
     assert installer.app_bundle(PurePosixPath("/usr/bin/python3")) is None
     assert "образа" in installer.mac_location_problem(PurePosixPath("/Volumes/Govorilka/Govorilka.app"))
     assert "образа" in installer.mac_location_problem(PurePosixPath("/private/var/folders/x/AppTranslocation/ABC/d/Govorilka.app"))

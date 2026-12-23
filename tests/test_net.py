@@ -86,7 +86,14 @@ def test_is_loopback_survives_non_string():
 
 
 def test_api_opener_ignores_garbage_context():
-    # контекст мусором: системный по умолчанию, а не чужой объект в обработчике до первого запроса
+    # контекст мусором: не сохраняется в обработчик; настоящий контекст — сохраняется как есть.
+    # (на Python 3.12+ HTTPSHandler без контекста сам создаёт стандартный — проверяем именно «мусор не ушёл внутрь»)
+    import ssl
+
     opener = net.api_opener("мусор")
     handler = next(h for h in opener.handlers if type(h).__name__ == "HTTPSHandler")
-    assert handler._context is None  # noqa: SLF001 — смотрим именно то, что защита обещала не трогать
+    assert handler._context != "мусор"  # noqa: SLF001 — смотрим именно хранимый контекст
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    opener = net.api_opener(context)
+    handler = next(h for h in opener.handlers if type(h).__name__ == "HTTPSHandler")
+    assert handler._context is context  # noqa: SLF001

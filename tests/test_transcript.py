@@ -317,8 +317,6 @@ def test_voice_naming_and_replacement_survive_garbage():
 
 
 def test_autosaver_and_writers_survive_garbage(tmp_path):
-    from pathlib import Path
-
     import pytest
 
     from govorilka.transcript import unique_path, write_atomic
@@ -332,7 +330,9 @@ def test_autosaver_and_writers_survive_garbage(tmp_path):
         AutoSaver(None, tmp_path)
     # обработчик состояния мусором: сбой записи возвращает None, а не TypeError «не вызван»
     saver = AutoSaver(tr, tmp_path, on_state=123)
-    saver.path = Path("/proc") / "govorilka-probe" / "файл.md"
+    blocker = tmp_path / "файл-блокиратор"  # файл вместо папки: запись под ним невозможна на любой ОС (в отличие от /proc на Windows)
+    blocker.write_text("x", encoding="utf-8")
+    saver.path = blocker / "файл.md"
     assert saver.save() is None
     # писатели файлов: путь строкой принимается, текст мусором — честный TypeError
     target = tmp_path / "запись.txt"
