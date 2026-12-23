@@ -2769,10 +2769,7 @@ def test_backend_without_usable_video_seek_is_noop(backend, tmp_path):
 def _video_beside_transcript(tmp_path, offset_s=1.5):
     from govorilka.screenrec import RecordingInfo, write_sidecar
 
-    md = tmp_path / "2026-12-19_10-00.md"
-    md.write_text("# созвон\n", encoding="utf-8")
-    mp4 = tmp_path / "2026-12-19_10-00.mp4"
-    mp4.write_bytes(b"video")
+    md, mp4 = _recorded_video(tmp_path)  # настоящее видео: загрузчик плеера не должен спотыкаться о мусор
     write_sidecar(md, RecordingInfo(path=mp4, width=64, height=48, fps=5, frames_written=10,
                                     frames_dropped=0, started_at=0.0, offset_s=offset_s))
     return md
@@ -2811,3 +2808,95 @@ def test_video_current_row_highlight_follows_position(backend, qapp, tmp_path):
     backend.setVideoPosition(1400)  # раньше offset — подсветки нет нигде
     assert pump(qapp, lambda: not any(i.property("videoCurrent") for i in bodies_all(root)
                                       if i.objectName() == "speechRow"))
+
+
+def _recorded_video(tmp_path):
+    """Настоящий короткий mp4 из трёх кадров разной яркости (0 / 150 / 210 по серой шкале)."""
+    import time as time_module
+
+    from govorilka.screenrec import Frame, ScreenRecorder
+
+    class Source:
+        def start(self, on_frame):
+            self._on_frame = on_frame
+
+        def stop(self):
+            pass
+
+        def push(self, frame):
+            self._on_frame(frame)
+
+    md = tmp_path / "2026-12-19_10-00.md"
+    md.write_text("# созвон\n", encoding="utf-8")
+    mp4 = tmp_path / "2026-12-19_10-00.mp4"
+    source = Source()
+    recorder = ScreenRecorder(source, mp4, session_t0=1000.0, fps=5)
+    recorder.start()
+    for i, value in enumerate((90, 150, 210)):
+        t = 1000.0 + i * 0.25
+        source.push(Frame(rgb=bytes([value]) * (64 * 48 * 3), width=64, height=48, taken_at=t))
+    recorder.stop()
+    assert mp4.exists()
+    _ = time_module
+    return md, mp4
+
+
+def test_thumb_provider_extracts_frame_at_moment(backend, tmp_path):
+    # M2 шаг 3 (FR-15/AC-15.1): кадр на момент реплики из настоящего видео; мусор — пустой кадр
+    from PySide6.QtCore import QSize
+
+    from govorilka.screenrec import RecordingInfo, write_sidecar
+
+    md, mp4 = _recorded_video(tmp_path)
+    write_sidecar(md, RecordingInfo(path=mp4, width=64, height=48, fps=5, frames_written=3,
+                                    frames_dropped=0, started_at=0.0, offset_s=0.25))
+    backend._on_transcript(Transcript(datetime(2026, 12, 19, 10, 0), "тест"), md)
+    assert backend.videoOffset == 0.25
+
+    provider = backend.thumb_provider
+    dark = provider.requestImage("0.0", QSize(), QSize())
+    assert not dark.isNull() and dark.width() == 64
+    assert 60 <= dark.pixelColor(2, 2).red() <= 120  # первый кадр (90) с учётом YUV-преобразования
+    bright = provider.requestImage("0.25", QSize(), QSize())  # момент реплики 0 + offset 0.25 → поздний кадр
+    assert not bright.isNull()
+    assert bright.pixelColor(2, 2).red() >= 170
+    assert provider.requestImage("мусор", QSize(), QSize()).isNull()
+    assert provider.requestImage("-5", QSize(), QSize()).isNull()
+
+
+def test_thumb_provider_caches_and_needs_video(backend, tmp_path):
+    # M2 шаг 3 (AC-15.2): повторный запрос того же момента — из кэша; без видео кадров нет
+    from PySide6.QtCore import QSize
+
+    from govorilka.screenrec import RecordingInfo, write_sidecar
+
+    md, mp4 = _recorded_video(tmp_path)
+    write_sidecar(md, RecordingInfo(path=mp4, width=64, height=48, fps=5, frames_written=3,
+                                    frames_dropped=0, started_at=0.0, offset_s=0.0))
+    provider = backend.thumb_provider
+    assert provider.requestImage("0.2", QSize(), QSize()).isNull()  # видео ещё не выбрано бэкендом
+
+    backend._on_transcript(Transcript(datetime(2026, 12, 19, 10, 0), "тест"), md)
+    first = provider.requestImage("0.2", QSize(), QSize())
+    second = provider.requestImage("0.24", QSize(), QSize())  # та же полусекундная корзина
+    assert not first.isNull() and not second.isNull()
+    assert len(provider._cache) == 1
+
+
+def test_thumb_image_loads_in_feed_with_video(backend, qapp, tmp_path):
+    # M2 шаг 3 (AC-15.1/15.2): у реплики с видео в ленте появляется превью кадра её момента
+    from govorilka.qt.app import create_engine
+    from govorilka.screenrec import RecordingInfo, write_sidecar
+
+    md, mp4 = _recorded_video(tmp_path)
+    write_sidecar(md, RecordingInfo(path=mp4, width=64, height=48, fps=5, frames_written=3,
+                                    frames_dropped=0, started_at=0.0, offset_s=0.25))
+    backend._on_transcript(Transcript(datetime(2026, 12, 19, 10, 0), "тест"), md)
+    backend._model.update([Utterance("Я", 0.0, "начало", 2.0, "mic")], [])
+    engine = create_engine(backend, strict=True)
+    root = engine.rootObjects()[0]
+
+    def thumb_ready():  # готовность кадра строка показывает свойством thumbReady (status Image в Python не читается)
+        return any(i.property("thumbReady") for i in bodies_all(root) if i.objectName() == "speechRow")
+
+    assert pump(qapp, thumb_ready, timeout=5.0)

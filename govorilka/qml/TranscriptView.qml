@@ -213,6 +213,7 @@ Item {
             required property bool first
             required property string voiceId
             required property var marks   // сомнительные слова реплики: [{"start", "end", "score", "reason"}]
+            required property real start  // M2 шаг 3: секунда начала строки — момент превью кадра
             required property string translation        // LT-1 шаг 5: живой перевод реплики, пусто — нет
             required property string translationState   // "", pending, ready, failed
             sourceComponent: kind === "mark" ? markRow : kind === "note" ? noteRow : speechRow
@@ -418,6 +419,7 @@ Item {
             objectName: "speechRow"  // M2 шаг 2: строка находится по имени (подсветка видео, превью)
             readonly property bool partial: parent.kind === "partial"
             readonly property bool videoCurrent: root.backendRef ? root.backendRef.videoAvailable && !partial && root.backendRef.currentVideoRow === parent.index : false  // M2 шаг 2 (AC-14.2)
+            readonly property bool thumbReady: thumb.status === Image.Ready  // M2 шаг 3: высота строки только за загруженным кадром
             readonly property color tint: Theme.speakerColor(parent.colorIndex)
             readonly property bool showHeader: parent.first
             readonly property bool canRename: parent.colorIndex >= 0 && !partial   // «Я» и недосказанное не переименовываем
@@ -428,6 +430,7 @@ Item {
             implicitHeight: body.implicitHeight + (showHeader ? header.height + 18 : 6)
                 + (translationText.visible ? translationText.implicitHeight + 6
                    : translatingText.visible || translationFailed.visible ? 22 : 0)
+                + (speech.thumbReady ? thumb.height + 8 : 0)  // M2 шаг 3: превью кадра под репликой, перевод не перекрывает
 
             Rectangle {   // подсветка строки под позицией видео (M2 шаг 2, AC-14.2): под содержимым, чтобы не мешать наведению
                 z: -1
@@ -602,6 +605,25 @@ Item {
                         cursorShape: Qt.PointingHandCursor
                         onClicked: backend.retryTranslation(speech.parent.index)
                     }
+                }
+            }
+            // M2 шаг 3 (FR-15): превью кадра экрана на момент реплики; без видео — ничего (пустой источник)
+            Rectangle {
+                x: 60
+                y: body.y + body.implicitHeight + (translationText.visible ? translationText.implicitHeight + 4 : translatingText.visible || translationFailed.visible ? 22 : 0) + 8
+                width: 182; height: speech.thumbReady ? 104 : 0  // невидимая обёртка не даёт картинке грузиться — высоту держит это поле
+                radius: 8
+                color: Theme.coreRaised
+                border.color: Theme.shellLine
+                Image {
+                    id: thumb
+                    objectName: "thumb"
+                    anchors.fill: parent
+                    anchors.margins: 2
+                    fillMode: Image.PreserveAspectCrop
+                    asynchronous: true
+                    source: (!speech.partial && root.backendRef && root.backendRef.videoAvailable && speech.parent.start >= 0)
+                            ? "image://thumbs/" + (speech.parent.start + root.backendRef.videoOffset).toFixed(2) : ""
                 }
             }
         }

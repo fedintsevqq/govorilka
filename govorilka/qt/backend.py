@@ -53,6 +53,7 @@ from govorilka.qt import autopaste, capture_guard, mac_overlay
 from govorilka.qt.foreground import allow_foreground_handoff, bring_to_front
 from govorilka.qt.models import TranscriptModel
 from govorilka.screen_backends import ScreenTarget
+from govorilka.qt.thumbs import VideoThumbProvider
 from govorilka.screenrec import list_screens, read_sidecar
 from govorilka.session import TRANSLATION_BUNDLE
 from govorilka.transcript import Transcript, Utterance, format_offset, write_atomic
@@ -459,6 +460,7 @@ class Backend(QObject):
         self._video_offset = 0.0  # M2 шаг 1: offset_s из sidecar — сдвиг шкалы видео относительно реплик
         self._current_video_row = -1  # M2 шаг 1: строка под позицией видео; −1 — подсветки нет
         self._video_seek_ms = -1
+        self.thumb_provider = VideoThumbProvider(self)  # M2 шаг 3: image://thumbs/ в движке app.py
         self._capture_protected: set[int] = set()  # свои окна, спрятанные из собственной записи экрана (FR-3)
         self._calendar = CalendarStore(DATA_DIR / "calendar.json")
         self._meeting_proposed = ""  # какую встречу уже предлагали: «24.12.2026 15:00»
@@ -2858,6 +2860,11 @@ class Backend(QObject):
         return self._current_video_row
 
     currentVideoRow = Property(int, _get_current_video_row, notify=currentVideoRowChanged)  # noqa: N815
+
+    def _get_video_offset(self) -> float:
+        return self._video_offset
+
+    videoOffset = Property(float, _get_video_offset, notify=videoChanged)  # noqa: N815 — M2 шаг 3: момент превью реплики
 
     @Slot(int)
     @safe_slot
