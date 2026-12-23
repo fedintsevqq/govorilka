@@ -325,8 +325,8 @@ class CallAssistant:
 
     def feed(self, speaker: str, text: str, from_other: bool) -> None:
         """Готовая фраза из записи. from_other — сказал собеседник (а не вы)."""
-        if not text.strip():
-            return
+        if not isinstance(text, str) or not text.strip():
+            return  # фраза не строкой: пропускаем, подсказки не должны падать на мусоре
         with self._lock:
             self._context.append(f"{speaker}: {text.strip()}")
             if from_other:
@@ -336,6 +336,8 @@ class CallAssistant:
 
     def retract(self, speaker: str, text: str) -> None:
         """Убирает уже показанную реплику из контекста (например, эхо, опознанное задним числом)."""
+        if not isinstance(text, str):
+            return
         line = f"{speaker}: {text.strip()}".casefold()
         with self._lock:
             for index in range(len(self._context) - 1, -1, -1):

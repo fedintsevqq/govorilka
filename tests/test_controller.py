@@ -608,3 +608,19 @@ def test_open_path_times_out_in_russian(monkeypatch, tmp_path):
     monkeypatch.setattr(controller_module.subprocess, "run", hanging)
     with pytest.raises(OSError, match="не ответила"):
         open_path(tmp_path / "f.md")
+
+
+def test_disk_room_error_survives_garbage_folder():
+    # папка None от вызывающего: «диск не узнали» — не мешаем начинать, а не TypeError из statvfs
+    assert controller_module._disk_room_error(None) is None
+    assert controller_module._disk_room_error(123) is None
+    assert controller_module._disk_room_error("нет-такой-папки") is None
+
+
+def test_same_chord_survives_garbage_inputs():
+    # комбинация/текст мусором — просто «не та», а не исключение из разбора
+    from govorilka.controller import _same_chord
+
+    assert _same_chord(None, None) is False
+    assert _same_chord(123, None) is False
+    assert _same_chord("ctrl+a", None) is False

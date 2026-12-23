@@ -71,6 +71,8 @@ PROBE_TIMEOUT_S = 4.0
 def probe_country(url: str, timeout: float = PROBE_TIMEOUT_S) -> str | None:
     """Код страны, как её видит сервис (например, «SE»). None — сервис не ответил (заблокирован или нет сети).
     Запрос анонимный: без cookies, аккаунта и текста разговора."""
+    if not isinstance(url, str) or not url:
+        return None  # адреса нет: страна неизвестна, а не ValueError из urlopen мимо перехваченного OSError
     try:
         request = urllib.request.Request(url, headers={"User-Agent": "Govorilka"})
         with urllib.request.urlopen(request, timeout=timeout, context=net.ssl_context()) as response:  # noqa: S310
@@ -86,6 +88,8 @@ def probe_country(url: str, timeout: float = PROBE_TIMEOUT_S) -> str | None:
 
 def reachable(url: str, timeout: float = PROBE_TIMEOUT_S) -> bool:
     """Отвечает ли сайт вообще (любым кодом). Нет — значит, его режет сеть: открывать бесполезно."""
+    if not isinstance(url, str) or not url:
+        return False  # адреса нет: сайт не отвечает, а не ValueError из urlopen
     try:
         request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "Govorilka"})
         with urllib.request.urlopen(request, timeout=timeout, context=net.ssl_context()):  # noqa: S310
@@ -99,18 +103,18 @@ def reachable(url: str, timeout: float = PROBE_TIMEOUT_S) -> bool:
 
 def availability_problem(target: Target, country: str | None) -> str:
     """Почему сейчас нельзя открывать сервис (пустая строка — можно)."""
-    if not target.probe:
-        return ""
+    if not isinstance(target, Target) or not target.probe:
+        return ""  # цели нет: открывать можно (дальше честно подскажет сам сервис)
     if country is None:
         return f"{target.name} сейчас не отвечает"
-    if country in BLOCKED_REGIONS:
+    if isinstance(country, str) and country in BLOCKED_REGIONS:  # список вместо кода страны ронял проверку в множестве
         return f"{target.name} не работает без VPN в вашей стране, а вход без него может привести к блокировке аккаунта"
     return ""
 
 
 def availability_hint(country: str | None) -> str:
     """Что делать дальше. Без допущений про страну: человек может быть где угодно, с VPN или без."""
-    if country in BLOCKED_REGIONS:
+    if isinstance(country, str) and country in BLOCKED_REGIONS:  # нехешируемый мусор вместо кода страны — не «заблокирован»
         return "Включите VPN и нажмите ещё раз — или выберите GigaChat, Алису или DeepSeek: им VPN не нужен."
     return "Проверьте интернет (или VPN, если он нужен в вашей стране) и нажмите ещё раз — или выберите другую нейросеть."
 

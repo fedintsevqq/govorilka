@@ -330,3 +330,17 @@ def test_assistant_queue_bounded_and_stop_never_hangs_when_worker_dead():
     t = threading.Thread(target=do_stop, daemon=True)
     t.start()
     assert stopped.wait(timeout=5)
+
+
+def test_call_assistant_feed_and_retract_survive_garbage():
+    # фраза не строкой: реплику пропускаем, а не падаем на strip() посреди созвона
+    assistant_obj = assistant.CallAssistant(lambda cancelled: assistant.ChatEndpoint("http://127.0.0.1:9/v1", "m"),
+                                            "", lambda *a: None)
+    assistant_obj.feed(None, None, False)
+    assistant_obj.feed("Гость", None, True)
+    assistant_obj.feed("Гость", 123, True)
+    assistant_obj.retract(None, None)
+    assistant_obj.retract("Гость", None)
+    assistant_obj.feed("Гость", "как дела?", True)
+    assert assistant_obj.answer_last() is True
+    assistant_obj.stop()

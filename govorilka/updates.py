@@ -42,12 +42,15 @@ class UpdateInfo:
 
 def asset_suffix(system: str | None = None, machine: str | None = None) -> str:
     """Какой файл релиза подходит этой системе: имена задаёт сборка (.github/workflows/release.yml)."""
-    system = system or sys.platform
+    if not isinstance(system, str) or not system:
+        system = sys.platform  # система не строкой: берём настоящую, а не падаем на startswith
     if system == "win32":
         return "windows-x64.exe"
     if system.startswith("linux"):
         return ""  # для Linux файлов в релизе нет: обновлять нечего, и это не ошибка
-    machine = (machine or platform.machine()).lower()
+    if not isinstance(machine, str) or not machine:
+        machine = platform.machine()  # машина не строкой: настоящая, а не падаем на lower()
+    machine = machine.lower()
     return "macos-apple-silicon.dmg" if machine in ("arm64", "aarch64") else "macos-intel.dmg"
 
 

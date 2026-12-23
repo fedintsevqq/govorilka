@@ -125,3 +125,11 @@ def test_version_parse_survives_none():
     # None вместо строки версии — «не версия», а не AttributeError
     assert version.parse(None) is None
     assert version.parse(123) is None
+
+
+def test_asset_suffix_survives_garbage_types(monkeypatch):
+    # система/машина не строкой: берём настоящую платформу, а не падаем на startswith/lower
+    monkeypatch.setattr(updates.platform, "machine", lambda: "ARM64")
+    assert updates.asset_suffix(123, None) == updates.asset_suffix(None, None)
+    assert updates.asset_suffix("darwin", 123) == "macos-apple-silicon.dmg"  # машина — настоящая (ARM64 замокали)
+    assert updates.asset_suffix("darwin", []) == "macos-apple-silicon.dmg"

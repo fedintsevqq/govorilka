@@ -91,3 +91,10 @@ def test_privacy_link_points_to_the_right_pane():
 def test_signing_identity_is_empty_outside_the_app(monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
     assert permissions.signing_identity() == ""
+
+
+def test_reset_permission_survives_garbage_arguments():
+    # служба/приложение не строкой: русский текст ошибки, а не TypeError из subprocess ещё до запуска tccutil
+    assert permissions.reset_permission("Microphone", None)
+    assert permissions.reset_permission(None, "com.example")
+    assert permissions.reset_permission(123, 456)

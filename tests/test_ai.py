@@ -425,3 +425,22 @@ def test_open_link_and_launch_survive_non_string_key():
         desktop_apps.open_link(None)
     with pytest.raises(OSError, match="установлен"):
         desktop_apps.launch(None)
+
+
+def test_availability_survives_garbage_inputs():
+    # страна-список роняла проверку «в множестве», а без цели — весь разговор о доступности сервиса
+    target = ai.TARGETS["chatgpt"]
+    assert ai.availability_problem(None, "RU") == ""
+    assert ai.availability_problem(target, []) == ""
+    assert ai.availability_problem(target, {}) == ""
+    assert "VPN" in ai.availability_problem(target, "RU")
+    assert "интернет" in ai.availability_hint([])
+    assert "VPN" in ai.availability_hint("RU")
+
+
+def test_probe_and_reachable_survive_non_string_url():
+    # адрес не строкой раньше улетал ValueError-ом из urlopen мимо перехваченного OSError
+    assert ai.probe_country(None) is None
+    assert ai.probe_country(123) is None
+    assert ai.reachable(None) is False
+    assert ai.reachable(123) is False

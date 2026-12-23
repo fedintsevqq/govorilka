@@ -60,8 +60,8 @@ def _disk_room_error(folder: Path) -> str | None:
     """
     try:
         free = shutil.disk_usage(folder).free
-    except OSError:
-        return None
+    except (OSError, TypeError, ValueError):
+        return None  # папка не похожа на путь (None от вызывающего): диск не узнали — не мешаем начинать
     if free >= RECORDING_FREE_MIN:
         return None
     return (f"Не хватает места на диске: свободно {free // 1024**2} МБ, нужно хотя бы 500 МБ — "

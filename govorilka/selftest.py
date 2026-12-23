@@ -69,6 +69,8 @@ def _problems(text: str) -> list[str]:
     слово, которое обязано прозвучать в тестовой записи (GOVORILKA_SELFTEST_EXPECT), а на Mac проверяем,
     что помощник записи звука лежит внутри приложения и запускается.
     """
+    if not isinstance(text, str):
+        text = ""  # расшифровки нет: ожидаемое слово просто не прозвучало, а не AttributeError на lower()
     problems = []
     expected = os.environ.get("GOVORILKA_SELFTEST_EXPECT", "").strip().lower()
     if expected and expected not in text.lower():

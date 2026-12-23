@@ -25,6 +25,8 @@ def can_reset() -> bool:
 
 def reset_permission(service: str, bundle_id: str = BUNDLE_ID) -> str | None:
     """`tccutil reset <служба> <приложение>`. None — получилось, иначе текст ошибки."""
+    if not isinstance(service, str) or not isinstance(bundle_id, str):
+        return "Не указана служба или приложение для сброса доступа"  # иначе TypeError из subprocess ещё до tccutil
     command = ["tccutil", "reset", service, bundle_id]
     try:
         result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", timeout=15, check=False)
