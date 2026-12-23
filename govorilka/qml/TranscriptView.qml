@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtMultimedia  // M2 шаг 2: плеер видео рядом с транскриптом
 
 // Лента транскрипта. Реплики одного говорящего идут группой: кружок с инициалом и имя только у первой.
 // Новые строки появляются коротким подъёмом с растворением; если вы прокрутили вверх, лента не дёргается,
@@ -9,6 +10,8 @@ import QtQuick.Controls
 Item {
     id: root
     property var model
+    // Бэкенд может отсутствовать (мини-окна тестов): видео-свойства тогда просто выключены, а не ошибка загрузки
+    readonly property var backendRef: typeof backend !== "undefined" ? backend : null
     property string hotkeyLabel: ""
     property bool recording: false
     signal renameRequested(string voiceId, string name, color tint)
@@ -93,10 +96,94 @@ Item {
         return parts[0].charAt(0) + (digits.length <= 2 ? digits : "")
     }
 
+    // ---------- видео созвона (M2 шаг 2, FR-14): панель видна только когда у транскрипта есть mp4 ----------
+    function videoTime(ms) {
+        const s = Math.max(0, Math.floor((ms || 0) / 1000))
+        const m = Math.floor(s / 60)
+        return m + ":" + (s % 60 < 10 ? "0" : "") + (s % 60)
+    }
+
+    MediaPlayer {
+        id: player
+        objectName: "videoPlayer"
+        source: root.backendRef ? root.backendRef.videoSource : ""
+        videoOutput: videoOut
+        audioOutput: audioOut
+        onPositionChanged: if (root.backendRef) root.backendRef.setVideoPosition(position)
+    }
+    AudioOutput { id: audioOut }
+
+    Rectangle {
+        id: videoPanel
+        objectName: "videoPanel"
+        visible: root.backendRef ? root.backendRef.videoAvailable : false
+        anchors { top: parent.top; left: parent.left; right: parent.right }
+        anchors.leftMargin: 6; anchors.rightMargin: 6; anchors.topMargin: 6
+        height: visible ? videoColumn.implicitHeight + 8 : 0
+        radius: 12
+        color: Theme.coreRaised
+        border.color: Theme.shellLine
+        clip: true
+
+        Column {
+            id: videoColumn
+            anchors { left: parent.left; right: parent.right; top: parent.top }
+            anchors.margins: 4
+            spacing: 4
+
+            VideoOutput {
+                id: videoOut
+                width: parent.width
+                height: Math.min(width * 9 / 16, 300)
+                fillMode: VideoOutput.PreserveAspectFit
+            }
+            Row {
+                id: videoControls
+                width: parent.width
+                height: 34
+                spacing: 8
+                PillButton {
+                    id: playButton
+                    text: player.playbackState === MediaPlayer.PlayingState ? "Пауза" : "Смотреть"
+                    iconName: player.playbackState === MediaPlayer.PlayingState ? "pause" : "play"
+                    implicitHeight: 34
+                    onClicked: player.playbackState === MediaPlayer.PlayingState ? player.pause() : player.play()
+                }
+                Slider {
+                    id: seekBar
+                    objectName: "videoSeek"
+                    width: Math.max(60, parent.width - playButton.implicitWidth - timeLabel.implicitWidth - 36)
+                    y: 3
+                    from: 0
+                    to: Math.max(1, player.duration)
+                    value: player.position
+                    onMoved: player.position = Math.round(value)
+                }
+                Text {
+                    id: timeLabel
+                    y: 9
+                    text: root.videoTime(player.position) + " / " + root.videoTime(player.duration)
+                    font.pixelSize: 12
+                    color: Theme.textSecondary
+                }
+            }
+        }
+    }
+
+    Connections {
+        target: root.backendRef
+        function onVideoSeekRequested(ms) { player.position = ms; player.play() }  // клик по реплике (AC-14.1)
+        function onVideoChanged() { if (!root.backendRef.videoAvailable) player.stop() }
+        function onCurrentVideoRowChanged() {  // лента следует за видео (AC-14.2)
+            if (player.playbackState === MediaPlayer.PlayingState && root.backendRef.currentVideoRow >= 0)
+                list.positionViewAtIndex(root.backendRef.currentVideoRow, ListView.Contain)
+        }
+    }
+
     ListView {
         id: list
-        anchors.fill: parent
-        anchors.margins: 6
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; top: videoPanel.bottom }
+        anchors.leftMargin: 6; anchors.rightMargin: 6; anchors.bottomMargin: 6; anchors.topMargin: 2
         clip: true
         model: root.model
         spacing: 2
@@ -178,6 +265,7 @@ Item {
             // простой щелчок по слову: сомнительное — показываем замены из словаря
             const p = root.hit(mouse.x, mouse.y)
             if (!p || p.header || p.edit || p.mark) { suggestPopup.visible = false; return }
+            if (root.backendRef && root.backendRef.videoAvailable) { root.backendRef.seekToRow(p.row); suggestPopup.visible = false; return }  // M2 шаг 2 (AC-14.1): клик ведёт видео на реплику
             const info = backend.wordInfo(p.row, p.pos)
             const loader = list.itemAtIndex(p.row)
             const body = loader && loader.item ? loader.item.body : null
@@ -327,7 +415,9 @@ Item {
         id: speechRow
         Item {
             id: speech
+            objectName: "speechRow"  // M2 шаг 2: строка находится по имени (подсветка видео, превью)
             readonly property bool partial: parent.kind === "partial"
+            readonly property bool videoCurrent: root.backendRef ? root.backendRef.videoAvailable && !partial && root.backendRef.currentVideoRow === parent.index : false  // M2 шаг 2 (AC-14.2)
             readonly property color tint: Theme.speakerColor(parent.colorIndex)
             readonly property bool showHeader: parent.first
             readonly property bool canRename: parent.colorIndex >= 0 && !partial   // «Я» и недосказанное не переименовываем
@@ -338,6 +428,16 @@ Item {
             implicitHeight: body.implicitHeight + (showHeader ? header.height + 18 : 6)
                 + (translationText.visible ? translationText.implicitHeight + 6
                    : translatingText.visible || translationFailed.visible ? 22 : 0)
+
+            Rectangle {   // подсветка строки под позицией видео (M2 шаг 2, AC-14.2): под содержимым, чтобы не мешать наведению
+                z: -1
+                anchors.fill: parent
+                anchors.margins: 2
+                radius: 10
+                visible: speech.videoCurrent
+                color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.14)
+                border.color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.35)
+            }
 
             HoverHandler { id: rowHover }   // правка реплики: карандаш появляется при наведении
             IconButton {

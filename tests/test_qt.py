@@ -2764,3 +2764,50 @@ def test_backend_without_usable_video_seek_is_noop(backend, tmp_path):
     backend.seekToRow(0)
     backend.setVideoPosition(5000)
     assert seeks == [] and backend.currentVideoRow == -1
+
+
+def _video_beside_transcript(tmp_path, offset_s=1.5):
+    from govorilka.screenrec import RecordingInfo, write_sidecar
+
+    md = tmp_path / "2026-12-19_10-00.md"
+    md.write_text("# созвон\n", encoding="utf-8")
+    mp4 = tmp_path / "2026-12-19_10-00.mp4"
+    mp4.write_bytes(b"video")
+    write_sidecar(md, RecordingInfo(path=mp4, width=64, height=48, fps=5, frames_written=10,
+                                    frames_dropped=0, started_at=0.0, offset_s=offset_s))
+    return md
+
+
+def test_video_panel_hidden_without_video_and_shown_with_it(backend, qapp, tmp_path):
+    # M2 шаг 2 (AC-14.3/14.1): без sidecar панели просмотра нет; с видео — панель и источник плеера
+    from govorilka.qt.app import create_engine
+
+    engine = create_engine(backend, strict=True)
+    root = engine.rootObjects()[0]
+    panel = root.findChild(QObject, "videoPanel")
+    player = root.findChild(QObject, "videoPlayer")
+    assert panel is not None and player is not None
+    assert panel.property("visible") is False
+
+    md = _video_beside_transcript(tmp_path)
+    backend._on_transcript(Transcript(datetime(2026, 12, 19, 10, 0), "тест"), md)
+    assert pump(qapp, lambda: panel.property("visible"))
+    assert player.property("source").fileName() == "2026-12-19_10-00.mp4"
+
+
+def test_video_current_row_highlight_follows_position(backend, qapp, tmp_path):
+    # M2 шаг 2 (AC-14.2): позиция видео подсвечивает текущую реплику в ленте
+    from govorilka.qt.app import create_engine
+
+    md = _video_beside_transcript(tmp_path)
+    backend._on_transcript(Transcript(datetime(2026, 12, 19, 10, 0), "тест"), md)
+    backend._model.update([Utterance("Я", 0.0, "начало", 2.0, "mic"),
+                           Utterance("Собеседник", 10.0, "вопрос", 12.0, "system")], [])
+    engine = create_engine(backend, strict=True)
+    root = engine.rootObjects()[0]
+    backend.setVideoPosition(11500)  # 11.5 с видео − offset 1.5 = реплика с 10 с
+    assert pump(qapp, lambda: any(i.property("videoCurrent") for i in bodies_all(root)
+                                  if i.objectName() == "speechRow"))
+    backend.setVideoPosition(1400)  # раньше offset — подсветки нет нигде
+    assert pump(qapp, lambda: not any(i.property("videoCurrent") for i in bodies_all(root)
+                                      if i.objectName() == "speechRow"))
