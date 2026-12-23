@@ -154,6 +154,18 @@ def _qimage_rgb(image: object) -> bytes | None:
         return None
 
 
+def list_screens() -> list[object]:
+    """Экраны главного приложения для пикера источника (M1 шаг 4); приложения ещё нет — пусто."""
+    try:
+        from PySide6.QtGui import QGuiApplication
+
+        app = QGuiApplication.instance()
+        return list(app.screens()) if app is not None else []
+    except Exception:  # noqa: BLE001 — перечисление экранов не должно ронять окно
+        log.exception("Не перечислил экраны для пикера")
+        return []
+
+
 class QtScreenSource:
     """Кадры с главного экрана через Qt: таймер в GUI-потоке (grabWindow только оттуда).
 

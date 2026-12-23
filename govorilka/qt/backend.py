@@ -52,6 +52,7 @@ from govorilka.eventcal import CalEvent, CalendarStore, parse_fields
 from govorilka.qt import autopaste, capture_guard, mac_overlay
 from govorilka.qt.foreground import allow_foreground_handoff, bring_to_front
 from govorilka.qt.models import TranscriptModel
+from govorilka.screenrec import QtScreenSource, list_screens
 from govorilka.session import TRANSLATION_BUNDLE
 from govorilka.transcript import Transcript, Utterance, format_offset, write_atomic
 from govorilka.translate import install_bundle, parse_catalog
@@ -557,6 +558,85 @@ class Backend(QObject):
         return settings_to_map(self.controller.settings)
 
     settings = Property("QVariantMap", _get_settings, notify=settingsChanged)
+
+    # ---------- пикер источника записи экрана (M1 шаг 4) ----------
+
+    def _screen_objects(self) -> list[object]:
+        return list_screens()
+
+    @staticmethod
+    def _screen_size(screen: object) -> tuple[int, int]:
+        """Размер экрана: у QScreen это size(); width()/height() есть не у всех обёрток."""
+        try:
+            size = screen.size()  # type: ignore[attr-defined]
+            return int(size.width()), int(size.height())
+        except Exception:  # noqa: BLE001
+            try:
+                return int(screen.width()), int(screen.height())  # type: ignore[attr-defined]
+            except Exception:  # noqa: BLE001
+                return 0, 0
+
+    @staticmethod
+    def _screen_is_primary(screen: object, primary: object) -> bool:
+        """Главный ли это экран: по identity, а если обёртка другая — по имени и размеру."""
+        if screen is primary:
+            return True
+        try:
+            return (screen.name(), Backend._screen_size(screen)) == (primary.name(), Backend._screen_size(primary))  # type: ignore[attr-defined]
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _get_screens(self) -> list[dict[str, object]]:
+        primary = QGuiApplication.primaryScreen()
+        out: list[dict[str, object]] = []
+        for number, screen in enumerate(self._screen_objects()):
+            try:
+                name = screen.name() or ""
+            except Exception:  # noqa: BLE001 — подпись не важнее самого пикера
+                name = ""
+            width, height = self._screen_size(screen)
+            is_primary = self._screen_is_primary(screen, primary)
+            detail = f"{width}×{height}" if width and height else ""
+            out.append({"index": number, "label": name or f"Экран {number + 1}", "detail": detail, "primary": is_primary})
+        return out
+
+    screens = Property("QVariantList", _get_screens, notify=settingsChanged)  # noqa: N815
+
+    def _get_screen_picker_needed(self) -> bool:
+        """Пикер перед записью: экран пишут, запоминания «всегда главный» нет и экраны вообще есть (AC-1.1)."""
+        settings = self.controller.settings
+        return bool(settings.record_screen and not settings.record_screen_always_main and self._screen_objects())
+
+    screenPickerNeeded = Property(bool, _get_screen_picker_needed, notify=settingsChanged)  # noqa: N815
+
+    @Slot(int, bool)
+    @safe_slot
+    def chooseScreen(self, index: int, remember: bool) -> None:  # noqa: N802
+        """Выбор в пикере (AC-1.2/1.4): источник — на одну запись; галочка запоминает главный экран,
+        выбор другого экрана запоминание сбрасывает. Индекс мусором — главный экран."""
+        objects = self._screen_objects()
+        primary = QGuiApplication.primaryScreen()
+        chosen = objects[index] if isinstance(index, int) and not isinstance(index, bool) and 0 <= index < len(objects) else primary
+        if chosen is None:
+            return
+        self.controller.set_screen_source(QtScreenSource(screen=chosen))
+        settings = self.controller.settings
+        if not self._screen_is_primary(chosen, primary):
+            new_flag = False
+        elif remember:
+            new_flag = True
+        else:
+            new_flag = settings.record_screen_always_main
+        if new_flag != settings.record_screen_always_main:
+            for problem in self.controller.update_settings(replace(settings, record_screen_always_main=new_flag)):
+                self.toast.emit(problem, "error")
+            self.settingsChanged.emit()
+
+    @Slot()
+    @safe_slot
+    def cancelScreenPicker(self) -> None:  # noqa: N802
+        """Отмена пикера (AC-1.3): запись идёт без видео — явно, а не умолчанием, и без ошибок."""
+        self.controller.set_screen_source(False)
 
     def _get_models(self) -> list[dict[str, str]]:
         """Готовые модели и в конце пункт «Своя модель…», который открывает выбор своей."""

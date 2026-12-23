@@ -181,6 +181,15 @@ def test_recorder_pause_drops_frames_but_keeps_timeline(tmp_path):
     assert info.frames_dropped == 0
 
 
+def test_list_screens_enumerates_platform_screens(qapp):
+    # M1 шаг 4: пикер источника перечисляет экраны платформы; в offscreen есть хотя бы один
+    from govorilka.screenrec import list_screens
+
+    screens = list_screens()
+    assert screens
+    assert screens[0].size().width() > 0 and screens[0].size().height() > 0
+
+
 def test_qt_source_without_application_is_russian_error():
     from PySide6.QtGui import QGuiApplication
 

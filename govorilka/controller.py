@@ -48,6 +48,8 @@ from govorilka.voices import VoiceBook
 
 log = logging.getLogger(__name__)
 
+_SCREEN_UNSET = object()  # источник экрана не выбирали: сессия возьмёт главный экран по умолчанию (M1 шаг 4)
+
 AUTO_CHECK_DELAY_S = 8.0  # даём окну и моделям спокойно запуститься
 AUTO_CHECK_EVERY_S = 24 * 3600
 RECORDING_FREE_MIN = 500 * 1024 * 1024  # запас места под запись: текст пишется весь созвон, место должно быть заранее
@@ -138,6 +140,7 @@ class Controller:
         self.state = AppState.IDLE
         self.engines: Engines | None = None
         self.session: Session | None = None
+        self._screen_source_pending: object = _SCREEN_UNSET  # выбор пикера экрана: действовал на одну запись
         self.file_job: FileJob | None = None
         self.transcript: Transcript | None = None
         self.last_file: Path | None = None
@@ -165,6 +168,15 @@ class Controller:
         self.apply_hotkey()
 
     # ---------- жизненный цикл ----------
+
+    def set_screen_source(self, source: object) -> None:
+        """Выбор экрана из пикера на следующую запись (M1 шаг 4): QtScreenSource, False — без видео."""
+        self._screen_source_pending = source
+
+    def _take_screen_source(self) -> object:
+        """Забирает выбор пикера: действует ровно на одну запись, дальше — умолчание сессии."""
+        pending, self._screen_source_pending = self._screen_source_pending, _SCREEN_UNSET
+        return None if pending is _SCREEN_UNSET else pending
 
     def start(self) -> None:
         self.hotkeys.start()
@@ -442,6 +454,7 @@ class Controller:
                 on_translation=self._on_session_translation,
                 on_level=self.listener.on_level,
                 on_notice=self.listener.on_status,
+                screen_source=self._take_screen_source(),
             )
             session.start()
         except PermissionDeniedError as exc:

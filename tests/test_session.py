@@ -124,6 +124,15 @@ def test_session_screen_recording_off_by_default_and_garbage_source_only_notices
     session._finish_screen()
 
 
+def test_session_screen_source_false_means_audio_only_without_notice(tmp_path):
+    # M1 шаг 4 (AC-1.3): пикер сказал «только звук» — рекордера нет и уведомления об ошибке нет
+    session, notices = _screen_session(tmp_path, True, False)
+    session._start_screen()
+    assert session._recorder is None and session.video_info is None
+    assert not any("Запись экрана" in text for text in notices)
+    session._finish_screen()
+
+
 def test_session_taps_capture_audio_into_screen_recording(tmp_path):
     # M1 шаг 1: отвод от очереди захвата (тот же приём, что ReferenceTee у эхоподавления):
     # кусок сначала уходит в распознавание, одновременно — в звуковую дорожку видео;

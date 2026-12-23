@@ -556,6 +556,19 @@ Window {
                     model: ["Родное разрешение экрана", "Не выше 1080p", "Не выше 720p — слабым компьютерам"]
                     onActivated: win.setValue("record_resolution", ["native", "1080", "720"][currentIndex])
                 }
+                RowLayout {   // M1 шаг 4 (AC-1.4): запоминание «всегда главный» сбрасывается здесь же
+                    Layout.fillWidth: true
+                    visible: win.draft.record_screen_always_main === true
+                    spacing: 10
+                    Text {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: "Перед записью экран не спрашиваем: всегда главный"
+                        font.pixelSize: 13
+                        color: Theme.textSecondary
+                    }
+                    PillButton { text: "Спрашивать"; tip: "Снова показывать выбор экрана перед каждой записью"; implicitHeight: 36; onClicked: win.setValue("record_screen_always_main", false) }
+                }
                 ToggleRow { title: "Различать голоса"; hint: "«Собеседник 1», «Собеседник 2»… у каждого свой цвет. После созвона подписи уточняются по всем фразам сразу. Список участников Говорилка читает из окна Zoom или Телемоста сама. Нажмите на имя в ленте, чтобы подписать человека."; checked: win.draft.split_speakers === true; onToggled: (v) => win.setValue("split_speakers", v) }
                 ToggleRow { title: "Живой перевод RU→EN"; hint: "Каждая реплика сразу получает английский перевод второй строкой в ленте и в файле транскрипта. Перевод целиком на этом компьютере, без интернета."; checked: win.draft.translate_enabled === true; onToggled: (v) => win.setValue("translate_enabled", v) }
                 Rectangle {   // LT-1 шаг 4: локальная модель перевода скачивается из каталога

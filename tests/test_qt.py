@@ -2506,3 +2506,36 @@ def test_selection_text_survives_garbage_rows(qapp):
     model.update([Utterance("Я", 0, "привет", 1, "mic")], [], lambda value: value)
     assert model.selection_text("a", 0, 0, 0) == ""
     assert model.selection_text(None, None, None, None) == ""
+
+
+def test_screen_picker_logic(backend, monkeypatch):
+    # M1 шаг 4 (AC-1.1/1.3/1.4): пикер нужен только при включённой записи экрана без запомненного главного;
+    # выбор с галочкой запоминает, отмена — явное «без видео», источник действует один раз (на одну запись)
+    import govorilka.controller as controller_module
+    from govorilka.screenrec import QtScreenSource
+
+    monkeypatch.setattr(controller_module, "save_settings", lambda s: True)
+    b = backend
+    assert b.screenPickerNeeded is False  # запись экрана выключена — пикера нет
+    b.setOption("record_screen", True)
+    assert b.screenPickerNeeded is True
+    assert len(b.screens) >= 1  # в offscreen — хотя бы главный экран
+    assert b.screens[0]["primary"] is True and "главный" not in str(b.screens[0]["detail"])  # «главный» дописывает QML
+
+    b.chooseScreen(0, True)  # главный + «всегда главный, не спрашивать»
+    assert b.controller.settings.record_screen_always_main is True
+    assert b.screenPickerNeeded is False
+    pending = b.controller._take_screen_source()
+    assert isinstance(pending, QtScreenSource)
+    assert b.controller._take_screen_source() is None  # источник — на одну запись
+
+    b.cancelScreenPicker()  # «только звук»: явно без видео, а не умолчание
+    assert b.controller._take_screen_source() is False
+
+    b.chooseScreen(0, False)  # главный без галочки: прежнее запоминание не трогаем
+    assert b.controller.settings.record_screen_always_main is True
+    b.controller._take_screen_source()
+
+    b.chooseScreen(99, False)  # индекс мусором — откат к главному, без падений
+    assert b.controller.settings.record_screen_always_main is True
+    assert isinstance(b.controller._take_screen_source(), QtScreenSource)

@@ -629,6 +629,8 @@ class Session:
         """
         if not getattr(self._settings, "record_screen", False) or self._recorder is not None:
             return
+        if self._screen_source is False:
+            return  # пикер сказал «только звук» (M1 шаг 4, AC-1.3): видео в этот раз нет, и это не ошибка
         # M1 шаг 2: качество из настроек; на слабом железе умолчания понижает авто-пресет — один раз объясняем
         fps = sanitize_fps(getattr(self._settings, "record_fps", 30))
         resolution = sanitize_resolution(getattr(self._settings, "record_resolution", "native"))

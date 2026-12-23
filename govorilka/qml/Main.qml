@@ -185,7 +185,8 @@ ApplicationWindow {
                     background: Item {}
                     selectByMouse: true
                     Accessible.name: "Тема созвона"
-                    onAccepted: if (window.idle) backend.toggleRecording(text)
+                    onAccepted: if (window.idle && backend.screenPickerNeeded) screenPicker.ask()
+                                else if (window.idle) backend.toggleRecording(text)
                 }
             }
 
@@ -375,7 +376,11 @@ ApplicationWindow {
                         phase: window.phase
                         level: Math.max(backend.micLevel, backend.systemLevel)
                         enabled: window.idle || window.live
-                        onClicked: backend.toggleRecording(titleField.text)
+                        // M1 шаг 4: при включённой записи экрана сначала пикер экрана; отмена = только звук
+                        onClicked: {
+                            if (window.idle && backend.screenPickerNeeded) screenPicker.ask()
+                            else backend.toggleRecording(titleField.text)
+                        }
                     }
 
                     Text {
@@ -736,6 +741,11 @@ ApplicationWindow {
         function onMeetingProposal(dateText, timeText, title) { eventSheet.askProposal(dateText, timeText, title) }
     }
     SpeechSheet { id: speechSheet }
+    ScreenPicker {
+        id: screenPicker
+        onChosen: (index, remember) => { backend.chooseScreen(index, remember); backend.toggleRecording(titleField.text) }
+        onAudioOnly: { backend.cancelScreenPicker(); backend.toggleRecording(titleField.text) }
+    }
 
     Onboarding { id: tour }
     FeatureGuide { id: featureGuide }
