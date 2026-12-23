@@ -43,7 +43,7 @@ from govorilka.pipeline import TextEvent
 from govorilka.refine import refine_transcript, remember_names
 from govorilka.recognizer import RecognizerError
 from govorilka.session import Session
-from govorilka.transcript import Transcript, Utterance, write_atomic
+from govorilka.transcript import Transcript, Utterance, organize_transcripts, write_atomic
 from govorilka.voices import VoiceBook
 
 log = logging.getLogger(__name__)
@@ -169,6 +169,24 @@ class Controller:
     def start(self) -> None:
         self.hotkeys.start()
         self._schedule_update_check(AUTO_CHECK_DELAY_S)
+        if not self.settings.folders_migrated:  # M1 шаг 3: первый запуск — раскладываем старое по папкам в фоне
+            threading.Thread(target=self._migrate_folders_once, name="folders-migration", daemon=True).start()
+
+    def _migrate_folders_once(self) -> None:
+        """Один раз: плоские записи переезжают в папки созвонов; маркер — в настройках (AC-7.3).
+
+        Идёт в фоне: поиск читает обе раскладки, поэтому окно не ждёт. Сбой — только журнал:
+        миграцию повторим при следующем запуске, а не теряем записи.
+        """
+        try:
+            moved = organize_transcripts(self.settings.transcripts_path)
+        except Exception:  # noqa: BLE001 — раскладка не должна ронять запуск приложения
+            log.exception("Не разложил старые записи по папкам")
+            return
+        if moved:
+            log.info("Разложил по папкам созвонов %d старых записей", moved)
+        self.settings = replace(self.settings, folders_migrated=True)
+        save_settings(self.settings)
 
     # ---------- обновления ----------
 

@@ -230,8 +230,17 @@ def search(folder: Path | str, query: str, limit: int = MAX_RESULTS, speaker: st
             return when is not None and when >= deadline
         return True
 
+    # M1 шаг 3: читаем обе раскладки — плоскую (старые записи) и папки созвонов; порядок — по времени файла
+    candidates = [path for path in (*root.glob("*.md"), *root.glob("*/*.md")) if path.is_file()]
+
+    def _newest(path: Path) -> tuple[float, str]:
+        try:
+            return path.stat().st_mtime, str(path)
+        except OSError:
+            return 0.0, str(path)
+
     out: list[Match] = []
-    for path in sorted(root.glob("*.md"), reverse=True):  # имя начинается с даты: новые созвоны выше
+    for path in sorted(candidates, key=_newest, reverse=True):  # новые созвоны выше
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:

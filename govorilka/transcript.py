@@ -341,9 +341,10 @@ class Transcript:
             return list(self._items)
 
     def default_filename(self) -> str:
+        # M1 шаг 3: корень — [Название_]дата_время; папка созвона носит то же имя
         stamp = self.started_at.strftime("%Y-%m-%d_%H-%M")
         suffix = safe_filename(self.title)
-        return f"{stamp}_{suffix}.md" if suffix else f"{stamp}.md"
+        return f"{suffix}_{stamp}.md" if suffix else f"{stamp}.md"
 
     def to_markdown(self) -> str:
         heading = _one_line(self.title) or "Созвон"  # перевод строки в теме разорвал бы заголовок файла
@@ -435,6 +436,83 @@ def unique_path(path: Path) -> Path:
     return path
 
 
+_STEM_DATE_RE = re.compile(r"(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})")
+SATELLITE_SUFFIXES = (".mp4", ".video.json", ".docx", ".txt", ".srt")  # файлы того же корня, что едут за транскриптом
+
+
+def _is_our_stem(stem: object) -> bool:
+    """Похоже ли имя на корень записи Говорилки — в старой (дата первой) или новой (название первым) раскладке.
+
+    Дата обязана быть правдоподобной, а в новой раскладке — либо в самом конце корня, либо перед
+    суффиксом _2/_3 второй записи в ту же минуту. Чужие файлы с похожей датой в середине не трогаем.
+    """
+    if not isinstance(stem, str):
+        return False
+    match = _STEM_DATE_RE.search(stem)
+    if match is None:
+        return False
+    _year, month, day, hour, minute = (int(group) for group in match.groups())
+    if not (1 <= month <= 12 and 1 <= day <= 31 and hour <= 23 and minute <= 59):
+        return False
+    tail = stem[match.end():]
+    if match.start() == 0:
+        return tail == "" or tail.startswith("_")
+    return tail == "" or re.fullmatch(r"_\d+", tail) is not None
+
+
+def _move_into_folder(root: Path, folder: Path, stem: str) -> bool:
+    """Перемещает транскрипт и его спутники с тем же корнем в папку; лежащее в папке не перезаписывает."""
+    moved = False
+    for name in [f"{stem}.md", *(f"{stem}{suffix}" for suffix in SATELLITE_SUFFIXES)]:
+        source, target = root / name, folder / name
+        if not source.is_file() or target.exists():
+            continue
+        try:
+            source.replace(target)  # переименование в пределах папки: атомарно, прерывание безопасно
+            moved = True
+        except OSError:
+            log.exception("Не переложил %s в папку созвона", name)
+    return moved
+
+
+def organize_transcripts(directory: object) -> int:
+    """Автоконвертация старой плоской раскладки в папки созвонов (M1 шаг 3, AC-7.3–7.5).
+
+    Своими считаются только файлы по шаблону наших имён; чужие не трогаются. Повторный запуск —
+    no-op, прерванный (md уже в папке, спутник снаружи) — дозагружается. Возвращает, сколько
+    созвонов было переложено/дозагружено. Корень мусором — честный 0, а не падение запуска.
+    """
+    try:
+        root = Path(directory)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return 0
+    if not root.is_dir():
+        return 0
+    stems: set[str] = set()
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        log.exception("Не прочитал папку записей для раскладки по папкам")
+        return 0
+    for entry in entries:
+        if entry.is_dir():
+            if _is_our_stem(entry.name) and (entry / f"{entry.name}.md").is_file():
+                stems.add(entry.name)  # папка созвона: вдруг спутник ещё плоский (прерванная конвертация)
+        elif entry.is_file() and entry.suffix == ".md" and _is_our_stem(entry.stem):
+            stems.add(entry.stem)
+    moved = 0
+    for stem in sorted(stems):
+        folder = root / stem
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            log.exception("Не создал папку созвона %s", folder)
+            continue
+        if _move_into_folder(root, folder, stem):
+            moved += 1
+    return moved
+
+
 def _disk_error_text(exc: OSError) -> str:
     """По-русски, почему не записалось: английский strerror ОС виден только в журнале."""
     if exc.errno == errno.ENOSPC:
@@ -460,7 +538,15 @@ class AutoSaver:
         if not isinstance(transcript, Transcript):
             raise TypeError("Автосохранение требует Transcript, а не другой объект")
         self.transcript = transcript
-        self.path = unique_path(Path(directory) / transcript.default_filename())
+        # M1 шаг 3: у каждого созвона своя папка с именем файла; вторая запись в ту же минуту — соседняя _2
+        base_directory = Path(directory)
+        stem = Path(transcript.default_filename()).stem
+        candidate = stem
+        for number in range(2, 1000):
+            if not (base_directory / candidate).exists():
+                break
+            candidate = f"{stem}_{number}"
+        self.path = base_directory / candidate / f"{candidate}.md"
         self._on_state = on_state if callable(on_state) else lambda _: None  # обработчик мусором — тихий, а не TypeError при первой ошибке записи
         self._failed = False
         self._lock = threading.Lock()  # сохраняют и поток распознавания, и окно

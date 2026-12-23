@@ -160,6 +160,7 @@ class Settings:
     skipped_update: str = ""  # версию, от которой человек отказался, не предлагаем снова
     unload_after_min: int = 10  # через сколько минут без записи выгружать модели из памяти (0 — никогда)
     tour_done: bool = False  # инструкцию при первом запуске уже прошли или пропустили
+    folders_migrated: bool = False  # плоские записи разложены по папкам созвонов (M1 шаг 3); дальше — только новые
     remember_voices: bool = False  # запоминать голоса знакомых и узнавать их (биометрия: по желанию, локально)
     settings_version: int = SETTINGS_VERSION
 

@@ -42,7 +42,8 @@ def test_safe_filename_strips_forbidden_chars():
 
 
 def test_default_filename():
-    assert make().default_filename() == "2026-10-23_14-05_Планёрка_QA.md"
+    # M1 шаг 3: корень файла — [Название_]дата_время (папка созвона будет с тем же именем)
+    assert make().default_filename() == "Планёрка_QA_2026-10-23_14-05.md"
     assert Transcript(datetime(2026, 1, 2, 3, 4)).default_filename() == "2026-01-02_03-04.md"
 
 
@@ -79,7 +80,7 @@ def test_two_records_in_the_same_minute_get_different_files(tmp_path):
     second.save()
     assert first.path != second.path
     assert second.path.name.endswith("_2.md")
-    assert len(list(tmp_path.glob("*.md"))) == 2
+    assert len(list(tmp_path.rglob("*.md"))) == 2  # M1 шаг 3: каждый созвон — в своей папке
 
 
 def test_save_reports_a_problem_once_and_then_recovery(tmp_path, monkeypatch):
@@ -95,7 +96,12 @@ def test_save_reports_a_problem_once_and_then_recovery(tmp_path, monkeypatch):
                         lambda path, text: (_ for _ in ()).throw(OSError(errno.ENOSPC, "No space left on device")))
     assert saver.save() is None and states and states[-1] == "нет места на диске"
     assert saver.save() is None and len(states) == 1  # второй раз не повторяем
-    monkeypatch.setattr("govorilka.transcript.write_atomic", lambda path, text: path.write_text(text, encoding="utf-8"))
+
+    def recovering_write(path, text):
+        path.parent.mkdir(parents=True, exist_ok=True)  # как настоящий write_atomic: папка созвона может отсутствовать
+        return path.write_text(text, encoding="utf-8")
+
+    monkeypatch.setattr("govorilka.transcript.write_atomic", recovering_write)
     assert saver.save() == saver.path and states[-1] is None  # сохранение снова работает
 
 
@@ -309,7 +315,7 @@ def test_voice_naming_and_replacement_survive_garbage():
     assert len(tr.utterances) == 0
     # время начала мусором: транскрипт всё равно работает и называется файлом
     odd = Transcript("не-время", "тест")
-    assert odd.default_filename().endswith("_тест.md")
+    assert odd.default_filename().startswith("тест_") and odd.default_filename().endswith(".md")  # M1 шаг 3: название первым
     assert odd.to_markdown().startswith("# тест")
     # итоги мусором: экспорт не падает
     tr.summary = 123
@@ -323,7 +329,7 @@ def test_autosaver_and_writers_survive_garbage(tmp_path):
 
     tr = Transcript(datetime(2026, 12, 19), "тест")
     # папка строкой — нормальный путь; числом — понятный TypeError, транскрипт обязан быть Transcript
-    assert AutoSaver(tr, str(tmp_path)).path.parent == tmp_path
+    assert AutoSaver(tr, str(tmp_path)).path.parent == tmp_path / "тест_2026-12-19_00-00"  # M1 шаг 3: папка созвона
     with pytest.raises(TypeError):
         AutoSaver(tr, 123)
     with pytest.raises(TypeError):
@@ -343,6 +349,58 @@ def test_autosaver_and_writers_survive_garbage(tmp_path):
     assert unique_path(str(target)) == tmp_path / "запись_2.txt"  # файл занят — следующая свободная нумерация
     with pytest.raises(TypeError):
         unique_path(None)
+
+
+def test_autosaver_writes_into_meeting_folder(tmp_path):
+    # M1 шаг 3 (AC-7.1): с названием — папка «Название_дата_время», файл внутри с тем же корнем; без — по дате
+    titled = AutoSaver(Transcript(datetime(2026, 12, 19, 10, 0), "Бюджет"), tmp_path)
+    assert titled.save() is not None
+    assert titled.path == tmp_path / "Бюджет_2026-12-19_10-00" / "Бюджет_2026-12-19_10-00.md"
+    assert titled.path.exists()
+
+    plain = AutoSaver(Transcript(datetime(2026, 12, 19, 11, 30)), tmp_path)
+    plain.save()
+    assert plain.path == tmp_path / "2026-12-19_11-30" / "2026-12-19_11-30.md"
+
+
+def test_organize_transcripts_moves_flat_calls_into_folders(tmp_path):
+    # M1 шаг 3 (AC-7.3/AC-7.4): свои плоские записи (md+спутники) переезжают в папки,
+    # чужие файлы и даты-«не даты» не трогаем; повторный запуск — no-op
+    from govorilka.transcript import organize_transcripts
+
+    stem = "2026-12-19_10-00_Бюджет"  # старая раскладка: дата первой
+    (tmp_path / f"{stem}.md").write_text("# Бюджет\n", encoding="utf-8")
+    (tmp_path / f"{stem}.mp4").write_bytes(b"video")
+    (tmp_path / f"{stem}.video.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "Бюджет_2026-12-19_12-00.md").write_text("# Новый формат\n", encoding="utf-8")
+    (tmp_path / "заметки.md").write_text("моё", encoding="utf-8")
+    (tmp_path / "2026-13-40_25-99_Фейк.md").write_text("не дата", encoding="utf-8")
+
+    assert organize_transcripts(tmp_path) == 2
+    folder = tmp_path / stem
+    assert (folder / f"{stem}.md").exists() and (folder / f"{stem}.mp4").exists()
+    assert (folder / f"{stem}.video.json").exists()
+    assert (tmp_path / "Бюджет_2026-12-19_12-00" / "Бюджет_2026-12-19_12-00.md").exists()
+    assert (tmp_path / "заметки.md").exists() and (tmp_path / "2026-13-40_25-99_Фейк.md").exists()
+    assert organize_transcripts(tmp_path) == 0  # повторный запуск ничего не двигает
+
+
+def test_organize_transcripts_finishes_interrupted_move(tmp_path):
+    # M1 шаг 3 (AC-7.5): конвертация прервалась после md — спутник дозагружается, md не дублируется;
+    # мусорный корень — честный 0, а не падение
+    from govorilka.transcript import organize_transcripts
+
+    stem = "2026-12-19_10-00_Бюджет"
+    folder = tmp_path / stem
+    folder.mkdir()
+    (folder / f"{stem}.md").write_text("# Бюджет\n", encoding="utf-8")
+    (tmp_path / f"{stem}.mp4").write_bytes(b"video")
+
+    assert organize_transcripts(tmp_path) == 1
+    assert (folder / f"{stem}.mp4").exists()
+    assert organize_transcripts(tmp_path / "нет-такой-папки") == 0
+    assert organize_transcripts(None) == 0
+    assert organize_transcripts(123) == 0
 
 
 def test_utterance_coerces_garbage_fields():

@@ -289,3 +289,28 @@ def test_search_finds_english_translation_and_attaches_it(tmp_path):
     # фильтр по говорящему работает и для английского совпадения
     assert search.search(tmp_path, "budget", speaker="Аня") == []
     assert len(search.search(tmp_path, "approved", speaker="я")) == 1
+
+
+def test_search_reads_meeting_folders_and_flat_layout(tmp_path):
+    # M1 шаг 3: поиск читает обе раскладки — плоскую (старые) и папки созвонов (новые); новые выше
+    import os
+    from datetime import datetime
+
+    from govorilka import search
+    from govorilka.transcript import Transcript, Utterance
+
+    folder = tmp_path / "Бюджет_2026-12-19_10-00"
+    folder.mkdir()
+    fresh = Transcript(datetime(2026, 12, 19, 10, 0), "Финансы")  # заголовок без «бюджет»: матч только по реплике
+    fresh.add(Utterance("Я", 5.0, "бюджет принят", 7.0, "mic"))
+    (folder / "Бюджет_2026-12-19_10-00.md").write_text(fresh.to_markdown(), encoding="utf-8")
+
+    flat = tmp_path / "2026-12-18_09-00.md"
+    old = Transcript(datetime(2026, 12, 18, 9, 0), "Старый")
+    old.add(Utterance("Аня", 3.0, "бюджет прошлого года", 4.0, "system"))
+    flat.write_text(old.to_markdown(), encoding="utf-8")
+    os.utime(flat, (1000.0, 1000.0))  # плоский файл заведомо старше папки
+
+    found = search.search(tmp_path, "бюджет")
+    assert len(found) == 2
+    assert found[0].title == "Финансы" and found[1].title == "Старый"  # новые созвоны первыми, как раньше

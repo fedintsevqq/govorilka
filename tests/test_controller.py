@@ -113,6 +113,17 @@ def app(monkeypatch, tmp_path):
     return Controller(listener, Settings(transcripts_dir=str(tmp_path)), hotkeys=FakeHotkeys()), listener
 
 
+def test_first_start_organizes_flat_transcripts_into_folders(app, tmp_path):
+    # M1 шаг 3 (AC-7.3): первый запуск новой версии сам раскладывает старые плоские записи по папкам
+    c, _events = app
+    (tmp_path / "2026-12-19_10-00_Бюджет.md").write_text("# Бюджет\n", encoding="utf-8")
+    (tmp_path / "чулое.md").write_text("не трогать", encoding="utf-8")
+    c.start()
+    assert wait_for(lambda: c.settings.folders_migrated)
+    assert (tmp_path / "2026-12-19_10-00_Бюджет" / "2026-12-19_10-00_Бюджет.md").exists()
+    assert (tmp_path / "чулое.md").exists()
+
+
 def test_full_recording_cycle(app):
     c, events = app
     assert c.start_recording("Планёрка")
