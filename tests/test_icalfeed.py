@@ -434,3 +434,17 @@ def test_fetch_non_string_url_is_russian_value_error():
     for url in (None, 123):
         with pytest.raises(ValueError, match="http"):
             icalfeed.fetch(url)
+
+
+def test_date_at_year_boundary_survives_value_error_from_astimezone(monkeypatch):
+    # Python 3.12 на границе года бросает из astimezone() ValueError (а не OverflowError):
+    # событие-дата на 31.12.9999 не должно теряться из-за пояса окружения
+    import datetime as dtmod
+
+    class Boom(dtmod.datetime):
+        def astimezone(self, tz=None):  # noqa: ARG002 — поведение 3.12 у края года
+            raise ValueError("year 10000 is out of range")
+
+    monkeypatch.setattr(icalfeed, "datetime", Boom)
+    out = icalfeed._parse_dt({}, "99991231")
+    assert out is not None and out.year == 9999

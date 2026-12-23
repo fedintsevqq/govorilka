@@ -44,7 +44,7 @@ def _start_moment(start: str) -> float:
         if moment.tzinfo is None:
             moment = moment.astimezone()  # местное время компьютера → тот же момент с поясом
         return moment.astimezone(timezone.utc).timestamp()
-    except (OverflowError, OSError):  # год 9999 на Windows: местный пояс не перевести — считаем по UTC
+    except (OverflowError, OSError, ValueError):  # год 9999: на 3.12 это ValueError, на Windows — OSError; считаем по UTC
         return moment.replace(tzinfo=timezone.utc).timestamp()
 
 
