@@ -38,6 +38,7 @@ jobs:
         env:
           PYTHONIOENCODING: utf-8   # консоль Windows в CI не печатает кириллицу
       - name: Tests (core)
+        shell: bash
         run: |
           set -o pipefail
           python -m pytest -q tests --ignore=tests/test_qt.py --no-header | tee pytest-core.txt
@@ -132,6 +133,7 @@ jobs:
         env:
           PYTHONIOENCODING: utf-8   # консоль Windows в CI не печатает кириллицу
       - name: Tests (core)
+        shell: bash
         run: |
           set -o pipefail
           python -m pytest -q tests --ignore=tests/test_qt.py --no-header | tee pytest-core.txt
@@ -256,6 +258,7 @@ jobs:
           PYTHONIOENCODING: utf-8
           QT_QPA_PLATFORM: offscreen   # без экрана: программная отрисовка
       - name: Tests (core)
+        shell: bash
         run: |
           set -o pipefail
           python -m pytest -q tests --ignore=tests/test_qt.py --no-header | tee pytest-core.txt

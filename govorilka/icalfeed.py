@@ -112,11 +112,13 @@ def _parse_dt(params: dict[str, str], value: str) -> datetime | None:
     value = value.strip()
     if params.get("VALUE") == "DATE" or (len(value) == 8 and "T" not in value):
         try:
-            return datetime.strptime(value, "%Y%m%d").astimezone()  # весь день — от полуночи местного
+            parsed = datetime.strptime(value, "%Y%m%d")
         except ValueError:
             return None
+        try:
+            return parsed.astimezone()  # весь день — от полуночи местного
         except (OverflowError, OSError):  # 31.12.9999 не влезает в местный пояс; на Windows это OSError от CRT
-            return datetime.strptime(value, "%Y%m%d").replace(tzinfo=timezone.utc)
+            return parsed.replace(tzinfo=timezone.utc)
     if len(value) > 8 and value[8] == " ":  # фиды с пробелом вместо «T» («20261220 100000») — та же дата
         value = value[:8] + "T" + value[9:]
     zulu = value.endswith(("Z", "z"))  # UTC метят и маленькой «z» — событие от этого не должно теряться
