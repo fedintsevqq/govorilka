@@ -777,3 +777,11 @@ def test_phrase_processor_survives_garbage_callbacks():
 
     processor = PhraseProcessor(123, None, None, 123, diarizer=object(), on_problem=123, on_relabel="x")
     processor.handle(SegmentEvent("final", np.zeros(480, dtype=np.float32), 0.0))
+
+
+def test_source_pipeline_ctor_survives_garbage_processor():
+    # процессор мусором: поток назван нейтрально, конструктор не падает на processor.source
+    from govorilka.pipeline import SourcePipeline
+
+    pipe = SourcePipeline(None, None, "x", on_level=123)
+    assert pipe._thread.name == "pipeline-?"  # noqa: SLF001 — имя потока видно в логах

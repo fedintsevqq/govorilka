@@ -155,3 +155,11 @@ def test_quantization_survives_garbage_name():
     assert models._quantization("asr", 123) is None
     assert models._quantization("vad", None) is None
     assert models._quantization("asr", "gigaam-v3-e2e-ctc") is None
+
+
+def test_ensure_downloaded_rejects_garbage_kind():
+    # вид модели мусором: русская ValueError, а не сырой KeyError из словаря резолверов
+    with pytest.raises(ValueError, match="Неизвестный вид модели"):
+        models.ensure_downloaded("мусор", 123, 123, 123)
+    with pytest.raises(ValueError, match="Неизвестный вид модели"):
+        models.ensure_downloaded(123, None, None, 123)

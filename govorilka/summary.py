@@ -851,6 +851,8 @@ def template_format(template: str) -> str:
 
 def clean_answer(text: str) -> str:
     """Убирает рассуждения моделей (<think>…</think>) и лишние пустые строки."""
+    if not isinstance(text, str):
+        return ""  # ответ мусором: пустой, а не TypeError из re
     text = re.sub(r"<think>.*?(?:</think>|$)", "", text, flags=re.DOTALL)  # недописанные размышления тоже вырезаем
     # раздел, в котором модель написала «Нет» или «—», не показываем: пустой раздел только мешает
     text = re.sub(r"(?m)^#{2,4} [^\n]+\n\s*(?:(?:нет данных|данных нет|нет|—|-|не указано)\.?\s*)?(?=\n#|\Z)", "", text, flags=re.IGNORECASE)
@@ -945,6 +947,12 @@ def _split_long_line(line: str, limit: int) -> list[str]:
 
 def split_transcript(text: str, limit: int = CHUNK_CHARS) -> list[str]:
     """Длинный разговор — на куски по строкам: реплика не разрывается, если только она сама не длиннее куска."""
+    if not isinstance(text, str):
+        text = ""  # разговор мусором: пустой, а не AttributeError на splitlines
+    try:
+        limit = int(limit)  # лимит мусором: обычный размер куска, а не TypeError на сравнении
+    except (OverflowError, TypeError, ValueError):
+        limit = CHUNK_CHARS
     limit = max(1, limit)
     chunks, current, size = [], [], 0
     for line in text.splitlines():

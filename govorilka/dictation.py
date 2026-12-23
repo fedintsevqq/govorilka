@@ -10,6 +10,7 @@ import logging
 import queue
 import threading
 import time
+from math import isfinite
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 
@@ -80,16 +81,24 @@ class Dictation:
         on_limit: Callable[[], None] = lambda: None,
         preroll: list[AudioChunk] | None = None,
     ) -> None:
+        # движки мусором: понятный отказ сразу, а не AttributeError на engines.vad в конструкторе
+        make_detector = getattr(getattr(engines, "vad", None), "detector", None)
+        if not callable(make_detector):
+            raise ValueError("Модели не загружены: диктовка недоступна")
         self._engines = engines
         self._audio = audio
-        self._on_level = on_level
-        self._max_s = max_s
-        self._on_limit = on_limit
-        self._preroll = preroll or []
+        self._on_level = on_level if callable(on_level) else (lambda _l: None)
+        try:
+            max_s_value = float(max_s)  # предел мусором: обычный, а не TypeError на сравнении в потоке
+            self._max_s = max_s_value if isfinite(max_s_value) else MAX_S
+        except (OverflowError, TypeError, ValueError):
+            self._max_s = MAX_S
+        self._on_limit = on_limit if callable(on_limit) else (lambda: None)
+        self._preroll = list(preroll) if isinstance(preroll, (list, tuple)) else []
         self._owns_audio = audio is None
         self._queue: queue.Queue[AudioChunk] = queue.Queue(maxsize=QUEUE_LIMIT)
         self._capture: Capture | None = None
-        self._segmenter = Segmenter(detector=engines.vad.detector())
+        self._segmenter = Segmenter(detector=make_detector())
         self._recognize = ThreadPoolExecutor(max_workers=1, thread_name_prefix="dictation-asr")  # фразы по порядку
         self._parts: list[Future[str | None]] = []
         self._heard_s = 0.0

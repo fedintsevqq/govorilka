@@ -1,6 +1,7 @@
 """Чужой календарь по ссылке: .ics разбирается, мусор не роняет, ссылки хранятся."""
 
 import io
+import json
 import urllib.error
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -448,3 +449,15 @@ def test_date_at_year_boundary_survives_value_error_from_astimezone(monkeypatch)
     monkeypatch.setattr(icalfeed, "datetime", Boom)
     out = icalfeed._parse_dt({}, "99991231")
     assert out is not None and out.year == 9999
+
+
+def test_load_and_save_feeds_survive_garbage(tmp_path):
+    # путь/список мусором: пустой список и валидный JSON, а не AttributeError на read_text
+    assert icalfeed.load_feeds(123) == []
+    assert icalfeed.load_feeds(None) == []
+    assert icalfeed.load_feeds("нет-такого.json") == []
+    target = tmp_path / "feeds.json"
+    icalfeed.save_feeds(target, "строка")
+    assert json.loads(target.read_text(encoding="utf-8")) == []
+    icalfeed.save_feeds(target, [123, "https://example.com/x.ics"])
+    assert icalfeed.load_feeds(target) == ["https://example.com/x.ics"]

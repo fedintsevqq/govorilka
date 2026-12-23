@@ -103,7 +103,17 @@ def svg(name: str, color: str, opacity: float = 1.0) -> bytes:
 
 
 def render(name: str, color: QColor | str, size: int) -> QImage:
-    color = QColor(color)
+    try:
+        qcolor = QColor(color)
+        if not qcolor.isValid():
+            qcolor = QColor(255, 255, 255)  # цвет строкой-мусором: белый значок, а не молчаливый чёрный
+    except (TypeError, ValueError, RuntimeError):
+        qcolor = QColor(255, 255, 255)  # цвет мусором: белый по умолчанию, а не TypeError из PySide
+    color = qcolor
+    try:
+        size = int(size)  # размер мусором: обычный значок 24, а не TypeError у QImage/QRectF
+    except (OverflowError, TypeError, ValueError):
+        size = 24
     image = QImage(size, size, QImage.Format.Format_ARGB32_Premultiplied)
     image.fill(Qt.GlobalColor.transparent)
     renderer = QSvgRenderer(QByteArray(svg(name, color.name(QColor.NameFormat.HexRgb), color.alphaF())))

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
+from math import isfinite
 from typing import Literal
 
 import numpy as np
@@ -41,6 +42,14 @@ class SegmenterParams:
     partial_growth: float = 0.2
 
 
+def _finite_or(value: object, default: float) -> float:
+    try:
+        number = float(value)  # type: ignore[arg-type] — поле параметров приходит любым от вызывающих
+    except (OverflowError, TypeError, ValueError):
+        return default
+    return number if isfinite(number) else default
+
+
 @dataclass(frozen=True)
 class _Frame:
     samples: np.ndarray
@@ -56,7 +65,16 @@ class Segmenter:
         sample_rate: int = SAMPLE_RATE,
     ) -> None:
         # части мусором (число вместо детектора/параметров): рабочие умолчания, а не падения в конструкторе
-        self._p = params if isinstance(params, SegmenterParams) else SegmenterParams()
+        source = params if isinstance(params, SegmenterParams) else SegmenterParams()
+        self._p = SegmenterParams(  # числовые поля мусором — умолчания, а не TypeError на сравнениях в потоке фраз
+            silence_end_s=_finite_or(source.silence_end_s, 0.7),
+            max_segment_s=_finite_or(source.max_segment_s, 20.0),
+            cut_search_s=_finite_or(source.cut_search_s, 2.0),
+            min_speech_s=_finite_or(source.min_speech_s, 0.3),
+            preroll_s=_finite_or(source.preroll_s, 0.3),
+            partial_every_s=_finite_or(source.partial_every_s, 1.0),
+            partial_growth=_finite_or(source.partial_growth, 0.2),
+        )
         if detector is None or not callable(getattr(detector, "is_speech", None)):
             detector = EnergyDetector()
         try:
@@ -75,11 +93,7 @@ class Segmenter:
         self._frame = frame_size
         self._frame_s = self._frame / self._sr
         self._leftover = np.zeros(0, dtype=np.float32)
-        try:
-            preroll_s = float(self._p.preroll_s)
-        except (TypeError, ValueError):
-            preroll_s = 0.3
-        self._preroll: deque[_Frame] = deque(maxlen=max(1, int(preroll_s / self._frame_s)))
+        self._preroll: deque[_Frame] = deque(maxlen=max(1, int(self._p.preroll_s / self._frame_s)))
         self._reset_segment()
 
     def _reset_segment(self) -> None:

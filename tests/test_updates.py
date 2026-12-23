@@ -162,3 +162,11 @@ def test_asset_helpers_survive_garbage(monkeypatch):
     with pytest.raises(updates.UpdateError):
         updates.fetch_latest(timeout="мусор")
     assert seen["timeout"] == updates.TIMEOUT_S
+
+
+def test_check_wraps_fetch_failures_in_update_error():
+    # fetch мусором/падает: русский UpdateError, а не сырой RuntimeError/TypeError наружу
+    with pytest.raises(updates.UpdateError, match="Не получилось проверить обновления"):
+        updates.check(fetch=lambda: (_ for _ in ()).throw(RuntimeError("boom")))
+    with pytest.raises(updates.UpdateError, match="Не получилось проверить обновления"):
+        updates.check(fetch=123)

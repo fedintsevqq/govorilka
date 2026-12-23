@@ -93,3 +93,18 @@ def test_segmenter_ctor_survives_garbage_parts():
     # детектор/параметры/частота мусором: рабочие умолчания, а не падения в конструкторе
     seg = Segmenter(detector=123, params=123, sample_rate="x")
     assert seg.feed(np.zeros(480, dtype=np.float32), 0.0) == []
+
+
+def test_segmenter_survives_garbage_param_fields():
+    # числовые поля параметров мусором: умолчания, а не TypeError на сравнениях в потоке фраз
+    from govorilka.segmenter import Segmenter, SegmenterParams
+
+    seg = Segmenter(params=SegmenterParams(silence_end_s="x", max_segment_s=None,
+                                           partial_every_s="y", min_speech_s=[], cut_search_s="z"))
+    loud = (np.random.default_rng(1).standard_normal(480) * 0.5).astype(np.float32)
+    events = []
+    for i in range(100):  # 3 секунды громкого звука (кадр 30 мс)
+        events += seg.feed(loud, i * 0.03)
+    events += seg.feed(np.zeros(480, dtype=np.float32), 3.0)
+    events += seg.flush()
+    assert isinstance(events, list)

@@ -758,3 +758,14 @@ def test_summarize_and_template_format_survive_garbage():
     assert summary.template_format([]) == summary.FORMAT
     assert summary.template_format(123) == summary.FORMAT
     assert summary.template_format(None) == summary.FORMAT
+
+
+def test_split_transcript_and_clean_answer_survive_garbage():
+    # текст/лимит мусором: пустой разговор и умолчание, а не AttributeError/TypeError
+    assert summary.split_transcript(None) == []
+    assert summary.split_transcript(123) == []
+    assert summary.split_transcript("а\nб", limit="x") == ["а\nб"]
+    assert summary.split_transcript("а\nб", limit=None) == ["а\nб"]
+    assert summary.clean_answer(None) == ""
+    assert summary.clean_answer(123) == ""
+    assert summary.clean_answer([]) == ""

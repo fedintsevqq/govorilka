@@ -354,3 +354,11 @@ def test_build_messages_and_ctor_survive_garbage():
     helper = assistant.CallAssistant(connect=123, profile=123, on_event=123)
     assert helper._profile == ""
     helper._on_event("status", "текст")  # не вызывает «123» как функцию
+
+
+def test_api_chat_rejects_garbage_endpoint():
+    # адрес мусором: русский AssistantError сразу, а не AttributeError на is_local
+    with pytest.raises(assistant.AssistantError):
+        assistant.ApiChat(123).chat("s", "u")
+    with pytest.raises(assistant.AssistantError):
+        assistant.ApiChat(None).chat(None, None)

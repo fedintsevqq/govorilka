@@ -122,7 +122,13 @@ def check(
     suffix: str | None = None,
 ) -> UpdateInfo | None:
     """Есть ли релиз новее current. None — у вас последняя версия. UpdateError — узнать не удалось."""
-    info = parse_release(fetch(), suffix)
+    try:
+        data = fetch()
+    except UpdateError:
+        raise
+    except Exception as exc:  # fetch мусором/упал сам: человеку по-русски, а не сырой TypeError/RuntimeError
+        raise UpdateError(f"Не получилось проверить обновления: {exc}") from exc
+    info = parse_release(data, suffix)
     if info is None:
         raise UpdateError("в ответе GitHub нет подходящего релиза")
     return info if version.is_newer(info.version, current) else None

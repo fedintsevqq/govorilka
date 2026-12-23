@@ -458,3 +458,13 @@ def test_join_phrases_survives_garbage_list():
     # список мусором: пустая строка, а не TypeError на переборе
     assert join_phrases(123) == ""
     assert join_phrases([None, 123, " текст "]) == "текст"
+
+
+def test_dictation_ctor_rejects_garbage_engines():
+    # движки мусором: понятный русский отказ в конструкторе, а не AttributeError на engines.vad
+    from govorilka.dictation import Dictation
+
+    with pytest.raises(ValueError, match="Модели не загружены"):
+        Dictation(None)
+    with pytest.raises(ValueError, match="Модели не загружены"):
+        Dictation(object())

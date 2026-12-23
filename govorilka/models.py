@@ -44,7 +44,10 @@ def _resolver(kind: str, name: str, offline: bool) -> Any:  # noqa: ANN401 — �
     if kind == "asr":  # модель распознавания может быть из каталога, с Hugging Face или из папки человека
         ref = asr_models.parse(name)
         return create_asr_resolver(ref.load_name, local_dir=ref.local_dir, offline=offline or ref.local_only)
-    factory = {"vad": create_vad_resolver, "se": create_se_resolver}[kind]
+    factories = {"vad": create_vad_resolver, "se": create_se_resolver}
+    factory = factories.get(kind) if isinstance(kind, str) else None
+    if factory is None:  # вид мусором: понятная ошибка, а не сырой KeyError из словаря
+        raise ValueError(f"Неизвестный вид модели: {kind}")
     return factory(name, local_dir=local_dir(name), offline=offline)
 
 
@@ -154,6 +157,7 @@ DOWNLOADED = "Модели скачаны: дальше Говорилка ра�
 
 
 def _download(kind: str, name: str, label: str, on_status: StatusCallback) -> None:
+    on_status = on_status if callable(on_status) else (lambda _s: None)  # статус мусором: тихий, а не TypeError в потоке загрузки
     resolver = _resolver(kind, name, offline=False)
     quantization = _quantization(kind, name)
     folder = asr_models.parse(name).local_dir if kind == "asr" else local_dir(name)

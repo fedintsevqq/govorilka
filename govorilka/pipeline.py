@@ -164,12 +164,13 @@ class SourcePipeline:
         self._prepare = prepare  # например, эхоподавление микрофона до нарезки на фразы
         self.queue: queue.Queue[AudioChunk] = queue.Queue(maxsize=QUEUE_LIMIT)
         self._t0 = session_t0
-        self._on_level = on_level
+        self._on_level = on_level if callable(on_level) else (lambda *_: None)
         self._segmenter = Segmenter(detector=detector)
         self._stop = threading.Event()
         self._paused = threading.Event()
         self._flushed_for_pause = False  # недосказанную фразу закрываем один раз в начале паузы
-        self._thread = threading.Thread(target=self._run, name=f"pipeline-{processor.source}", daemon=True)
+        source = getattr(processor, "source", "?")  # процессор мусором: имя потока нейтрально, а не AttributeError
+        self._thread = threading.Thread(target=self._run, name=f"pipeline-{source}", daemon=True)
 
     def start(self) -> None:
         self._thread.start()

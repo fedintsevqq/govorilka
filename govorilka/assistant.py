@@ -191,6 +191,10 @@ def stream_chat(
     max_tokens: int = ANSWER_TOKENS,
 ) -> str:
     """Запрос /chat/completions с stream=true. Каждый кусочек текста — в on_delta. Возвращает весь ответ."""
+    if not isinstance(endpoint, ChatEndpoint):
+        raise AssistantError("Не настроен адрес нейросети: ответы помощника недоступны")  # адрес мусором, а не AttributeError на is_local
+    on_delta = on_delta if callable(on_delta) else (lambda _p: None)
+    cancelled = cancelled if callable(cancelled) else (lambda: False)
     if not endpoint.is_local and not endpoint.base_url.startswith("https://"):
         raise AssistantError("Адрес API должен начинаться с https://: ключ нельзя отправлять открытым текстом")
     body = {"messages": messages, "stream": True, "temperature": 0.3, "max_tokens": max_tokens}

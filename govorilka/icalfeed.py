@@ -52,8 +52,9 @@ def fetch(url: str, timeout: float = TIMEOUT_S, opener: Callable | None = None) 
 def load_feeds(path: Path) -> list[str]:
     """Список подключённых ссылок. Битый файл — пусто, а не падение."""
     try:
-        raw = json.loads(path.read_text(encoding="utf-8-sig"))  # utf-8-sig: Блокнот добавляет BOM — список ссылок не должен теряться
-    except (OSError, ValueError):
+        # путь строкой — нормальный; числом — пустой список, а не AttributeError на read_text
+        raw = json.loads(Path(path).read_text(encoding="utf-8-sig"))  # utf-8-sig: Блокнот добавляет BOM — список ссылок не должен теряться
+    except (OSError, TypeError, ValueError):
         return []
     if not isinstance(raw, list):
         return []
@@ -62,7 +63,8 @@ def load_feeds(path: Path) -> list[str]:
 
 def save_feeds(path: Path, urls: list[str]) -> None:
     """Через временный файл и с созданием папки: обычная запись могла оставить половину при сбое."""
-    write_atomic(path, json.dumps(urls, ensure_ascii=False, indent=1))
+    clean = [url for url in urls if isinstance(url, str)] if isinstance(urls, (list, tuple)) else []
+    write_atomic(path, json.dumps(clean, ensure_ascii=False, indent=1))
 
 
 def _unfold(text: str) -> list[str]:

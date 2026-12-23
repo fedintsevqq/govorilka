@@ -1031,6 +1031,16 @@ def test_tray_survives_garbage_backend_and_callbacks(qapp):
     tray.deleteLater()
 
 
+def test_icons_render_survives_garbage(qapp):
+    # размер/цвет мусором: картинка по умолчанию, а не TypeError из PySide на конструкторах
+    from govorilka.qt import icons
+
+    image = icons.render("mic", 123, "x")
+    assert not image.isNull() and image.width() == 24
+    image = icons.render(None, None, None)
+    assert not image.isNull()
+
+
 # ---------- тихие ошибки QML ----------
 
 
