@@ -53,7 +53,7 @@ from govorilka.qt import autopaste, capture_guard, mac_overlay
 from govorilka.qt.foreground import allow_foreground_handoff, bring_to_front
 from govorilka.qt.models import TranscriptModel
 from govorilka.screen_backends import ScreenTarget
-from govorilka.screenrec import list_screens
+from govorilka.screenrec import list_screens, read_sidecar
 from govorilka.session import TRANSLATION_BUNDLE
 from govorilka.transcript import Transcript, Utterance, format_offset, write_atomic
 from govorilka.translate import install_bundle, parse_catalog
@@ -111,6 +111,42 @@ def _is_screen_permission_failure(text: object) -> bool:
     """
     return (isinstance(text, str) and text.startswith("Запись экрана не началась")
             and "разреш" in text.lower())
+
+
+def _finite_or(value: object, fallback: float) -> float:
+    """Число мусором/бесконечностью — запасное значение (M2: моменты видео не должны падать)."""
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (OverflowError, TypeError, ValueError):
+        return fallback
+    return number if math.isfinite(number) else fallback
+
+
+def video_moment(utterance_start: object, offset_s: object) -> float:
+    """Секунда видео для момента транскрипта: старт реплики плюс offset_s из sidecar (M2, AC-14.1).
+
+    Мусором — 0; ниже нуля момент не бывает: первый кадр видео — не раньше его начала.
+    """
+    return max(0.0, _finite_or(utterance_start, 0.0) + _finite_or(offset_s, 0.0))
+
+
+def video_row_at(starts: object, position_s: object, offset_s: object) -> int:
+    """Строка ленты для позиции видео: последняя с началом не позже (позиция − offset) (M2, AC-14.2).
+
+    Нет такой строки (видео раньше offset или вход мусором) — −1: лента ничего не подсвечивает.
+    """
+    if not isinstance(starts, (list, tuple)):
+        return -1
+    position = _finite_or(position_s, -1.0)
+    if position < 0:
+        return -1
+    moment = position - _finite_or(offset_s, 0.0)
+    row = -1
+    for index, value in enumerate(starts):
+        start = _finite_or(value, -1.0)
+        if 0 <= start <= moment:
+            row = index
+    return row
 
 
 def access_state(granted: bool | None) -> str:
@@ -344,6 +380,9 @@ class Backend(QObject):
     quitRequested = Signal()  # noqa: N815
     diskLowAsked = Signal(int)  # noqa: N815 — M1 шаг 7: свободно мегабайт, окно показывает диалог о месте
     diskLowChanged = Signal()  # noqa: N815
+    videoChanged = Signal()  # noqa: N815 — M2 шаг 1: доступность/источник видео у текущего транскрипта
+    currentVideoRowChanged = Signal()  # noqa: N815 — M2 шаг 1 (AC-14.2): строка ленты под текущей позицией видео
+    videoSeekRequested = Signal(int)  # noqa: N815 — M2 шаг 1: QML-плеер ставит позицию (мс) и играет
 
     def __init__(self, controller_factory=None, parent: QObject | None = None) -> None:  # noqa: ANN001
         super().__init__(parent)
@@ -415,6 +454,11 @@ class Backend(QObject):
         self._disk_asking = False
         self._disk_free_mb = 0
         self._disk_ask_in.connect(self._on_disk_ask)
+        self._video_transcript_path: Path | None = None  # M2 шаг 1: файл текущего транскрипта (sidecar ищется рядом)
+        self._video_file: Path | None = None  # M2 шаг 1: mp4 этого транскрипта, если сохранился и читается
+        self._video_offset = 0.0  # M2 шаг 1: offset_s из sidecar — сдвиг шкалы видео относительно реплик
+        self._current_video_row = -1  # M2 шаг 1: строка под позицией видео; −1 — подсветки нет
+        self._video_seek_ms = -1
         self._capture_protected: set[int] = set()  # свои окна, спрятанные из собственной записи экрана (FR-3)
         self._calendar = CalendarStore(DATA_DIR / "calendar.json")
         self._meeting_proposed = ""  # какую встречу уже предлагали: «24.12.2026 15:00»
@@ -2734,6 +2778,11 @@ class Backend(QObject):
 
     def _on_transcript(self, transcript: Transcript, path: Path) -> None:
         self._transcript = transcript
+        try:  # M2 шаг 1: видео ищем по sidecar рядом с файлом транскрипта; мусором — видео нет
+            self._video_transcript_path = Path(path) if path else None
+        except (TypeError, ValueError):
+            self._video_transcript_path = None
+        self._refresh_video()
         self.summaryChanged.emit()
         self._partials.clear()
         self._update_live_text()
@@ -2766,8 +2815,84 @@ class Backend(QObject):
         self._progress = 0.0
         self._file_name = ""
         self.progressChanged.emit()
+        if path:  # M2 шаг 1: только что записанный созвон мог оставить видео рядом с транскриптом
+            try:
+                self._video_transcript_path = Path(path)
+            except (TypeError, ValueError):
+                pass
+            self._refresh_video()
         self.transcriptInfoChanged.emit()
         self.toast.emit(message, "success" if path else "info")
+
+    # ---------- видео рядом с транскриптом (M2 шаг 1, FR-14) ----------
+
+    def _refresh_video(self) -> None:
+        """Перечитать sidecar текущего транскрипта: видео доступно, только если mp4 на месте (AC-14.3)."""
+        self._video_file = None
+        self._video_offset = 0.0
+        if self._video_transcript_path is not None:
+            try:
+                info = read_sidecar(self._video_transcript_path)
+            except Exception:  # noqa: BLE001 — sidecar мусором: просто нет видео, окно не падаем
+                log.exception("Не прочитал описание видео рядом с транскриптом")
+                info = None
+            if info is not None and info.path.is_file():
+                self._video_file = info.path
+                self._video_offset = _finite_or(info.offset_s, 0.0)
+        if self._current_video_row != -1:
+            self._current_video_row = -1
+            self.currentVideoRowChanged.emit()
+        self.videoChanged.emit()
+
+    def _get_video_available(self) -> bool:
+        return self._video_file is not None
+
+    videoAvailable = Property(bool, _get_video_available, notify=videoChanged)  # noqa: N815
+
+    def _get_video_source(self) -> str:
+        return self._video_file.as_uri() if self._video_file is not None else ""
+
+    videoSource = Property(str, _get_video_source, notify=videoChanged)  # noqa: N815
+
+    def _get_current_video_row(self) -> int:
+        return self._current_video_row
+
+    currentVideoRow = Property(int, _get_current_video_row, notify=currentVideoRowChanged)  # noqa: N815
+
+    @Slot(int)
+    @safe_slot
+    def seekToRow(self, row: int) -> None:  # noqa: N802 — имя зовёт QML по клику на реплику
+        """Клик по строке: видео на момент строки (AC-14.1). QML-плеер играет с этой позиции."""
+        if self._video_file is None:
+            return
+        try:
+            index = int(row)
+        except (TypeError, ValueError, OverflowError):
+            return
+        rows = getattr(self._model, "rows", [])
+        if not 0 <= index < len(rows):
+            return
+        start = getattr(rows[index], "start", -1.0)
+        if _finite_or(start, -1.0) < 0:
+            return
+        self._video_seek_ms = int(round(video_moment(start, self._video_offset) * 1000))
+        self.videoSeekRequested.emit(self._video_seek_ms)
+
+    @Slot(int)
+    @safe_slot
+    def setVideoPosition(self, position_ms: int) -> None:  # noqa: N802 — зовёт QML-плеер по ходу воспроизведения
+        """Позиция видео → текущая строка ленты (AC-14.2): сигнал только при смене строки."""
+        if self._video_file is None:
+            return
+        try:
+            position_s = int(position_ms) / 1000.0
+        except (TypeError, ValueError, OverflowError):
+            return
+        starts = [getattr(row, "start", -1.0) for row in getattr(self._model, "rows", [])]
+        row = video_row_at(starts, position_s, self._video_offset)
+        if row != self._current_video_row:
+            self._current_video_row = row
+            self.currentVideoRowChanged.emit()
 
     # ---------- таймеры ----------
 

@@ -2673,3 +2673,94 @@ def test_first_screen_permission_click_asks_system_flow_not_settings(backend, qa
     backend.requestAccess("screen")
     assert pump(qapp, lambda: asked)
     assert asked == ["screen"] and opened == []
+
+
+def test_model_rows_carry_start_seconds_for_video_sync():
+    # M2 шаг 1: строка ленты знает секунду начала — по ней клик ведёт видео и превью ищут кадр
+    from PySide6.QtCore import Qt
+
+    from govorilka.qt.models import SpeakerColors, TranscriptModel, build_rows
+    from govorilka.transcript import SOURCE_MARK
+
+    u = Utterance("Я", 5.0, "привет", 7.0, "mic")
+    mark = Utterance("", 3.0, "метка", 3.0, SOURCE_MARK)
+    rows = build_rows([mark, u], [], SpeakerColors())
+    assert rows[0].start == 3.0 and rows[1].start == 5.0
+    model = TranscriptModel()
+    model.update([u], [])
+    assert model.data(model.index(0, 0), Qt.ItemDataRole.UserRole + 11) == 5.0  # роль start
+
+
+def test_video_moment_math_and_garbage():
+    # M2 шаг 1 (AC-14.1): момент видео реплики — T + offset_s; мусор не роняет и не уводит в минус
+    from govorilka.qt.backend import video_moment, video_row_at
+
+    assert video_moment(65.0, 2.5) == 67.5
+    assert video_moment(0, 0) == 0.0
+    assert video_moment(-5.0, 2.0) == 0.0
+    assert video_moment("мусор", None) == 0.0
+    assert video_moment(float("nan"), float("inf")) == 0.0
+
+    starts = [0.0, 5.0, 12.0, 20.0]
+    assert video_row_at(starts, 7.0, 2.0) == 1  # видео 7 с — реплика с 5 с транскрипта
+    assert video_row_at(starts, 14.0, 2.0) == 2
+    assert video_row_at(starts, 1.0, 2.0) == -1  # раньше первой реплики
+    assert video_row_at([0.0, None, 5.0], 7.0, 2.0) == 2
+    assert video_row_at(None, "мусор", None) == -1
+    assert video_row_at(starts, float("inf"), 0) == -1
+
+
+def test_backend_resolves_video_sidecar_and_seeks(backend, tmp_path):
+    # M2 шаг 1 (AC-14.1/14.2): sidecar текущего транскрипта даёт видео и offset; seek и текущая строка считаются
+    from govorilka.screenrec import RecordingInfo, write_sidecar
+
+    md = tmp_path / "2026-12-19_10-00.md"
+    md.write_text("# созвон\n", encoding="utf-8")
+    mp4 = tmp_path / "2026-12-19_10-00.mp4"
+    mp4.write_bytes(b"video")
+    write_sidecar(md, RecordingInfo(path=mp4, width=64, height=48, fps=5, frames_written=10,
+                                    frames_dropped=0, started_at=0.0, offset_s=1.5))
+    backend._on_transcript(Transcript(datetime(2026, 12, 19, 10, 0), "тест"), md)
+    assert backend.videoAvailable is True
+    assert backend.videoSource.endswith("2026-12-19_10-00.mp4")
+
+    backend._model.update([Utterance("Я", 0.0, "начало", 2.0, "mic"),
+                           Utterance("Собеседник", 10.0, "вопрос", 12.0, "system")], [])
+    seeks = []
+    backend.videoSeekRequested.connect(seeks.append)
+    backend.seekToRow(1)  # клик по второй реплике: видео на 10 + 1.5 = 11.5 с
+    assert seeks == [11500]
+    backend.setVideoPosition(11500)
+    assert backend.currentVideoRow == 1
+    backend.setVideoPosition(1400)  # 1.4 с видео — до offset, реплики ещё нет
+    assert backend.currentVideoRow == -1
+    backend.seekToRow(99)  # строка за пределами ленты — тихий отказ
+    backend.seekToRow("мусор")
+    assert seeks == [11500]
+
+
+def test_backend_without_usable_video_seek_is_noop(backend, tmp_path):
+    # M2 шаг 1 (AC-14.3): нет sidecar / sidecar мусор / mp4 утерян — видео недоступно, seek молчит
+    md = tmp_path / "2026-12-19_10-00.md"
+    md.write_text("# без видео\n", encoding="utf-8")
+    backend._on_transcript(Transcript(datetime(2026, 12, 19, 10, 0), "тест"), md)
+    assert backend.videoAvailable is False and backend.videoSource == ""
+
+    (tmp_path / "2026-12-19_10-00.video.json").write_text("мусор", encoding="utf-8")
+    backend._refresh_video()
+    assert backend.videoAvailable is False
+
+    from govorilka.screenrec import RecordingInfo, write_sidecar
+
+    missing = tmp_path / "2026-12-19_10-00.mp4"  # sidecar есть, самого видео уже нет
+    write_sidecar(md, RecordingInfo(path=missing, width=64, height=48, fps=5, frames_written=10,
+                                    frames_dropped=0, started_at=0.0, offset_s=1.5))
+    backend._refresh_video()
+    assert backend.videoAvailable is False
+
+    seeks = []
+    backend.videoSeekRequested.connect(seeks.append)
+    backend._model.update([Utterance("Я", 0.0, "начало", 2.0, "mic")], [])
+    backend.seekToRow(0)
+    backend.setVideoPosition(5000)
+    assert seeks == [] and backend.currentVideoRow == -1

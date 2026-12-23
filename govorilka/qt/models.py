@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -35,6 +36,7 @@ class Row:
     marks: tuple = ()  # сомнительные слова: {"start", "end", "score", "reason"} для подсветки в ленте
     translation: str = ""  # живой перевод реплики (LT-1 шаг 5): вторая строка карточки
     translation_state: str = ""  # "" / "pending" (переводим…) / "ready" / "failed" (плашка с повтором)
+    start: float = -1.0  # M2 шаг 1: секунда начала строки от нуля транскрипта; <0 — неизвестно (видео ищет кадр по ней)
 
 
 ROLES = {
@@ -48,11 +50,12 @@ ROLES = {
     Qt.ItemDataRole.UserRole + 8: b"marks",
     Qt.ItemDataRole.UserRole + 9: b"translation",
     Qt.ItemDataRole.UserRole + 10: b"translationState",
+    Qt.ItemDataRole.UserRole + 11: b"start",  # M2 шаг 1: секунда начала строки для видео
 }
 _FIELDS = {role: name.decode() for role, name in ROLES.items()}
 _ATTR = {"kind": "kind", "time": "time", "speaker": "speaker", "text": "text", "colorIndex": "color", "first": "first",
         "voiceId": "voice_id", "marks": "marks", "translation": "translation",
-        "translationState": "translation_state"}
+        "translationState": "translation_state", "start": "start"}
 
 
 class SpeakerColors:
@@ -104,10 +107,10 @@ def build_rows(
         if not isinstance(u, Utterance):
             continue  # реплика не от транскрипта: пропускаем строку, а не падаем на source
         if u.source == SOURCE_MARK:
-            rows.append(Row("mark", format_offset(u.start), "", u.text, 0, True, u))
+            rows.append(Row("mark", format_offset(u.start), "", u.text, 0, True, u, start=_start_or(u.start)))
             previous_speaker = None
         elif u.source == SOURCE_NOTE:
-            rows.append(Row("note", format_offset(u.start), "", u.text, 0, True, u))
+            rows.append(Row("note", format_offset(u.start), "", u.text, 0, True, u, start=_start_or(u.start)))
             previous_speaker = None
         else:
             voice = u.voice_id or u.speaker
@@ -121,7 +124,7 @@ def build_rows(
             else:
                 state = ""
             rows.append(Row("speech", format_offset(u.start), u.speaker, u.text, colors.index(voice, u.source), first, u, voice,
-                            _mark_dicts(u.marks), u.translation, state))
+                            _mark_dicts(u.marks), u.translation, state, start=_start_or(u.start)))
             previous_speaker = voice
     partials = [e for e in partials if isinstance(e, TextEvent)]  # черновики не от конвейера пропускаем целиком
     for event in sorted(partials, key=lambda e: e.start):
@@ -137,6 +140,7 @@ def build_rows(
                 True,
                 ("partial", event.source, event.text),
                 event.speaker,
+                start=_start_or(event.start),
             )
         )
     return rows
@@ -152,6 +156,15 @@ def common_prefix(old: list[Row], new: list[Row]) -> int:
             break
         count += 1
     return count
+
+
+def _start_or(value: object) -> float:
+    """Секунда начала строки мусором — −1 (неизвестно): видео такие строки пропускает (M2 шаг 1)."""
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (OverflowError, TypeError, ValueError):
+        return -1.0
+    return number if math.isfinite(number) and number >= 0 else -1.0
 
 
 def _int_or(value: object, fallback: int) -> int:
