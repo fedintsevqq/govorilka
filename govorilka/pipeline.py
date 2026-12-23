@@ -58,12 +58,13 @@ class PhraseProcessor:
         on_relabel: Callable[[str, dict[float, str]], None] = lambda _source, _labels: None,
     ) -> None:
         self.source = source
-        self._on_relabel = on_relabel  # источник, {начало прошлой фразы: новая подпись}
+        # колбэки мусором: тихие заглушки, а не TypeError из _report_failure в поток записи
+        self._on_relabel = on_relabel if callable(on_relabel) else (lambda _s, _l: None)  # источник, {начало прошлой фразы: новая подпись}
         self.speaker = speaker
         self._recognizer = recognizer
-        self._on_text = on_text
+        self._on_text = on_text if callable(on_text) else (lambda _e: None)
         self._diarizer = diarizer
-        self._on_problem = on_problem
+        self._on_problem = on_problem if callable(on_problem) else (lambda _m: None)
         self._failures = 0  # подряд не распознанных фраз
         self._diarizer_broken = False
 

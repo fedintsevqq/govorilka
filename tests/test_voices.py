@@ -768,3 +768,12 @@ def test_diarizer_assign_survives_garbage_audio_and_embed():
     keyed = Diarizer(embed=lambda audio: np.array([1.0, 0.0]))
     assert keyed.assign(long_audio, key="мусор") == 1
     assert keyed.history == []
+
+
+def test_phrase_processor_survives_garbage_callbacks():
+    # колбэки мусором: фраза молча отбрасывается, а не TypeError из _report_failure наружу в поток записи
+    from govorilka.pipeline import PhraseProcessor
+    from govorilka.segmenter import SegmentEvent
+
+    processor = PhraseProcessor(123, None, None, 123, diarizer=object(), on_problem=123, on_relabel="x")
+    processor.handle(SegmentEvent("final", np.zeros(480, dtype=np.float32), 0.0))

@@ -189,3 +189,15 @@ def test_terms_and_pairs_survive_garbage():
     assert glossary.add_pair(None, "x") is False
     assert glossary.add_pair("x", None) is False
     assert glossary.remove_pair(123) is False
+
+
+def test_read_pairs_survives_garbage_path(tmp_path):
+    # путь мусором: пустой список; строковый путь читается как Path
+    from govorilka.glossary import _read_pairs
+
+    assert _read_pairs(None) == []
+    assert _read_pairs(123) == []
+    path = tmp_path / "g.tsv"
+    path.write_text("канон\tвариант\n", encoding="utf-8")
+    pairs = _read_pairs(str(path))
+    assert len(pairs) == 1 and pairs[0][0] == "канон"

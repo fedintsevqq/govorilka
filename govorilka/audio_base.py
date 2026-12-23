@@ -52,7 +52,10 @@ def resample_mono(data: np.ndarray, rate: int) -> np.ndarray:
     """float32 моно любой частоты -> 16 кГц."""
     if not isinstance(rate, (int, float)) or isinstance(rate, bool) or rate <= 0:  # битая частота — понятная ошибка вместо TypeError изнутри
         raise AudioError(f"Устройство звука сообщило непонятную частоту дискретизации: {rate}")
-    rate = int(rate)
+    try:
+        rate = int(rate)  # NaN/inf проходят проверку выше (сравнения с ними False), но int() их не берёт
+    except (OverflowError, ValueError):
+        raise AudioError(f"Устройство звука сообщило непонятную частоту дискретизации: {rate}") from None
     if data is None:  # asarray(None) дал бы [nan]: звука не пришло — пусто честно
         return np.zeros(0, dtype=np.float32)
     try:
@@ -79,8 +82,8 @@ class StreamResampler:
         if isinstance(rate, bool):
             raise AudioError(f"Устройство звука сообщило непонятную частоту дискретизации: {rate}")
         try:
-            rate = int(rate)
-        except (TypeError, ValueError):
+            rate = int(rate)  # OverflowError — у бесконечной частоты, как и NaN у ValueError выше
+        except (OverflowError, TypeError, ValueError):
             raise AudioError(f"Устройство звука сообщило непонятную частоту дискретизации: {rate}") from None
         if rate <= 0:
             raise AudioError(f"Устройство звука сообщило непонятную частоту дискретизации: {rate}")

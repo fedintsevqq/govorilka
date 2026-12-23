@@ -234,3 +234,9 @@ def test_add_reference_survives_garbage():
     canceller.add_reference("строка", 0.0)
     cleaned, _t = canceller.process(np.zeros(160, dtype=np.float32), 0.0)
     assert isinstance(cleaned, np.ndarray)
+
+
+def test_reference_tee_survives_broken_target():
+    # целевая очередь сломана (None): кусок молча пропущен, а не AttributeError на put_nowait
+    tee = ReferenceTee(None, EchoCanceller())
+    tee.put_nowait(object())

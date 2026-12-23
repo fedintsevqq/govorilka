@@ -747,3 +747,14 @@ def test_fit_and_model_accessors_survive_garbage():
     assert odd.size_mb == 0
     assert odd.path.name == "123"
     assert odd.urls == (odd.url,)
+
+
+def test_summarize_and_template_format_survive_garbage():
+    # сервер/текст/колбэки мусором: русский SummaryError или общий формат, а не сырые AttributeError/TypeError
+    with pytest.raises(summary.SummaryError):
+        summary.summarize(123, "текст", lambda s: None, lambda: False)
+    with pytest.raises(summary.SummaryError):
+        summary.summarize(None, None, 123, "x")
+    assert summary.template_format([]) == summary.FORMAT
+    assert summary.template_format(123) == summary.FORMAT
+    assert summary.template_format(None) == summary.FORMAT

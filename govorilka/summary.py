@@ -844,6 +844,8 @@ TEMPLATES: dict[str, str] = {
 
 def template_format(template: str) -> str:
     """Инструкция формата итогов: выбранный шаблон или общий формат."""
+    if not isinstance(template, str):
+        return FORMAT  # шаблон мусором (даже нехэшируемый список): общий формат, а не TypeError
     return TEMPLATES.get(template, FORMAT)
 
 
@@ -963,6 +965,13 @@ def summarize(server: LlamaServer, transcript: str, on_status: Callable[[str], N
 
     template — шаблон итогов («», standup, one_on_one, client, team, deal): какой разбор вести.
     """
+    # вход мусором: русский SummaryError/пустой разговор, а не сырые AttributeError/TypeError на chat и splitlines
+    if not callable(getattr(server, "chat", None)):
+        raise SummaryError("Сервер итогов недоступен: не получилось составить итоги")
+    if not isinstance(transcript, str):
+        transcript = ""
+    on_status = on_status if callable(on_status) else (lambda _s: None)
+    cancelled = cancelled if callable(cancelled) else (lambda: False)
     fmt = template_format(template)
     chunks = split_transcript(transcript)
     if len(chunks) == 1:

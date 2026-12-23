@@ -244,6 +244,19 @@ def test_stream_resampler_survives_garbage_rate_and_chunk():
     assert resampler.process(None).size == 0
 
 
+def test_resample_rate_nan_and_inf_are_audio_errors():
+    # частота NaN/inf раньше давала сырой английский ValueError/OverflowError из int()
+    from govorilka.audio_base import AudioError, StreamResampler, resample_mono
+
+    data = np.zeros(160, dtype=np.float32)
+    with pytest.raises(AudioError):
+        resample_mono(data, float("nan"))
+    with pytest.raises(AudioError):
+        resample_mono(data, float("inf"))
+    with pytest.raises(AudioError):
+        StreamResampler(float("inf"))
+
+
 def test_find_bundled_claude_survives_garbage_base(tmp_path):
     # база строкой — нормальный случай; числом — «не нашлось», а не AttributeError на iterdir
     from govorilka import claude_bridge

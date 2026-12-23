@@ -38,7 +38,7 @@ class CalCollection:
 def _headers(user: str, password: str, extra: dict[str, str] | None = None) -> dict[str, str]:
     token = base64.b64encode(f"{user}:{password}".encode("utf-8")).decode("ascii")
     headers = {"Authorization": f"Basic {token}", "User-Agent": "Govorilka calendar"}
-    if extra:
+    if isinstance(extra, dict):  # лишнее мусором не подмешивается, а не английская ошибка dict.update
         headers.update(extra)
     return headers
 

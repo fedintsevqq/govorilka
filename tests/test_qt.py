@@ -1020,6 +1020,15 @@ def test_tray_icons_exist_for_every_state(qapp):
         assert not tray_icon(state).isNull()
 
 
+def test_tray_survives_garbage_backend_and_callbacks(qapp):
+    # бэкенд/колбэки мусором: трей собирается пустым, а не падает на stateChanged в конструкторе
+    from govorilka.qt.tray import Tray
+
+    tray = Tray(None, None, None, None)
+    tray._rebuild()
+    tray.hide()
+
+
 # ---------- тихие ошибки QML ----------
 
 

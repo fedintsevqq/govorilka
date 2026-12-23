@@ -215,3 +215,10 @@ def test_caldav_entry_points_survive_none_inputs():
         caldav.delete_event(None, "u", "p")
     with pytest.raises(ValueError, match="Нет календаря"):
         caldav.fetch_events(None, "u", "p")
+
+
+def test_headers_ignores_garbage_extra():
+    # лишние заголовки мусором: базовые остаются, а не английская ValueError на dict.update
+    plain = caldav._headers("u", "p")
+    assert caldav._headers("u", "p", extra="x") == plain
+    assert caldav._headers("u", "p", extra={"X-Test": "1"})["X-Test"] == "1"

@@ -153,4 +153,7 @@ class ReferenceTee:
             except Exception:  # без образца эхоподавление просто перестанет помогать, звук не теряем
                 self._failed = True
                 log.exception("Эхоподавление: не получилось принять звук колонок")
-        self._target.put_nowait(chunk)
+        try:
+            self._target.put_nowait(chunk)
+        except (AttributeError, TypeError):  # целевая очередь сломана: кусок пропущен, поток не падаем
+            log.exception("Эхоподавление: целевая очередь не приняла звук")
