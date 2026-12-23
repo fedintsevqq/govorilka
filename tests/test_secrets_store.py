@@ -92,3 +92,26 @@ def test_deleting_through_set_secret_reports_a_broken_store(monkeypatch):
     monkeypatch.setattr(secrets_store, "_linux_delete", broken)
     with pytest.raises(secrets_store.SecretError):
         secrets_store.set_secret("key", "")
+
+
+def test_secret_name_must_be_a_nonempty_string(monkeypatch):
+    # имя ключа None/пустое раньше превращалось в «Govorilka:None» и тихо писалось не туда;
+    # хранилище при этом вообще не дёргаем
+    monkeypatch.setattr(sys, "platform", "linux")
+    calls = []
+
+    def fake_tool(args, value=None):
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(secrets_store, "_linux_tool", fake_tool)
+    assert secrets_store.get_secret(None) == ""
+    assert secrets_store.get_secret("") == ""
+    with pytest.raises(secrets_store.SecretError):
+        secrets_store.set_secret(None, "секрет")
+    with pytest.raises(secrets_store.SecretError):
+        secrets_store.set_secret("", "секрет")
+    secrets_store.delete_secret(None)  # без strict молча выходим
+    with pytest.raises(secrets_store.SecretError):
+        secrets_store.delete_secret(None, strict=True)
+    assert calls == []

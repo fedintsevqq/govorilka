@@ -101,7 +101,10 @@ def safe_slot(func):  # noqa: ANN001, ANN201
 
 def access_state(granted: bool | None) -> str:
     """Статус разрешения для QML: "yes" — разрешено, "no" — запрещено, "unknown" — macOS ещё не спрашивала."""
-    return {True: "yes", False: "no"}.get(granted, "unknown")
+    try:
+        return {True: "yes", False: "no"}.get(granted, "unknown")
+    except TypeError:
+        return "unknown"  # нехешируемый мусор вместо флага: статус неизвестен
 
 
 def settings_to_map(settings: Settings) -> dict[str, object]:
@@ -118,6 +121,10 @@ def settings_to_map(settings: Settings) -> dict[str, object]:
 
 def has_model_files(folder: Path) -> bool:
     """Модель распознавания лежит в папке: есть хоть один файл .onnx (недокачанные — с другим расширением)."""
+    try:
+        folder = Path(folder)  # путь строкой от вызывающего — нормализуем
+    except (TypeError, ValueError):
+        return False  # совсем мусор вместо пути: «модели нет»
     try:
         return folder.is_dir() and any(folder.rglob("*.onnx"))
     except OSError:
@@ -146,6 +153,8 @@ def map_to_settings(current: Settings, data: dict[str, object]) -> Settings:
     """Из словаря QML — в настройки. Неизвестные поля и значения не того типа пропускаем."""
     if not isinstance(data, dict):
         return current  # не словарь — нечего применять (None ронял проверку `in` на `field.name not in data`)
+    if current is None:
+        current = Settings()  # настроек ещё нет (старт окна): применяем словарь поверх умолчаний
     changes = {}
     for field in fields(Settings):
         if field.name not in data:
@@ -189,6 +198,8 @@ def reminder_due(time_text: str, days: str, now: datetime, fired: str) -> bool:
     """Пора показывать напоминание: время наступило (но не больше двух минут назад), сегодняшний день
     недели выбран, и в этот слот уже не напоминали. Две минуты запаса — будильник не пропускает,
     если ноутбук проснулся с опозданием; полчаса назад — уже не будим."""
+    if not isinstance(days, str) or not isinstance(now, datetime):
+        return False  # дни/момент не пришли от окна: напоминание просто не показываем
     slot = _reminder_slot(time_text)
     if slot is None or str(now.isoweekday()) not in days:
         return False
@@ -204,7 +215,17 @@ def problem_report(log_path: Path, lines: int = 50) -> str:
     но есть пути — об этом предупреждение стоит и в форме на GitHub."""
     head = f"Говорилка {version.VERSION}, {sys.platform}"
     try:
-        tail = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-lines:]
+        path = Path(log_path)  # путь строкой от вызывающего — нормализуем; мусор — в текст-объяснение ниже
+    except (TypeError, ValueError):
+        path = Path("")
+    try:
+        count = int(lines)
+    except (TypeError, ValueError):
+        count = 50
+    if count < 0:
+        count = 50
+    try:
+        tail = path.read_text(encoding="utf-8", errors="replace").splitlines()[-count:]
     except OSError:
         tail = ["(журнал прочитать не получился: он лежит в папке данных рядом с программой)"]
     tail_text = "\n".join(tail)
@@ -235,6 +256,8 @@ def sector_for(dx: float, dy: float, count: int, dead_zone: float) -> int:
 
 def to_path(url: str) -> Path:
     """QML отдаёт file:///… — превращаем в обычный путь."""
+    if not isinstance(url, str):
+        return Path()  # не ссылка от окна (None/число): пустой путь, а не TypeError из QUrl
     qurl = QUrl(url)
     return Path(qurl.toLocalFile() if qurl.isLocalFile() else url)
 

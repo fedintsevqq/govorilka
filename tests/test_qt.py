@@ -2293,3 +2293,57 @@ def test_settings_to_map_survives_none():
     from govorilka.qt.backend import settings_to_map
 
     assert settings_to_map(None) == {}
+
+
+def test_backend_path_helpers_survive_garbage_inputs(tmp_path):
+    # путь строкой от QML/настроек — нормальный случай: не падаем на is_dir/read_text/QUrl
+    from pathlib import Path
+
+    from govorilka.qt.backend import has_model_files, problem_report, to_path
+
+    folder = tmp_path / "models"
+    folder.mkdir()
+    (folder / "m.onnx").write_bytes(b"x")
+    assert has_model_files(folder) is True
+    assert has_model_files(str(folder)) is True
+    assert has_model_files(None) is False
+    assert has_model_files(123) is False
+
+    log = tmp_path / "app.log"
+    log.write_text("первая\nвторая\nтретья\n", encoding="utf-8")
+    assert "третья" in problem_report(str(log))
+    assert "журнал прочитать не получился" in problem_report(None)
+    assert "третья" in problem_report(log, lines="5")
+    assert "третья" in problem_report(log, lines=None)
+
+    assert to_path(None) == Path(".")
+    assert to_path(123) == Path(".")
+
+
+def test_reminder_and_access_state_survive_garbage_inputs():
+    # дни числом/None и нехешируемый флаг раньше роняли таймер напоминаний и статус доступа
+    from datetime import datetime
+
+    from govorilka.qt.backend import access_state, reminder_due
+
+    now = datetime(2026, 12, 21, 10, 0, 30)  # понедельник
+    assert reminder_due("10:00", "1234567", now, "") is True
+    assert reminder_due("10:00", None, now, "") is False
+    assert reminder_due("10:00", 123, now, "") is False
+    assert reminder_due("10:00", "1234567", None, "") is False
+    assert reminder_due("10:00", "1234567", "2026-12-21", "") is False
+    assert reminder_due(None, "1234567", now, "") is False
+
+    assert access_state(True) == "yes"
+    assert access_state(None) == "unknown"
+    assert access_state([]) == "unknown"
+    assert access_state({}) == "unknown"
+
+
+def test_map_to_settings_without_current_uses_defaults():
+    # настроек ещё нет (старт окна): словарь применим поверх умолчаний, а не падаем на getattr(None)
+    from govorilka.qt.backend import map_to_settings
+
+    result = map_to_settings(None, {"transcripts_dir": "/tmp/x", "split_speakers": True})
+    assert result.transcripts_dir == "/tmp/x"
+    assert result.split_speakers is True

@@ -68,6 +68,8 @@ class PhraseProcessor:
         self._diarizer_broken = False
 
     def handle(self, event: SegmentEvent) -> None:
+        if not isinstance(event, SegmentEvent):
+            return  # событие не от сегментера: одна битая фраза не должна ронять запись
         end = event.start + len(event.audio) / SAMPLE_RATE
         if event.kind == "discard":
             self._emit("discard", self.speaker, "", event.start, end)

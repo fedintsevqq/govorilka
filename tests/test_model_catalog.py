@@ -230,3 +230,36 @@ def test_merge_survives_none_sides():
     assert model_catalog.merge(None, remote) == remote
     builtin = model_catalog.parse(model_catalog.builtin_document())[0]
     assert model_catalog.merge(builtin, None) == builtin
+
+
+def _doc_with_engine_urls(urls):
+    return {
+        "format": model_catalog.FORMAT,
+        "llm": [],
+        "engine": {
+            "build": "b1234",
+            "platforms": {"linux-x64": {"sha256": "a" * 64, "asset": "a.zip",
+                                        "binary": "govorilka-llm", "urls": urls}},
+        },
+    }
+
+
+def test_parse_rejects_non_list_engine_urls_as_catalog_error():
+    # адреса движка числом/строкой раньше роняли parse обычным TypeError на итерации:
+    # битый каталог обязан отклоняться именно CatalogError, а глобалы summary при apply не тронуты
+    for urls in (5, 123, "https://github.com/x.zip"):
+        with pytest.raises(model_catalog.CatalogError):
+            model_catalog.parse(_doc_with_engine_urls(urls))
+    build_before, engines_before = summary.ENGINE_BUILD, dict(summary.ENGINES)
+    with pytest.raises(model_catalog.CatalogError):
+        model_catalog.apply(_doc_with_engine_urls(5))
+    assert summary.ENGINE_BUILD == build_before
+    assert summary.ENGINES == engines_before
+
+
+def test_merge_skips_garbage_entries():
+    # мусор вместо модели — пропускаем запись, а не падаем на .key
+    assert model_catalog.merge([None], [object()]) == []
+    assert model_catalog.merge(None, None) == []
+    merged = model_catalog.merge([summary.CATALOG[0], None], [])
+    assert [m.key for m in merged] == [summary.CATALOG[0].key]

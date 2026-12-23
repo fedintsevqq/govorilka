@@ -673,3 +673,12 @@ def test_cluster_centroids_skips_none_labels():
     out = cluster_centroids([v1, v2], [1.0, 1.0], [0, None])
     assert set(out) == {0}
     assert cluster_centroids([v1], [1.0], [None]) == {}
+
+
+def test_phrase_processor_ignores_broken_events():
+    # событие не от сегментера (None/мусор) — пропускаем, а не падаем на event.start посреди записи
+    from govorilka.pipeline import PhraseProcessor
+
+    proc = PhraseProcessor("system", "Гость", object(), lambda e: None)
+    proc.handle(None)
+    proc.handle(object())
