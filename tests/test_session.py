@@ -529,3 +529,38 @@ def test_session_without_screen_permission_keeps_audio_recording(tmp_path):
     assert session._recorder is None and session.video_info is None
     assert any("Запись экрана не началась" in text and "разрешите" in text for text in notices)
     session._finish_screen()  # повторная финализация без рекордера — тихий no-op
+
+
+def test_session_survives_encoder_failure_and_saves_transcript(tmp_path, monkeypatch):
+    # M1 шаг 9 (AC-16.1): кодер умер на финализации — сессия не падает, транскрипт сохранён штатно
+    from types import SimpleNamespace
+
+    import govorilka.session as session_module
+    from govorilka.screenrec import ScreenError
+    from govorilka.session import Session
+
+    class FailingRecorder:
+        def __init__(self, source, path, **kwargs):
+            self.path = path
+
+        def start(self):
+            pass
+
+        def stop(self):
+            raise ScreenError("Не получилось записать видео экрана")
+
+        def set_paused(self, paused):
+            pass
+
+    monkeypatch.setattr(session_module, "ScreenRecorder", FailingRecorder)
+    notices = []
+    settings = SimpleNamespace(capture_mic=True, capture_system=False, participant_names=(),
+                               transcripts_path=tmp_path, echo_filter=False, record_screen=True)
+    session = Session(settings, object(), "тест", lambda e: None, lambda *a: None,
+                      on_notice=notices.append, screen_source=object())
+    session._start_screen()
+    session._finish_screen()  # сбой кодера — только в журнал: видео нет, запись звука жива
+    assert session.video_info is None and session._recorder is None
+    saved = session.saver.save()
+    assert saved is not None and saved.exists()
+    assert "тест" in saved.read_text(encoding="utf-8").lower()

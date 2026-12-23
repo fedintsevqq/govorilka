@@ -43,6 +43,7 @@ from govorilka.pipeline import TextEvent
 from govorilka.refine import refine_transcript, remember_names
 from govorilka.recognizer import RecognizerError
 from govorilka.session import Session
+from govorilka.screenrec import recover_incomplete_videos
 from govorilka.transcript import Transcript, Utterance, organize_transcripts, prune_old_videos, write_atomic
 from govorilka.voices import VoiceBook
 
@@ -196,6 +197,7 @@ class Controller:
         self.hotkeys.start()
         self._schedule_update_check(AUTO_CHECK_DELAY_S)
         self._maybe_cleanup_videos()  # M1 шаг 7: автоудаление устаревшего видео — в фоне, не чаще раза в сутки
+        threading.Thread(target=self._recover_videos_once, name="video-recovery", daemon=True).start()  # M1 шаг 9
         if not self.settings.folders_migrated:  # M1 шаг 3: первый запуск — раскладываем старое по папкам в фоне
             threading.Thread(target=self._migrate_folders_once, name="folders-migration", daemon=True).start()
 
@@ -234,6 +236,21 @@ class Controller:
         self.settings = replace(self.settings, video_cleanup_on=today)
         save_settings(self.settings)
         threading.Thread(target=self._cleanup_videos, args=(days,), name="video-cleanup", daemon=True).start()
+
+    def _recover_videos_once(self) -> None:
+        """Восстановление видео после краша при запуске (M1 шаг 9, AC-16.2): в фоне, сбой — только журнал.
+
+        Восстановленное не теряем молча: человеку уходит статусная строка рядом с транскриптами.
+        """
+        try:
+            recovered = recover_incomplete_videos(self.settings.transcripts_path)
+        except Exception:  # noqa: BLE001 — восстановление не должно ронять запуск приложения
+            log.exception("Не восстановил недописанные видео")
+            return
+        if recovered:
+            log.info("Восстановил недописанных видео после сбоя: %d", recovered)
+            self.listener.on_status(
+                f"Восстановил запись экрана после сбоя: {recovered} видео теперь рядом с транскриптами")
 
     def _cleanup_videos(self, days: int) -> None:
         try:

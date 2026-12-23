@@ -27,7 +27,7 @@ import shutil
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from pathlib import Path
 from typing import Protocol
@@ -36,6 +36,7 @@ log = logging.getLogger(__name__)
 
 DEFAULT_FPS = 5  # кадров в секунду для записи экрана созвона: текст на экране — слайды, а не кино
 VIDEO_DISK_LOW_MIN = 200 * 1024 * 1024  # ниже этого места на диске видео нечестно продолжать (M1 шаг 7, FR-9)
+RECOVERY_MIN_AGE_S = 120.0  # .part моложе этого могли писать прямо сейчас: восстановление их не трогает (M1 шаг 9)
 DISK_CHECK_S = 10.0  # как часто пробовать остаток места во время записи экрана
 
 
@@ -253,6 +254,7 @@ class RecordingInfo:
     started_at: float  # unix-время первого кадра — для подписи файла человеку
     offset_s: float = 0.0
     has_audio: bool = False  # в mp4 есть звуковая дорожка с содержимым (M1 шаг 1): микс микрофона и колонок
+    recovered: bool = False  # M1 шаг 9: файл восстановлен из .part после сбоя — честная пометка в sidecar
 
     def __post_init__(self) -> None:
         try:
@@ -305,6 +307,8 @@ def write_sidecar(transcript_path: Path, info: RecordingInfo) -> Path:
         "fps": info.fps,
         "frames": info.frames_written,
     }
+    if getattr(info, "recovered", False) is True:  # M1 шаг 9: пометка пишется только у восстановленных
+        data["recovered"] = True
     write_atomic(target, json.dumps(data, ensure_ascii=False, indent=2))
     return target
 
@@ -329,7 +333,106 @@ def read_sidecar(transcript_path: Path) -> RecordingInfo | None:
         frames_dropped=0,
         started_at=raw.get("started_at", 0.0),
         offset_s=raw.get("offset_s", 0.0),
+        recovered=raw.get("recovered") is True,  # M1 шаг 9: пометка восстановления переживает перезапуск
     )
+
+
+def _probe_video(path: Path) -> RecordingInfo | None:
+    """Годится ли файл как видео: открывается, есть видеопоток и декодируется хотя бы один кадр.
+
+    Метаданные — из контейнера; начало записи считаем от метки изменения файла минус длительность.
+    Любой сбой пробы — None (файл не трогаем), а не исключение наружу.
+    """
+    try:
+        import av
+    except Exception:  # noqa: BLE001 — без PyAV восстановление невозможно, но и падать некуда
+        log.exception("Не смог проверить недописанное видео %s: нет PyAV", path)
+        return None
+    try:
+        with av.open(str(path)) as container:
+            stream = next((s for s in container.streams if s.type == "video"), None)
+            if stream is None:
+                return None
+            packets = sum(1 for packet in container.demux(stream) if packet.size)
+            if packets == 0:
+                return None
+            container.seek(0)
+            if next(container.decode(stream), None) is None:
+                return None  # пакеты есть, а кадр не декодируется: плеер такой файл не откроет
+            codec = stream.codec_context
+            width = int(getattr(codec, "width", 0) or 0)
+            height = int(getattr(codec, "height", 0) or 0)
+            rate = getattr(stream, "average_rate", None) or getattr(stream, "base_rate", None)
+            try:
+                fps = float(rate) if rate else 0.0
+            except (TypeError, ValueError):
+                fps = 0.0
+            duration = float(container.duration) / 1_000_000 if container.duration else 0.0
+            has_audio = any(s.type == "audio" for s in container.streams)
+            mtime = path.stat().st_mtime
+            return RecordingInfo(
+                path=path, width=width, height=height, fps=fps or DEFAULT_FPS,
+                frames_written=packets, frames_dropped=0,
+                started_at=max(0.0, mtime - duration) if duration else mtime,
+                offset_s=0.0, has_audio=has_audio, recovered=True,
+            )
+    except Exception:  # noqa: BLE001 — битый файл молча не теряем: он остаётся на месте для человека
+        log.exception("Недописанное видео %s восстановить не получилось", path)
+        return None
+
+
+def recover_incomplete_videos(directory: object) -> int:
+    """Восстановление после краша (M1 шаг 9, FR-16/AC-16.2): наши осиротевшие *.part.mp4 — в финальные.
+
+    Берём только свои корни (плоские и в папках созвонов), только не свежие файлы (свежие, возможно,
+    пишет прямо сейчас активная запись) и только те, что проба признала открываемым видео. Финальный
+    файл на месте — не перезаписываем. Успех — переименование плюс sidecar с пометкой восстановления;
+    мусор и чужие файлы остаются как есть и никого не роняют. Возвращает, сколько видео восстановлено.
+    """
+    from govorilka.transcript import _is_our_stem
+
+    try:
+        root = Path(directory)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return 0
+    if not root.is_dir():
+        return 0
+    try:
+        parts = sorted(root.rglob("*.part.mp4"))
+    except OSError:
+        log.exception("Не прочитал папку записей для восстановления видео")
+        return 0
+    recovered = 0
+    for part in parts:
+        stem = part.name[: -len(".part.mp4")]
+        parent = part.parent
+        if parent != root and not (parent.name == stem and parent.parent == root):
+            continue
+        if not _is_our_stem(stem):
+            continue
+        final = parent / f"{stem}.mp4"
+        if final.exists():
+            continue  # финал уже есть: он главнее, недельный .part не перезаписывает
+        try:
+            age_s = time.time() - part.stat().st_mtime
+        except OSError:
+            continue
+        if age_s < RECOVERY_MIN_AGE_S:
+            continue  # это, возможно, пишущаяся прямо сейчас запись — не мешаем
+        info = _probe_video(part)
+        if info is None:
+            continue
+        try:
+            part.replace(final)
+        except OSError:
+            log.exception("Не переименовал восстановленное видео %s", part)
+            continue
+        try:
+            write_sidecar(final.with_suffix(".md"), replace(info, path=final))
+        except Exception:  # noqa: BLE001 — видео уже на месте; sidecar допишется ничего, но файл не теряем
+            log.exception("Не записал sidecar восстановленного видео %s", final)
+        recovered += 1
+    return recovered
 
 
 class ScreenRecorder:

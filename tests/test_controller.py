@@ -735,3 +735,36 @@ def test_disk_low_dialog_goes_to_listener_and_garbage_means_stop(app):
     assert c._disk_low_dialog(456) is False
     assert c._disk_low_dialog(789) is False
     assert events.disk_frees == [123, 456, 789]
+
+
+def test_video_recovery_at_app_start_restores_crashed_part(app, tmp_path):
+    # M1 шаг 9 (AC-16.2): следующий запуск находит осиротевший .part.mp4, восстанавливает видео
+    # рядом с транскриптом и говорит об этом человеку
+    import os
+    import time as time_module
+
+    import av
+    import numpy as np
+
+    c, events = app
+    part = tmp_path / "2026-12-19_10-00.part.mp4"
+    with av.open(str(part), mode="w") as container:
+        stream = container.add_stream("libx264", rate=5)
+        stream.width, stream.height, stream.pix_fmt = 64, 48, "yuv420p"
+        from fractions import Fraction
+
+        stream.time_base = Fraction(1, 5)
+        frame = av.VideoFrame.from_ndarray(np.full((48, 64, 3), 90, dtype=np.uint8), format="rgb24")
+        frame.pts, frame.time_base = 0, stream.time_base
+        for packet in stream.encode(frame):
+            container.mux(packet)
+        for packet in stream.encode():
+            container.mux(packet)
+    old = time_module.time() - 3600
+    os.utime(part, (old, old))
+
+    c.start()
+    final = tmp_path / "2026-12-19_10-00.mp4"
+    assert wait_for(lambda: final.exists())
+    assert not part.exists()
+    assert any("Восстановил" in text for text in events.statuses)

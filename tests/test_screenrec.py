@@ -455,3 +455,65 @@ def test_recorder_disk_garbage_probe_and_missing_dialog_stop_safely(tmp_path):
     source2.push(solid_frame(taken_at=1000.25))
     info = _wait_recorder_info(nodialog)
     assert info is not None and info.frames_written >= 1 and info.path.exists()
+
+
+def _crashed_part(tmp_path, stem="2026-12-19_10-00", folder=None, age_s=3600):
+    # «краш» после записи кадров, но до переименования: настоящий mp4 лежит под именем .part.mp4
+    import os
+
+    source = ManualSource()
+    directory = tmp_path if folder is None else tmp_path / folder
+    final = directory / f"{stem}.mp4"
+    recorder = ScreenRecorder(source, final, session_t0=1000.0, fps=5)
+    recorder.start()
+    for i in range(3):
+        source.push(solid_frame(taken_at=1000.0 + i * 0.25))
+    recorder.stop()
+    part = directory / f"{stem}.part.mp4"
+    final.replace(part)
+    old = time.time() - age_s  # файл от краша не свежий: активную запись восстановление не трогает
+    os.utime(part, (old, old))
+    return part, final
+
+
+def test_recovery_restores_crashed_part_video_and_sidecar(tmp_path):
+    # M1 шаг 9 (FR-16/AC-16.2): осиротевший .part.mp4 при следующем запуске становится финальным
+    # файлом с sidecar-пометкой восстановления и открывается плеером (декодируется)
+    from govorilka.screenrec import recover_incomplete_videos, sidecar_path
+
+    part, final = _crashed_part(tmp_path)
+    assert recover_incomplete_videos(tmp_path) == 1
+    assert final.exists() and not part.exists()
+    info = read_sidecar(final.with_suffix(".md"))
+    assert info is not None and info.recovered is True
+    assert info.frames_written >= 1 and (info.width, info.height) == (64, 48)
+    assert sidecar_path(final.with_suffix(".md")).exists()
+    av = pytest.importorskip("av")
+    with av.open(str(final)) as container:
+        assert sum(1 for _ in container.decode(video=0)) >= 1
+
+    # папка созвона: та же история внутри своей папки
+    folder = tmp_path / "2026-12-18_11-00"
+    folder.mkdir()
+    part2, final2 = _crashed_part(tmp_path, stem="2026-12-18_11-00", folder=folder.name)
+    assert recover_incomplete_videos(tmp_path) == 1
+    assert final2.exists() and not part2.exists()
+
+
+def test_recovery_leaves_garbage_foreign_fresh_and_finished_parts(tmp_path):
+    # мусорный .part не восстановить — не трогаем и не падаем; чужой корень, свежий (идёт запись)
+    # и уже существующий финальный файл — тоже мимо
+    from govorilka.screenrec import recover_incomplete_videos
+
+    garbage = tmp_path / "2026-12-19_10-00.part.mp4"
+    garbage.write_bytes("это не видео".encode())
+    foreign_part, foreign_final = _crashed_part(tmp_path, stem="чужой")
+    fresh_part, fresh_final = _crashed_part(tmp_path, stem="2026-12-19_12-00", age_s=0)
+    done_part, done_final = _crashed_part(tmp_path, stem="2026-12-19_13-00")
+    done_final.write_bytes("уже финальный".encode())  # финал появился сам — восстановление его не перезаписывает
+
+    assert recover_incomplete_videos(tmp_path) == 0
+    assert garbage.exists() and not (tmp_path / "2026-12-19_10-00.mp4").exists()
+    assert foreign_part.exists() and not foreign_final.exists()
+    assert fresh_part.exists() and not fresh_final.exists()
+    assert done_part.exists() and done_final.read_bytes() == "уже финальный".encode()
