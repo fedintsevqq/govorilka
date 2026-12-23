@@ -43,7 +43,7 @@ from govorilka.pipeline import TextEvent
 from govorilka.refine import refine_transcript, remember_names
 from govorilka.recognizer import RecognizerError
 from govorilka.session import Session
-from govorilka.transcript import Transcript, write_atomic
+from govorilka.transcript import Transcript, Utterance, write_atomic
 from govorilka.voices import VoiceBook
 
 log = logging.getLogger(__name__)
@@ -83,6 +83,7 @@ class Listener:
     def on_state(self, state: AppState) -> None: ...
     def on_status(self, text: str) -> None: ...
     def on_text(self, event: TextEvent) -> None: ...
+    def on_translation(self, utterance: Utterance) -> None: ...  # LT-1: реплика получила живой перевод — обновить ленту
     def on_level(self, source: str, level: float) -> None: ...
     def on_transcript(self, transcript: Transcript, path: Path) -> None: ...
     def on_file_progress(self, value: float) -> None: ...
@@ -420,6 +421,7 @@ class Controller:
                 engines,
                 title,
                 on_text=self._on_session_text,
+                on_translation=self._on_session_translation,
                 on_level=self.listener.on_level,
                 on_notice=self.listener.on_status,
             )
@@ -484,6 +486,10 @@ class Controller:
         self._stopping.start()
 
     # ---------- подсказки в звонке ----------
+
+    def _on_session_translation(self, utterance: Utterance) -> None:
+        """Фоновый перевод дошёл до реплики (LT-1): окно обновляет ленту вторым заходом."""
+        self.listener.on_translation(utterance)
 
     def _on_session_text(self, event: TextEvent) -> None:
         self.listener.on_text(event)

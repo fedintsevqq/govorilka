@@ -99,6 +99,7 @@ class Session:
         self._translation_thread: threading.Thread | None = None
         self._translation_stop = threading.Event()
         self._translation_failed: dict[int, Utterance] = {}
+        self._translation_pending: set[int] = set()  # id реплик в очереди/работе перевода: лента рисует «перевожу…» (шаг 5)
         self._lag_s = TRANSLATION_LAG_S
         self.translation_lagging = False
         self._diarizers: dict[str, Diarizer] = {}
@@ -480,6 +481,7 @@ class Session:
             self._translation_thread = threading.Thread(target=self._translation_loop, name="translation", daemon=True)
             self._translation_thread.start()
         self._translation_queue.put_nowait((utterance, utterance.text, time.monotonic()))
+        self._translation_pending.add(id(utterance))
 
     def _translation_loop(self) -> None:
         """Фоновый перевод одним потоком, строго по порядку поступления (AC-T3.1)."""
@@ -496,9 +498,11 @@ class Session:
             except Exception:  # noqa: BLE001 — движок отказал на этой реплике: в failed и дальше
                 log.exception("Живой перевод реплики не удался")
                 self._translation_failed[id(utterance)] = utterance
+                self._translation_pending.discard(id(utterance))
                 continue
             if not isinstance(result, str) or not result:
                 self._translation_failed[id(utterance)] = utterance
+                self._translation_pending.discard(id(utterance))
                 continue
             updated: Utterance | None = None
             with self._lock:
@@ -506,6 +510,7 @@ class Session:
                 if updated is not None:
                     self._translation_failed.pop(id(utterance), None)
                     self.saver.save()
+            self._translation_pending.discard(id(utterance))
             if updated is not None:
                 self._on_translation(updated)
             # updated is None: реплику уже убрали (эхо/правка) — тихо отпускаем
@@ -522,10 +527,15 @@ class Session:
             except queue.Empty:
                 break
             self._translation_failed[id(utterance)] = utterance
+            self._translation_pending.discard(id(utterance))
 
     def translation_failures(self) -> list[Utterance]:
         """Реплики, чей перевод не удался: плашка в ленте и кнопка повтора — шаг 5 (UI)."""
         return list(self._translation_failed.values())
+
+    def pending_translation_ids(self) -> set[int]:
+        """id реплик, чей перевод ещё в очереди или в работе: лента рисует «перевожу…» (шаг 5)."""
+        return set(self._translation_pending)
 
     def retry_translation(self, utterance: Utterance) -> bool:
         """Повторный перевод реплики после сбоя; True — поставлено в очередь заново."""

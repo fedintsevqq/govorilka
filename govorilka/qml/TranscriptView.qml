@@ -126,6 +126,8 @@ Item {
             required property bool first
             required property string voiceId
             required property var marks   // сомнительные слова реплики: [{"start", "end", "score", "reason"}]
+            required property string translation        // LT-1 шаг 5: живой перевод реплики, пусто — нет
+            required property string translationState   // "", pending, ready, failed
             sourceComponent: kind === "mark" ? markRow : kind === "note" ? noteRow : speechRow
             // растворение только у живых строк: при загрузке длинного файла строки не мигают разом
             readonly property bool animate: !Theme.reduceMotion && ListView.view !== null && ListView.view.count < 40
@@ -334,6 +336,8 @@ Item {
             property alias editButton: editBtn
             width: parent.width
             implicitHeight: body.implicitHeight + (showHeader ? header.height + 18 : 6)
+                + (translationText.visible ? translationText.implicitHeight + 6
+                   : translatingText.visible || translationFailed.visible ? 22 : 0)
 
             HoverHandler { id: rowHover }   // правка реплики: карандаш появляется при наведении
             IconButton {
@@ -450,6 +454,53 @@ Item {
                         loops: Animation.Infinite
                         NumberAnimation { to: 0.15; duration: 520 }
                         NumberAnimation { to: 1; duration: 520 }
+                    }
+                }
+            }
+            // LT-1 шаг 5: живой перевод второй строкой под репликой
+            Text {
+                id: translationText
+                readonly property string state: speech.parent.translationState || ""
+                visible: state === "ready" && (speech.parent.translation || "") !== ""
+                x: 60
+                y: body.y + body.implicitHeight + 4
+                width: body.width
+                text: "EN: " + (speech.parent.translation || "")
+                wrapMode: Text.Wrap
+                font.pixelSize: Theme.fontBody - 1
+                font.italic: true
+                color: Theme.textSecondary
+                Accessible.name: "Перевод: " + text
+            }
+            Text {
+                id: translatingText
+                visible: translationText.state === "pending"
+                x: 60
+                y: body.y + body.implicitHeight + 4
+                text: "перевожу…"
+                font.pixelSize: Theme.fontMeta
+                color: Theme.textTertiary
+            }
+            Row {
+                id: translationFailed
+                visible: translationText.state === "failed"
+                x: 60
+                y: body.y + body.implicitHeight + 4
+                spacing: 10
+                Text {
+                    text: "Перевод не удался"
+                    font.pixelSize: Theme.fontMeta
+                    color: Theme.danger
+                }
+                Text {
+                    text: "повторить"
+                    font.pixelSize: Theme.fontMeta
+                    font.underline: true
+                    color: Theme.accent
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: backend.retryTranslation(speech.parent.index)
                     }
                 }
             }

@@ -9,7 +9,10 @@
 
 from __future__ import annotations
 
+import hashlib
+import io
 import logging
+import zipfile
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -64,6 +67,78 @@ def default_pairs() -> list[tuple[str, str]]:
     except Exception:  # noqa: BLE001 — глоссарий недоступен: перевод без поправок, а не без перевода
         log.exception("Не прочитал термины глоссария для живого перевода")
         return []
+
+
+def parse_catalog(entry: object) -> dict | None:
+    """Проверка записи каталога модели перевода (LT-1 шаг 4).
+
+    Годная запись: список ссылок только https с GitHub и честный SHA-256 из 64 hex-символов.
+    Всё остальное (мусор, http, чужой хост, битая сумма) — None: модель не предлагаем, а не падаем.
+    """
+    if not isinstance(entry, dict):
+        return None
+    urls, sha = entry.get("urls"), entry.get("sha256")
+    if not isinstance(urls, list) or not urls or not isinstance(sha, str):
+        return None
+    sha = sha.strip().lower()
+    if len(sha) != 64 or any(ch not in "0123456789abcdef" for ch in sha):
+        return None
+    checked: list[str] = []
+    for raw_url in urls:
+        if not isinstance(raw_url, str):
+            return None
+        url = raw_url.strip()
+        if not url.startswith("https://"):
+            return None
+        if url[len("https://"):].split("/", 1)[0] not in ("github.com", "raw.githubusercontent.com"):
+            return None
+        checked.append(url)
+    return {"urls": checked, "sha256": sha}
+
+
+def install_bundle(archive: object, dest_dir: object, sha256: object) -> Path:
+    """Распаковка скачанного бандла модели перевода в каталог моделей (LT-1 шаг 4).
+
+    Порядок: сначала сверка SHA-256, потом проверка всех путей архива (никаких `..` наружу),
+    потом файлы. Битый архив ничего в месте назначения не трогает.
+    """
+    try:
+        source = Path(archive)  # type: ignore[arg-type]
+        dest = Path(dest_dir)  # type: ignore[arg-type]
+    except (TypeError, ValueError) as exc:
+        raise TranslateError("Не указаны файлы модели перевода") from exc
+    if not isinstance(sha256, str) or not sha256.strip():
+        raise TranslateError("Нет контрольной суммы модели перевода")
+    try:
+        data = source.read_bytes()
+    except OSError as exc:
+        raise TranslateError("Не прочитал архив модели перевода") from exc
+    if hashlib.sha256(data).hexdigest() != sha256.strip().lower():
+        raise TranslateError("Не сошлась контрольная сумма модели перевода: скачивание повреждено, попробуйте ещё раз")
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile as exc:
+        raise TranslateError("Архив модели перевода повреждён") from exc
+    names = [n for n in zf.namelist() if not n.endswith("/")]
+    parts_list: list[list[str]] = []
+    for name in names:
+        parts = [p for p in name.replace("\\", "/").split("/") if p not in ("", ".")]
+        if name.startswith(("/", "\\")) or ".." in parts or not parts:
+            raise TranslateError("Архив модели перевода содержит опасные пути")
+        parts_list.append(parts)
+    # бандл мог лежать одним верхним каталогом (translation-ru-en/...) — его снимаем,
+    # файлы должны лечь прямо в место назначения, где их ждёт LocalTranslator
+    prefix = 1 if parts_list and all(len(p) > 1 and p[0] == parts_list[0][0] for p in parts_list) else 0
+    rel = [tuple(p[prefix:]) for p in parts_list]
+    flat = {p[-1] for p in rel}
+    if "model.onnx" not in flat or "tokenizer.model" not in flat:
+        raise TranslateError("В архиве модели перевода не хватает файлов model.onnx и tokenizer.model")
+    dest.mkdir(parents=True, exist_ok=True)
+    for name, parts in zip(names, rel, strict=True):
+        target = dest.joinpath(*parts)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(zf.read(name))
+    return dest
 
 
 class LocalTranslator:

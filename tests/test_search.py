@@ -269,3 +269,23 @@ def test_line_helpers_survive_garbage():
     assert stem(None) == ""
     assert stem(123) == ""
     assert norm([]) == ""
+
+
+def test_search_finds_english_translation_and_attaches_it(tmp_path):
+    # LT-1 шаг 6: строка > EN: — часть реплики: находится по-английски, спикер/время — от реплики, дублей нет
+    from datetime import datetime
+
+    from govorilka import search
+    from govorilka.transcript import Transcript, Utterance
+
+    t = Transcript(datetime(2026, 12, 19, 10, 0), "Созвон")
+    t.add(Utterance("Я", 5.0, "бюджет принят", 7.0, "mic", translation="The budget was approved"))
+    (tmp_path / "2026-12-19_10-00.md").write_text(t.to_markdown(), encoding="utf-8")
+
+    found = search.search(tmp_path, "budget")
+    assert len(found) == 1
+    assert found[0].speaker == "Я" and found[0].stamp == "00:05"
+    assert found[0].translation == "The budget was approved"
+    # фильтр по говорящему работает и для английского совпадения
+    assert search.search(tmp_path, "budget", speaker="Аня") == []
+    assert len(search.search(tmp_path, "approved", speaker="я")) == 1

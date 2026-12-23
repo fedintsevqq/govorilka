@@ -33,6 +33,8 @@ class Row:
     key: object  # чем строка отличается от соседей: сама реплика или черновик источника
     voice_id: str = ""  # стабильный ярлык голоса: по нему переименовываем и красим, даже если показано имя
     marks: tuple = ()  # сомнительные слова: {"start", "end", "score", "reason"} для подсветки в ленте
+    translation: str = ""  # живой перевод реплики (LT-1 шаг 5): вторая строка карточки
+    translation_state: str = ""  # "" / "pending" (переводим…) / "ready" / "failed" (плашка с повтором)
 
 
 ROLES = {
@@ -44,10 +46,13 @@ ROLES = {
     Qt.ItemDataRole.UserRole + 6: b"first",
     Qt.ItemDataRole.UserRole + 7: b"voiceId",
     Qt.ItemDataRole.UserRole + 8: b"marks",
+    Qt.ItemDataRole.UserRole + 9: b"translation",
+    Qt.ItemDataRole.UserRole + 10: b"translationState",
 }
 _FIELDS = {role: name.decode() for role, name in ROLES.items()}
 _ATTR = {"kind": "kind", "time": "time", "speaker": "speaker", "text": "text", "colorIndex": "color", "first": "first",
-        "voiceId": "voice_id", "marks": "marks"}
+        "voiceId": "voice_id", "marks": "marks", "translation": "translation",
+        "translationState": "translation_state"}
 
 
 class SpeakerColors:
@@ -77,14 +82,22 @@ def build_rows(
     partials: list[TextEvent],
     colors: SpeakerColors,
     names: Callable[[str], str] = lambda voice: voice,
+    pending: object = None,
+    failed: object = None,
 ) -> list[Row]:
-    """names — как показывать ярлык голоса недосказанной фразы (имя, если человека уже подписали)."""
+    """names — как показывать ярлык голоса недосказанной фразы (имя, если человека уже подписали).
+
+    pending/failed — id реплик с переводом в работе/сбоем (LT-1 шаг 5): из них строка ленты
+    узнаёт своё состояние; мусором — просто без состояний, а не падение окна.
+    """
     if not isinstance(utterances, (list, tuple)):
         utterances = []  # реплики мусором: строк нет, а не TypeError всего окна
     if not isinstance(partials, (list, tuple)):
         partials = []
     if not isinstance(colors, SpeakerColors):
         colors = SpeakerColors()  # цвета мусором: свежие, а не AttributeError на index
+    pending_ids = set(pending) if isinstance(pending, (set, frozenset, list, tuple)) else set()
+    failed_ids = set(failed) if isinstance(failed, (set, frozenset, list, tuple)) else set()
     rows: list[Row] = []
     previous_speaker: str | None = None
     for u in utterances:
@@ -99,8 +112,16 @@ def build_rows(
         else:
             voice = u.voice_id or u.speaker
             first = voice != previous_speaker
+            if u.translation:
+                state = "ready"
+            elif id(u) in pending_ids:
+                state = "pending"
+            elif id(u) in failed_ids:
+                state = "failed"
+            else:
+                state = ""
             rows.append(Row("speech", format_offset(u.start), u.speaker, u.text, colors.index(voice, u.source), first, u, voice,
-                            _mark_dicts(u.marks)))
+                            _mark_dicts(u.marks), u.translation, state))
             previous_speaker = voice
     partials = [e for e in partials if isinstance(e, TextEvent)]  # черновики не от конвейера пропускаем целиком
     for event in sorted(partials, key=lambda e: e.start):
@@ -174,9 +195,10 @@ class TranscriptModel(QAbstractListModel):
         self.countChanged.emit()
 
     def update(
-        self, utterances: list[Utterance], partials: list[TextEvent], names: Callable[[str], str] = lambda v: v
+        self, utterances: list[Utterance], partials: list[TextEvent], names: Callable[[str], str] = lambda v: v,
+        pending: object = None, failed: object = None,
     ) -> None:
-        new = build_rows(utterances, partials, self._colors, names)
+        new = build_rows(utterances, partials, self._colors, names, pending, failed)
         keep = common_prefix(self._rows, new)
         if keep < len(self._rows):
             self.beginRemoveRows(QModelIndex(), keep, len(self._rows) - 1)

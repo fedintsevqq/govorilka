@@ -281,3 +281,18 @@ def test_session_translation_disabled_and_garbage_translator(tmp_path):
     assert _wait_for(lambda: bool(session.translation_failures()))
     assert session.save() is not None
     session.stop()
+
+
+def test_session_pending_translation_ids_track_queue(tmp_path):
+    # LT-1 шаг 5 (данные для ленты): занятый движок + очередь видны как pending, после перевода — пусто
+    from govorilka.pipeline import TextEvent
+
+    translator = _GatedTranslator()
+    session, _, _ = _translate_session(tmp_path, translator)
+    session._handle_text(TextEvent("mic", "Я", "final", "первая фраза", 1.0, 2.0))
+    assert translator.started.wait(timeout=2.0)
+    session._handle_text(TextEvent("mic", "Я", "final", "вторая фраза", 3.0, 4.0))
+    assert len(session.pending_translation_ids()) == 2
+    translator.gate.set()
+    assert _wait_for(lambda: session.pending_translation_ids() == set())
+    session.stop()

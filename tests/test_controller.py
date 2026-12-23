@@ -54,7 +54,7 @@ class FakeSession:
     fail_with: Exception | None = None
     gate = threading.Event()  # пока не открыт, запись «ещё стартует»
 
-    def __init__(self, settings, engines, title, on_text, on_level, on_notice):
+    def __init__(self, settings, engines, title, on_text, on_level, on_notice, on_translation=None):
         self.transcript = Transcript(datetime(2026, 1, 1), title)
         self.path = Path(settings.transcripts_dir) / "call.md"
         self.paused = False

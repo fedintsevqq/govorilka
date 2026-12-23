@@ -633,6 +633,27 @@ def test_partial_goes_last_and_empty_partials_are_skipped():
     assert rows[-1].text == "недосказанное"
 
 
+def test_rows_carry_translation_states():
+    # LT-1 шаг 5: строки ленты знают перевод реплики и его состояние (pending/ready/failed)
+    ready = Utterance("Я", 1, "бюджет принят", 2, "mic", translation="The budget was approved")
+    waiting = Utterance("Я", 3, "ждём перевода", 4, "mic")
+    broken = Utterance("Аня", 5, "сбой перевода", 6, "system")
+    plain = Utterance("Аня", 7, "обычная реплика", 8, "system")
+    rows = build_rows([ready, waiting, broken, plain], [], SpeakerColors(),
+                      pending={id(waiting)}, failed={id(broken)})
+    by_text = {r.text: r for r in rows}
+    assert by_text["бюджет принят"].translation == "The budget was approved"
+    assert by_text["бюджет принят"].translation_state == "ready"
+    assert by_text["ждём перевода"].translation_state == "pending"
+    assert by_text["сбой перевода"].translation_state == "failed"
+    assert by_text["обычная реплика"].translation_state == ""
+
+
+def test_rows_survive_garbage_translation_state():
+    rows = build_rows([speech("Я", 1, "а", "mic")], [], SpeakerColors(), pending=123, failed="мусор")
+    assert rows[0].translation_state == ""
+
+
 def test_model_appends_only_the_tail(qapp):
     model = TranscriptModel()
     inserted, removed = [], []

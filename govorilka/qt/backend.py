@@ -52,7 +52,9 @@ from govorilka.eventcal import CalEvent, CalendarStore, parse_fields
 from govorilka.qt import autopaste, capture_guard, mac_overlay
 from govorilka.qt.foreground import allow_foreground_handoff, bring_to_front
 from govorilka.qt.models import TranscriptModel
-from govorilka.transcript import Transcript, format_offset, write_atomic
+from govorilka.session import TRANSLATION_BUNDLE
+from govorilka.transcript import Transcript, Utterance, format_offset, write_atomic
+from govorilka.translate import install_bundle, parse_catalog
 
 log = logging.getLogger(__name__)
 
@@ -294,6 +296,10 @@ class Backend(QObject):
     llmChanged = Signal()  # noqa: N815
     _model_progress_in = Signal(float)
     _model_done_in = Signal(str, str)
+    _translation_in = Signal(object)  # LT-1 шаг 5: реплика получила перевод (фоновый поток сессии)
+    _translation_model_progress_in = Signal(float)
+    _translation_model_done_in = Signal(str)  # ошибка текстом; "" — бандл установлен
+    translationModelChanged = Signal()  # noqa: N815 — состояние модели перевода для карточки в настройках
     catalogChanged = Signal()  # noqa: N815
     catalogProgress = Signal()  # noqa: N815
     _dictation_text_in = Signal(str)
@@ -356,6 +362,8 @@ class Backend(QObject):
         self._ram_gb = summary.total_ram_gb()
         self._model_download = ""
         self._model_fraction = 0.0
+        self._translation_model_downloading = False
+        self._translation_model_fraction = 0.0
         self._assist_phase = ""
         self._assist_question = ""
         self._assist_answer = ""
@@ -434,6 +442,9 @@ class Backend(QObject):
             (self._search_in, self._on_search_done),
             (self._model_progress_in, self._on_model_progress),
             (self._model_done_in, self._on_model_done),
+            (self._translation_in, self._on_translation),
+            (self._translation_model_progress_in, self._on_translation_model_progress),
+            (self._translation_model_done_in, self._on_translation_model_done),
             (self._dictation_text_in, self._on_dictation_text),
         ):
             signal.connect(slot)
@@ -885,6 +896,8 @@ class Backend(QObject):
     catalog = Property("QVariantList", _catalog_maps, notify=catalogChanged)
     modelDownloading = Property(str, lambda self: self._model_download, notify=catalogChanged)  # noqa: N815
     modelDownloadFraction = Property(float, lambda self: self._model_fraction, notify=catalogProgress)  # noqa: N815
+    translationModel = Property("QVariantMap", lambda self: self._translation_model_map(),  # noqa: N815
+                                notify=translationModelChanged)
 
     @Slot()
     @safe_slot
@@ -942,6 +955,78 @@ class Backend(QObject):
             self._downloaded[key] = True
             self.toast.emit(f"{title} скачана: можно выбрать её и сохранить настройки", "success")
         self.catalogChanged.emit()
+
+    # ---------- модель живого перевода (LT-1 шаг 4) ----------
+
+    def _translation_model_map(self) -> dict[str, object]:
+        bundle = MODELS_DIR / TRANSLATION_BUNDLE
+        ready = (bundle / "model.onnx").is_file() and (bundle / "tokenizer.model").is_file()
+        state = "ready" if ready else "downloading" if self._translation_model_downloading else "missing"
+        return {"state": state, "progress": self._translation_model_fraction}
+
+    def _translation_catalog_entry(self) -> dict | None:
+        """Запись модели перевода из каталога: сначала кэш удалённого каталога, иначе встроенный."""
+        cached: dict[str, object] = {}
+        try:
+            data = json.loads(model_catalog.cache_path().read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                cached = data
+        except (OSError, ValueError):
+            pass
+        for document in (cached, model_catalog.builtin_document()):
+            section = document.get("translation")
+            if isinstance(section, dict):
+                entry = parse_catalog(section.get(TRANSLATION_BUNDLE))
+                if entry is not None:
+                    return entry
+        return None
+
+    @Slot()
+    @safe_slot
+    def downloadTranslationModel(self) -> None:  # noqa: N802
+        """«Скачать» у модели перевода: бандл с GitHub по каталогу, установка — с проверкой SHA-256."""
+        if self._translation_model_downloading or self._translation_model_map()["state"] == "ready":
+            return
+        entry = self._translation_catalog_entry()
+        if entry is None:
+            self.toast.emit("Модель перевода пока не опубликована: загляните позже, когда выйдет обновление", "info")
+            return
+        self._translation_model_downloading, self._translation_model_fraction = True, 0.0
+        self.translationModelChanged.emit()
+        url, sha = entry["urls"][0], entry["sha256"]
+
+        def progress(text: str) -> None:
+            match = re.search(r"\((\d+)%\)", text)
+            if match:
+                self._translation_model_progress_in.emit(int(match.group(1)) / 100)
+
+        def work() -> None:
+            archive = MODELS_DIR / "translation-bundle.zip"
+            try:
+                MODELS_DIR.mkdir(parents=True, exist_ok=True)
+                installer.download(url, archive, 0, progress, label="модель перевода")
+                install_bundle(archive, MODELS_DIR / TRANSLATION_BUNDLE, sha)
+                self._translation_model_done_in.emit("")
+            except Exception as exc:  # noqa: BLE001 — человеку по-русски, а не английским текстом библиотеки
+                log.warning("Модель перевода не скачалась: %s", exc)
+                self._translation_model_done_in.emit(str(exc) or "не удалось скачать: проверьте интернет и место на диске")
+            finally:
+                archive.unlink(missing_ok=True)
+
+        threading.Thread(target=work, name="translation-model-download", daemon=True).start()
+
+    def _on_translation_model_progress(self, fraction: float) -> None:
+        self._translation_model_fraction = fraction
+        self.translationModelChanged.emit()
+
+    def _on_translation_model_done(self, error: str) -> None:
+        self._translation_model_downloading = False
+        self._translation_model_fraction = 0.0
+        if error:
+            self.toast.emit(f"Модель перевода не скачалась: {error}. Проверьте интернет и попробуйте ещё раз", "error")
+        else:
+            self.toast.emit("Модель перевода скачана: живой перевод готов к работе", "success")
+        self.translationModelChanged.emit()
 
     @Slot(str)
     @safe_slot
@@ -1760,6 +1845,7 @@ class Backend(QObject):
                         "stamp": match.stamp,
                         "speaker": match.speaker,
                         "text": match.text,
+                        "translation": match.translation,
                     }
                     for match in self.controller.search_calls(
                         query.strip(), speaker=speaker.strip(), days=days)
@@ -2419,6 +2505,23 @@ class Backend(QObject):
         self._update_live_text()
         self._schedule_refresh()
 
+    def _on_translation(self, _utterance: object) -> None:
+        """LT-1 шаг 5: фоновый перевод дошёл — лента покажет вторую строку (или снимет «перевожу…»)."""
+        self._schedule_refresh()
+
+    @Slot(int)
+    @safe_slot
+    def retryTranslation(self, row: int) -> None:  # noqa: N802
+        """Повтор перевода по клику на плашку ошибки в ленте (LT-1 шаг 5)."""
+        rows = self._model.rows
+        if not isinstance(row, int) or not 0 <= row < len(rows):
+            return
+        item = rows[row].key
+        session = getattr(self.controller, "session", None)
+        if session is not None and isinstance(item, Utterance):
+            session.retry_translation(item)
+            self._schedule_refresh()
+
     def _update_live_text(self) -> None:
         latest = sorted(self._partials.values(), key=lambda e: e.start)
         text = latest[-1].text if latest else ""
@@ -2481,7 +2584,15 @@ class Backend(QObject):
         transcript = self._transcript
         utterances = transcript.utterances if transcript else []
         names = transcript.display_name if transcript else (lambda voice: voice)
-        self._model.update(utterances, list(self._partials.values()), names)
+        pending = failed = None
+        session = getattr(self.controller, "session", None)
+        if session is not None:  # LT-1 шаг 5: состояния перевода для второй строки реплики
+            try:
+                pending = session.pending_translation_ids()
+                failed = {id(u) for u in session.translation_failures()}
+            except Exception:  # noqa: BLE001 — состояние перевода не должно ронять ленту
+                pending = failed = None
+        self._model.update(utterances, list(self._partials.values()), names, pending, failed)
 
     def _tick_levels(self) -> None:
         changed = False
@@ -2515,6 +2626,9 @@ class _Relay(Listener):
 
     def on_text(self, event: TextEvent) -> None:
         self._b._text_in.emit(event)
+
+    def on_translation(self, utterance: Utterance) -> None:
+        self._b._translation_in.emit(utterance)
 
     def on_level(self, source: str, level: float) -> None:
         self._b._level_in.emit(source, level)

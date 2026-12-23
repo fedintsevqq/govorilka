@@ -371,7 +371,7 @@ ApplicationWindow {
                         id: recordButton
                         diameter: window.height < 780 ? 80 : 100   // на невысоком окне пульт целиком, без обрезанного низа
                         Layout.alignment: Qt.AlignHCenter
-                        Layout.topMargin: 4
+                        Layout.topMargin: 2
                         phase: window.phase
                         level: Math.max(backend.micLevel, backend.systemLevel)
                         enabled: window.idle || window.live
@@ -392,7 +392,6 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.WordWrap
-                        Layout.topMargin: 2
                         text: window.live ? (window.phase === "paused" ? "Пауза — звук не пишется" : "Говорите — текст появится справа")
                                           : window.phase === "file" ? "Расшифровываю файл…" : "Нажмите, чтобы начать"
                         font.pixelSize: 13
@@ -401,7 +400,7 @@ ApplicationWindow {
 
                     RowLayout {   // пауза и отметка появляются вместе с записью
                         Layout.fillWidth: true
-                        Layout.topMargin: 14
+                        Layout.topMargin: 10
                         spacing: 8
                         // не выключаем, а приглушаем: подсказка при наведении объясняет, что это и когда работает
                         opacity: window.live ? 1 : 0.45
@@ -422,7 +421,7 @@ ApplicationWindow {
                         }
                     }
 
-                    Rectangle { Layout.fillWidth: true; Layout.topMargin: 16; Layout.bottomMargin: 12; height: 1; color: Theme.hairline }
+                    Rectangle { Layout.fillWidth: true; Layout.topMargin: 8; Layout.bottomMargin: 6; height: 1; color: Theme.hairline }
 
                     RowLayout {
                         Layout.fillWidth: true
@@ -433,7 +432,7 @@ ApplicationWindow {
 
                     Flow {
                         Layout.fillWidth: true
-                        Layout.topMargin: 12
+                        Layout.topMargin: 8
                         spacing: 7
                         enabled: window.idle
                         opacity: enabled ? 1 : 0.55
@@ -441,14 +440,15 @@ ApplicationWindow {
                         ChipToggle { text: "Звук компьютера"; iconName: "speaker"; checked: window.opts.capture_system; onToggled: backend.setOption("capture_system", checked); tip: "Записывать звук компьютера — голоса собеседников из Zoom, Телемоста, Teams" }
                         ChipToggle { text: "Без эха"; iconName: "echo"; checked: window.opts.echo_filter; onToggled: backend.setOption("echo_filter", checked); tip: "Убирать из микрофона звук колонок, чтобы собеседники не попадали в «Я». В наушниках можно выключить" }
                         ChipToggle { text: "Голоса"; iconName: "people"; checked: window.opts.split_speakers; onToggled: backend.setOption("split_speakers", checked); tip: "Различать собеседников по голосу: «Собеседник 1», «Собеседник 2»…" }
+                        ChipToggle { text: "Перевод"; iconName: "translate"; checked: window.opts.translate_enabled; onToggled: backend.setOption("translate_enabled", checked); tip: "Живой перевод реплик с русского на английский второй строкой в ленте. Модель скачивается в настройках" }
                     }
 
                     Item { Layout.fillHeight: true }
 
                     Text {
                         Layout.fillWidth: true
-                        Layout.bottomMargin: 8
-                        Layout.topMargin: 6
+                        Layout.bottomMargin: 4
+                        Layout.topMargin: 4
                         text: backend.statusText
                         wrapMode: Text.Wrap          // статус целиком, в две-три строки, а не обрезанный многоточием
                         maximumLineCount: 3

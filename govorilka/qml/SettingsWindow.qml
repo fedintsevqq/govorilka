@@ -541,6 +541,47 @@ Window {
                 ToggleRow { title: "Убирать эхо колонок"; hint: "Эхоподавление: без наушников слова собеседника не попадут в ваш микрофон"; checked: win.draft.echo_filter === true; onToggled: (v) => win.setValue("echo_filter", v) }
                 ToggleRow { title: "Записывать экран"; hint: "Видео рядом с транскриптом: по репликам видно, что было на экране в этот момент"; checked: win.draft.record_screen === true; onToggled: (v) => win.setValue("record_screen", v) }
                 ToggleRow { title: "Различать голоса"; hint: "«Собеседник 1», «Собеседник 2»… у каждого свой цвет. После созвона подписи уточняются по всем фразам сразу. Список участников Говорилка читает из окна Zoom или Телемоста сама. Нажмите на имя в ленте, чтобы подписать человека."; checked: win.draft.split_speakers === true; onToggled: (v) => win.setValue("split_speakers", v) }
+                ToggleRow { title: "Живой перевод RU→EN"; hint: "Каждая реплика сразу получает английский перевод второй строкой в ленте и в файле транскрипта. Перевод целиком на этом компьютере, без интернета."; checked: win.draft.translate_enabled === true; onToggled: (v) => win.setValue("translate_enabled", v) }
+                Rectangle {   // LT-1 шаг 4: локальная модель перевода скачивается из каталога
+                    Layout.fillWidth: true
+                    visible: win.draft.translate_enabled === true
+                    implicitHeight: 72
+                    radius: 12
+                    color: Theme.coreRaised
+                    border.color: Theme.shellLine
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 14
+                        anchors.rightMargin: 14
+                        spacing: 10
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Text { text: "Модель перевода (русский → английский)"; font.pixelSize: 13; font.weight: Font.DemiBold; color: Theme.text }
+                            Text {
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                                text: backend.translationModel.state === "ready" ? "Скачана: перевод работает полностью офлайн"
+                                    : backend.translationModel.state === "downloading" ? "Скачивается… " + Math.round(backend.translationModel.progress * 100) + "%"
+                                    : "Ещё не скачана: без неё перевод в записи не появится"
+                                font.pixelSize: 12
+                                color: Theme.textSecondary
+                            }
+                        }
+                        PillButton {
+                            visible: backend.translationModel.state === "missing"
+                            text: "Скачать"
+                            implicitHeight: 36
+                            onClicked: backend.downloadTranslationModel()
+                        }
+                        Text {
+                            visible: backend.translationModel.state === "ready"
+                            text: "Готово"
+                            font.pixelSize: 13
+                            color: Theme.success
+                        }
+                    }
+                }
                 ToggleRow {
                     title: "Запоминать голоса знакомых"
                     hint: "Подписав человека именем, вы больше не будете делать это снова: Говорилка узнает его в следующих созвонах. Хранится только числовой отпечаток голоса (не запись), локально на этом компьютере, никуда не отправляется."

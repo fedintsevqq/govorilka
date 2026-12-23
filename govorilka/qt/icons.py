@@ -90,6 +90,7 @@ ICONS: dict[str, tuple[str, bool]] = {
     "power": ('<path d="M12 4v7"/><path d="M7.3 6.9a7 7 0 1 0 9.4 0"/>', False),
     "bolt": ('<path d="M13 3.5 5.5 13.2h5.8L10.6 20.5l7.9-10h-5.8z"/>', False),
     "calendar": ('<rect x="4" y="5.5" width="16" height="14.5" rx="2.5"/><path d="M8 3.5v4M16 3.5v4M4 10h16"/>', False),
+    "translate": ('<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.3 2.3 3.4 5.1 3.4 8.5s-1.1 6.2-3.4 8.5c-2.3-2.3-3.4-5.1-3.4-8.5s1.1-6.2 3.4-8.5z"/>', False),  # живой перевод (LT-1): глобус
 }
 
 

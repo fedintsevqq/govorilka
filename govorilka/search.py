@@ -47,6 +47,7 @@ class Match:
     speaker: str
     text: str  # строка без Markdown-разметки
     line: int  # номер строки в файле (с единицы)
+    translation: str = ""  # английский перевод реплики (строка > EN: в файле), пусто — перевода нет
 
 
 def norm(word: str) -> str:
@@ -154,8 +155,18 @@ def _search_file(path: Path, text: str, query: str, budget: int,
     title = (heading.group(1).strip() if heading else "") or "Созвон"
     when = date.group(1).strip() if date else ""
     found: list[Match] = []
-    for number, line in enumerate(text.splitlines(), start=1):
-        if not line_matches(query, line):
+    lines = text.splitlines()
+    for number, line in enumerate(lines, 1):
+        if line.lstrip().startswith(("> EN:", ">EN:")):
+            continue  # строка перевода — часть реплики строкой выше, а не отдельная находка
+        translation = ""
+        if number < len(lines):
+            nxt = lines[number].lstrip()
+            if nxt.startswith("> EN:"):
+                translation = nxt[5:].strip()
+            elif nxt.startswith(">EN:"):
+                translation = nxt[4:].strip()
+        if not line_matches(query, line + " " + translation):
             continue
         stamp = speaker = ""
         body = line
@@ -165,7 +176,8 @@ def _search_file(path: Path, text: str, query: str, budget: int,
             stamp, body = match.group(1), match.group(2)
         elif match := _NOTE.match(line):
             stamp, body = match.group(1), match.group(2)
-        item = Match(file=path, title=title, when=when, stamp=stamp, speaker=speaker, text=_plain(body), line=number)
+        item = Match(file=path, title=title, when=when, stamp=stamp, speaker=speaker,
+                     text=_plain(body), line=number, translation=translation)
         if keep is not None and not keep(item):
             continue  # фильтры до лимита: иначе чужие реплики съедали бы бюджет, и свои не находились
         found.append(item)

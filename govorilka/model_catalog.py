@@ -197,6 +197,12 @@ def builtin_document() -> dict[str, Any]:
              "recommended": m.recommended, "urls": list(m.urls)}
             for m in BUILTIN_LLM
         ],
+        # LT-1 шаг 4: локальная модель перевода RU→EN. Ссылки и SHA-256 впишет шаг 0 (дообученный
+        # бандл); пока urls пуст, а sha — заглушка: parse_catalog такую запись отклоняет, и настройка
+        # честно говорит «модель пока не опубликована», а не предлагает битую ссылку.
+        "translation": {
+            "translation-ru-en": {"urls": [], "sha256": "0" * 64},
+        },
         "engine": {
             "build": BUILTIN_ENGINE_BUILD,
             "platforms": {

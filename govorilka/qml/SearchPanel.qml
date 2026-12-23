@@ -191,6 +191,15 @@ Item {
                         font.pixelSize: Theme.fontBody
                         color: Theme.text
                     }
+                    Text {   // LT-1 шаг 6: перевод реплики — по нему тоже находим, показываем второй строкой
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        visible: (card.modelData.translation || "") !== ""
+                        text: "EN: " + (card.modelData.translation || "")
+                        font.pixelSize: Theme.fontBody - 1
+                        font.italic: true
+                        color: Theme.textSecondary
+                    }
                 }
 
                 MouseArea {
