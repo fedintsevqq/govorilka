@@ -40,7 +40,10 @@ def _data_dir() -> Path:
             names = tar.getnames()
             if any(name.startswith("/") or ".." in Path(name).parts for name in names):
                 raise RuntimeError("подозрительный архив словаря")
-            tar.extractall(target)  # noqa: S202 — имена сверены строкой выше
+            try:
+                tar.extractall(target, filter="data")  # без путей за пределы папки (Python 3.12+)
+            except TypeError:  # Python < 3.11.4 filter= не знает — имена сверены строкой выше
+                tar.extractall(target)  # noqa: S202
         log.info("Словарь русского языка распакован в %s", target)
     return target
 

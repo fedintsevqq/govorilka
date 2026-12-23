@@ -70,8 +70,8 @@ def mac_location_problem(bundle: Path | None) -> str:
         bundle = Path(bundle)
     if not isinstance(bundle, Path):
         return "Программа запущена не из .app"
-    text = str(bundle)
-    if "/AppTranslocation/" in text or text.startswith("/Volumes/"):
+    text = str(bundle).replace("\\", "/")  # на Windows Path режет слеши наоборот — маркеры ищем по прямым
+    if "/AppTranslocation/" in text or "/Volumes/" in text:
         return "Говорилка запущена прямо из образа или карантина: перетащите её в «Программы» и откройте оттуда"
     if not os.access(bundle.parent, os.W_OK):
         return f"В папку {bundle.parent} нельзя записывать"

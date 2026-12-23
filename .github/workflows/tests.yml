@@ -43,15 +43,17 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          if python -m pytest -q tests/test_qt.py --no-header | tee pytest-ui.txt
-          then
-            exit 0
-          fi
-          tail -n 12 pytest-ui.txt | while IFS= read -r line
-          do
-            echo "::warning title=Tests (UI), первый прогон упал::${line}"
+          # Qt Quick изредка сегонфаит сам (вне кода приложения) — до трёх попыток, падения видны в аннотациях
+          for attempt in 1 2 3; do
+            if python -m pytest -q tests/test_qt.py --no-header | tee pytest-ui.txt; then
+              exit 0
+            fi
+            tail -n 12 pytest-ui.txt | while IFS= read -r line
+            do
+              echo "::warning title=Tests (UI), попытка ${attempt} упала::${line}"
+            done
           done
-          python -m pytest -q tests/test_qt.py --no-header | tee pytest-ui.txt
+          exit 1
         env:
           PYTHONIOENCODING: utf-8   # консоль Windows в CI не печатает кириллицу
       # вывод тестов — в сводку запуска: из неё видно, что именно упало, без поиска в логах

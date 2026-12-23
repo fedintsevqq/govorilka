@@ -592,3 +592,18 @@ def datetime_now():
     from datetime import datetime
 
     return datetime.now()
+
+
+def test_open_path_times_out_in_russian(monkeypatch, tmp_path):
+    # зависшая программа открытия раньше висела в потоке навсегда: теперь таймаут и русская ошибка
+    import subprocess
+
+    from govorilka.controller import open_path
+
+    def hanging(*args, **kwargs):
+        assert kwargs.get("timeout")  # без таймаута не вызываем
+        raise subprocess.TimeoutExpired(args[0] if args else "xdg-open", 15)
+
+    monkeypatch.setattr(controller_module.subprocess, "run", hanging)
+    with pytest.raises(OSError, match="не ответила"):
+        open_path(tmp_path / "f.md")

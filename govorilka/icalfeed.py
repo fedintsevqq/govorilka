@@ -115,7 +115,7 @@ def _parse_dt(params: dict[str, str], value: str) -> datetime | None:
             return datetime.strptime(value, "%Y%m%d").astimezone()  # весь день — от полуночи местного
         except ValueError:
             return None
-        except OverflowError:  # 31.12.9999 не влезает в местный пояс при переводе
+        except (OverflowError, OSError):  # 31.12.9999 не влезает в местный пояс; на Windows это OSError от CRT
             return datetime.strptime(value, "%Y%m%d").replace(tzinfo=timezone.utc)
     if len(value) > 8 and value[8] == " ":  # фиды с пробелом вместо «T» («20261220 100000») — та же дата
         value = value[:8] + "T" + value[9:]
@@ -135,11 +135,11 @@ def _parse_dt(params: dict[str, str], value: str) -> datetime | None:
         if zulu:
             try:
                 return moment.replace(tzinfo=timezone.utc).astimezone()
-            except OverflowError:  # край года 9999: в местный пояс не влезает — оставляем UTC
+            except (OverflowError, OSError):  # край года 9999: в местный пояс не влезает — оставляем UTC
                 return moment.replace(tzinfo=timezone.utc)
         try:
             return moment.astimezone()
-        except OverflowError:
+        except (OverflowError, OSError):  # на Windows край года бросает OSError, не OverflowError
             return moment.replace(tzinfo=timezone.utc)
     return None
 

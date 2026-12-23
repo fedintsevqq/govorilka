@@ -1233,7 +1233,9 @@ def open_path(path: Path) -> None:
         return
     command = ["open", str(path)] if sys.platform == "darwin" else ["xdg-open", str(path)]
     try:
-        result = subprocess.run(command, check=False)
+        result = subprocess.run(command, check=False, timeout=15)
+    except subprocess.TimeoutExpired as exc:
+        raise OSError("Программа открытия не ответила за 15 секунд: попробуйте открыть файл из проводника") from exc
     except OSError as exc:
         raise OSError(f"Не нашлась программа, чтобы открыть файл ({command[0]})") from exc
     if result.returncode != 0:
