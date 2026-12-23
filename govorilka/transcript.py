@@ -133,12 +133,16 @@ class Transcript:
         self.summary = ""  # итоги созвона (Markdown), если их составили
         self._lock = threading.Lock()
 
-    def add(self, utterance: Utterance) -> None:
-        """Добавляет реплику. Если говорящего уже назвали, новая реплика сразу приходит с его именем.
+    def add(self, utterance: Utterance) -> Utterance | None:
+        """Добавляет реплику и возвращает сохранённый объект (после чистки текста/имени).
+
+        Если говорящего уже назвали, новая реплика сразу приходит с его именем.
         Текст приводится к читаемому виду: запинки и паразиты убираются, числа и даты пишутся цифрами,
-        имена и термины — в правильном написании."""
+        имена и термины — в правильном написании. Возвращённый объект нужен потоку перевода (LT-1):
+        привязывать перевод надо к тому, что лежит в списке, а не к исходному событию.
+        """
         if not isinstance(utterance, Utterance):
-            return  # мусор вместо реплики молча пропускаем: звуковой поток из-за него не должен вставать
+            return None  # мусор вместо реплики молча пропускаем: звуковой поток из-за него не должен вставать
         with self._lock:
             name = self.aliases.get(utterance.voice_id) if utterance.voice_id else None
             if name and utterance.speaker != name:
@@ -149,6 +153,7 @@ class Transcript:
                 # а соседние из-за него — нет
                 utterance = replace(utterance, text=text, marks=_remap_marks(utterance.text, text, utterance.marks))
             self._items = sorted([*self._items, utterance], key=lambda u: u.start)
+            return utterance
 
     def edit_utterance(self, old: Utterance, text: str) -> bool:
         """Меняет текст реплики вручную — в отличие от edit_note, подходит и для реплик людей."""
@@ -161,20 +166,22 @@ class Transcript:
                     return True
         return False
 
-    def set_translation(self, utterance: Utterance, translation: str) -> bool:
+    def set_translation(self, utterance: Utterance, translation: str) -> Utterance | None:
         """Привязывает живой перевод к уже добавленной реплике (поток перевода в сессии).
 
+        Возвращает обновлённую реплику или None (реплики нет — её убрали как эхо или правкой).
         Реплика заморожена — меняем копию внутри списка под замком; поиск тот же, что у правок
         (тождество или равенство). Мусором перевод не пишем: осталась бы реплика с не-текстом.
         """
         if not isinstance(utterance, Utterance) or not isinstance(translation, str):
-            return False
+            return None
         with self._lock:
             for index, item in enumerate(self._items):
                 if item is utterance or item == utterance:
-                    self._items[index] = replace(item, translation=translation)
-                    return True
-        return False
+                    updated = replace(item, translation=translation)
+                    self._items[index] = updated
+                    return updated
+        return None
 
     def edit_note(self, old: Utterance, text: str | None) -> bool:
         """Меняет текст отметки или убирает её (text=None). Работает только с отметками и заметками, не с репликами людей."""

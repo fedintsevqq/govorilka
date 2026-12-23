@@ -121,3 +121,163 @@ def test_session_screen_recording_off_by_default_and_garbage_source_only_notices
     assert session._recorder is None
     assert any("Запись экрана не началась" in text for text in notices)
     session._finish_screen()
+
+
+class _MappingTranslator:
+    """Фейковый движок перевода: словарь фраз без учёта регистра, журнал увиденного."""
+
+    def __init__(self, mapping):
+        self._mapping = {k.casefold(): v for k, v in mapping.items()}
+        self.seen = []
+
+    def translate(self, text):
+        self.seen.append(text)
+        return self._mapping.get(text.strip().casefold(), "")
+
+
+class _GatedTranslator:
+    """Медленный движок: блокируется на gate — для проверки неблокирующей очереди."""
+
+    def __init__(self):
+        import threading
+
+        self.gate = threading.Event()
+        self.started = threading.Event()
+
+    def translate(self, text):
+        self.started.set()
+        self.gate.wait(timeout=10)
+        return "EN: " + text
+
+
+def _translate_session(tmp_path, translator, enabled=True):
+    from types import SimpleNamespace
+
+    from govorilka.session import Session
+
+    settings = SimpleNamespace(capture_mic=True, capture_system=False, participant_names=(),
+                               transcripts_path=tmp_path, echo_filter=False, record_screen=False,
+                               translate_enabled=enabled)
+    notices, translated = [], []
+    session = Session(settings, object(), "тест", lambda e: None, lambda *a: None,
+                      on_notice=notices.append, translator=translator, on_translation=translated.append)
+    return session, notices, translated
+
+
+def _wait_for(predicate, timeout=2.0):
+    import time
+
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if predicate():
+            return True
+        time.sleep(0.01)
+    return predicate()
+
+
+def test_session_translation_arrives_for_final_utterance(tmp_path):
+    # LT-1 шаг 3 (AC-T2/AC-T3): финальная реплика получает перевод в фоне, UI зовётся с готовой репликой
+    from govorilka.pipeline import TextEvent
+
+    translator = _MappingTranslator({"бюджет принят": "The budget was approved"})
+    session, _, translated = _translate_session(tmp_path, translator)
+    session._handle_text(TextEvent("mic", "Я", "final", "бюджет принят", 1.0, 2.0))
+    assert _wait_for(lambda: session.transcript.utterances[0].translation == "The budget was approved")
+    assert len(translated) == 1 and translated[0].translation == "The budget was approved"
+    session.stop()
+
+
+def test_session_translation_skips_partials_and_notes(tmp_path):
+    # partials и служебные строки не переводятся (FR-T2): движок их даже не видит
+    import time
+
+    from govorilka.pipeline import TextEvent
+
+    translator = _MappingTranslator({"бюджет принят": "The budget was approved"})
+    session, _, _ = _translate_session(tmp_path, translator)
+    session._handle_text(TextEvent("mic", "Я", "partial", "бюджет принят", 1.0, 2.0))
+    session.add_mark("тут обсуждали бюджет")
+    time.sleep(0.3)
+    assert translator.seen == []
+    assert all(u.translation == "" for u in session.transcript.utterances)
+    session.stop()
+
+
+def test_session_slow_translation_does_not_block_and_keeps_order(tmp_path):
+    # AC-T3.1: зависший перевод не держит распознавание, порядок реплик и соответствий не плывёт
+    import time
+
+    from govorilka.pipeline import TextEvent
+
+    translator = _GatedTranslator()
+    session, _, _ = _translate_session(tmp_path, translator)
+    session._handle_text(TextEvent("mic", "Я", "final", "первая фраза", 1.0, 2.0))
+    assert translator.started.wait(timeout=2.0)
+    began = time.monotonic()
+    session._handle_text(TextEvent("system", "Аня", "final", "вторая фраза", 3.0, 4.0))
+    assert time.monotonic() - began < 0.5
+    translator.gate.set()
+    # регистр не важен: чистка текста капитализирует начало фразы до перевода
+    assert _wait_for(lambda: [u.translation.casefold() for u in session.transcript.utterances] == ["en: первая фраза", "en: вторая фраза"])
+    session.stop()
+
+
+def test_session_stop_marks_undrained_translations_failed(tmp_path):
+    # AC-T3.2: остановка не висит на переводе дольше ~2 с; недопереведённое помечено как failed, файл сохранён
+    import time
+
+    from govorilka.pipeline import TextEvent
+
+    translator = _GatedTranslator()
+    session, _, _ = _translate_session(tmp_path, translator)
+    session._handle_text(TextEvent("mic", "Я", "final", "зависшая фраза", 1.0, 2.0))
+    assert translator.started.wait(timeout=2.0)
+    session._handle_text(TextEvent("mic", "Я", "final", "вторая фраза", 3.0, 4.0))
+    began = time.monotonic()
+    saved = session.stop()
+    assert time.monotonic() - began < 5.0
+    assert saved is not None and saved.exists()
+    assert session.translation_failures()
+    translator.gate.set()
+
+
+def test_session_retry_translation_after_failure(tmp_path):
+    # AC-T5.2 (данные): повтор после сбоя переводит ту же реплику и снимает метку
+    from govorilka.pipeline import TextEvent
+
+    calls = {"n": 0}
+
+    class Flaky:
+        def translate(self, text):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("движок упал")
+            return "EN: " + text
+
+    session, _, _ = _translate_session(tmp_path, Flaky())
+    session._handle_text(TextEvent("mic", "Я", "final", "бюджет принят", 1.0, 2.0))
+    assert _wait_for(lambda: bool(session.translation_failures()))
+    assert session.retry_translation(session.translation_failures()[0]) is True
+    assert _wait_for(lambda: session.transcript.utterances[0].translation.casefold() == "en: бюджет принят")
+    assert session.translation_failures() == []
+    session.stop()
+
+
+def test_session_translation_disabled_and_garbage_translator(tmp_path):
+    # выключено в настройках — движок не зовём; движок мусором — реплики целы, сбой только в списке failed
+    import time
+
+    from govorilka.pipeline import TextEvent
+
+    translator = _MappingTranslator({"бюджет принят": "The budget was approved"})
+    session, _, _ = _translate_session(tmp_path, translator, enabled=False)
+    session._handle_text(TextEvent("mic", "Я", "final", "бюджет принят", 1.0, 2.0))
+    time.sleep(0.3)
+    assert translator.seen == [] and session.transcript.utterances[0].translation == ""
+    session.stop()
+
+    session, _, _ = _translate_session(tmp_path, object(), enabled=True)
+    session._handle_text(TextEvent("mic", "Я", "final", "бюджет принят", 1.0, 2.0))
+    assert _wait_for(lambda: bool(session.translation_failures()))
+    assert session.save() is not None
+    session.stop()

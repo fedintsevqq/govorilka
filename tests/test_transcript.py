@@ -401,10 +401,11 @@ def test_set_translation_and_edit_clears_it():
     t = Transcript(datetime(2026, 12, 19, 10, 0))
     t.add(Utterance("Я", 1.0, "бюджет принят", 2.0, "mic"))
     stored = t.utterances[0]
-    assert t.set_translation(stored, "The budget was approved") is True
+    updated = t.set_translation(stored, "The budget was approved")
+    assert updated is not None and updated.translation == "The budget was approved"
     assert t.utterances[0].translation == "The budget was approved"
-    assert t.set_translation(t.utterances[0], 123) is False  # мусором не пишем
-    assert t.set_translation(Utterance("Я", 9.0, "нет такой"), "x") is False
+    assert t.set_translation(t.utterances[0], 123) is None  # мусором не пишем
+    assert t.set_translation(Utterance("Я", 9.0, "нет такой"), "x") is None
     assert t.edit_utterance(t.utterances[0], "бюджет утверждён") is True
     assert t.utterances[0].translation == ""
 
@@ -426,3 +427,15 @@ def test_docx_includes_translation_as_italic(tmp_path):
     assert "The budget was approved" in xml
     assert "> EN:" not in xml
     assert "<w:i/>" in xml
+
+
+def test_add_returns_stored_utterance():
+    # LT-1 шаг 3: очередь перевода берёт именно сохранённый объект (после чистки/алиасов), не исходный
+    from datetime import datetime
+
+    from govorilka.transcript import Transcript, Utterance
+
+    t = Transcript(datetime(2026, 12, 19, 10, 0))
+    stored = t.add(Utterance("Я", 1.0, "бюджет принят", 2.0, "mic"))
+    assert stored is not None and stored == t.utterances[0]
+    assert t.add("мусор") is None  # мусор вместо реплики — по-прежнему тихий пропуск

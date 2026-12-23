@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import logging
+import queue
 import threading
 import time
 from collections.abc import Callable
@@ -18,7 +19,7 @@ from pathlib import Path
 from govorilka.aec import EchoCanceller, ReferenceTee
 from govorilka.audio import AudioChunk, AudioError, AudioSystem, Capture
 from govorilka.audio_base import PermissionDeniedError
-from govorilka.config import DATA_DIR, SOURCE_MARK, SOURCE_MIC, SOURCE_NOTE, SOURCE_SYSTEM, SPEAKER_ME, SPEAKER_OTHERS, Settings
+from govorilka.config import DATA_DIR, MODELS_DIR, SOURCE_MARK, SOURCE_MIC, SOURCE_NOTE, SOURCE_SYSTEM, SPEAKER_ME, SPEAKER_OTHERS, Settings
 from govorilka.echo import is_echo
 from govorilka.engines import Engines
 from govorilka.names import assign_participants, suggest_names
@@ -37,6 +38,9 @@ PERMISSION_RETRY_S = 60.0  # нет доступа — пробуем реже: 
 MIC_SILENT_WARN_S = 20.0  # микрофон столько отдаёт только нули — говорим об этом
 WATCHER_JOIN_S = 5.0
 WINDOW_NAMES_RETRY_S = 10.0  # список участников открывают не сразу: вторая попытка прочитать окно через десять секунд
+TRANSLATION_LAG_S = 10.0  # очередь живого перевода отстала больше — показываем признак отставания (FR-T3)
+TRANSLATION_DRAIN_S = 2.0  # на остановке дожимаем переводы не дольше этого, остаток — failed (AC-T3.2)
+TRANSLATION_BUNDLE = "translation-ru-en"  # папка локальной модели перевода в MODELS_DIR (каталог — шаг 4 плана LT-1)
 
 
 @dataclass
@@ -58,6 +62,8 @@ class Session:
         on_level: LevelCallback,
         on_notice: Callable[[str], None] = lambda _: None,
         screen_source: object = None,  # источник кадров для записи экрана; None — Qt-источник при старте
+        translator: object = None,  # движок живого перевода (LT-1); None — локальная модель при первом переводе
+        on_translation: Callable[[Utterance], None] = lambda _: None,  # реплика получила перевод: обновить ленту
     ) -> None:
         # настройки мусором: нет ни одного источника — тот же понятный отказ, а не AttributeError
         if not (getattr(settings, "capture_mic", False) or getattr(settings, "capture_system", False)):
@@ -86,6 +92,15 @@ class Session:
         self._screen_source = screen_source
         self._recorder: ScreenRecorder | None = None
         self.video_info: RecordingInfo | None = None  # итог записи экрана после остановки; None — экрана не было
+        self._translator = translator
+        self._on_translation = on_translation if callable(on_translation) else (lambda _u: None)
+        self._translate_on = bool(getattr(settings, "translate_enabled", False))
+        self._translation_queue: queue.Queue = queue.Queue()
+        self._translation_thread: threading.Thread | None = None
+        self._translation_stop = threading.Event()
+        self._translation_failed: dict[int, Utterance] = {}
+        self._lag_s = TRANSLATION_LAG_S
+        self.translation_lagging = False
         self._diarizers: dict[str, Diarizer] = {}
         self._t0 = time.monotonic()
         self.paused = False
@@ -305,7 +320,7 @@ class Session:
             if dropped:
                 self._on_text(replace(event, kind="discard", text=""))
                 return
-            self.transcript.add(utterance)
+            stored = self.transcript.add(utterance)
             if utterance.source == SOURCE_SYSTEM:
                 self._assign_participants()
             # кто-то представился или к кому-то обратились по имени (только если голоса различаются: иначе
@@ -315,6 +330,7 @@ class Session:
                 if heard:
                     self._notify(f"Узнал по разговору: {', '.join(heard)}. Если ошибся — нажмите на имя в ленте")
             self.saver.save()
+            self._enqueue_translation(stored)
         for old in echoes:
             # лента и подсказки уже видели эту реплику: отзываем её явно, иначе в окне останется эхо
             self._on_text(TextEvent(old.source, old.speaker, "discard", old.text, old.start, old.end))
@@ -420,6 +436,110 @@ class Session:
             self.saver.save()
         self._on_text(TextEvent(source, "", "final", text, now, now))
 
+    # ---------- живой перевод реплик (LT-1) ----------
+
+    def _ensure_translator(self) -> bool:
+        """Движок перевода: внедрённый (тесты) или локальная модель из MODELS_DIR.
+
+        Недоступен — одно уведомление и перевод выключен до следующей сессии:
+        запись разговора из-за перевода не страдает никогда.
+        """
+        if self._translator is not None:
+            return True
+        if not self._translate_on:
+            return False
+        from govorilka.translate import LocalTranslator, TranslateError
+
+        try:
+            self._translator = LocalTranslator(MODELS_DIR / TRANSLATION_BUNDLE)
+        except TranslateError as exc:
+            self._notify(f"Живой перевод недоступен: {exc}")
+            self._translate_on = False
+            self._translator = None
+            return False
+        except Exception:  # noqa: BLE001 — любая беда с моделью: только уведомление
+            log.exception("Модель перевода не загрузилась")
+            self._notify("Живой перевод недоступен: не загрузилась модель перевода")
+            self._translate_on = False
+            return False
+        return True
+
+    def _enqueue_translation(self, utterance: Utterance | None) -> None:
+        """Ставит финальную реплику в очередь перевода. Зовётся под замком сессии из _handle_text.
+
+        Только реплики людей с текстом: служебные и пустые перевод не получают (FR-T2).
+        Очередь безразмерная, put_nowait: горячий путь распознавания ничего не ждёт (AC-T3.1).
+        """
+        if (not self._translate_on or not isinstance(utterance, Utterance) or not utterance.text.strip()
+                or utterance.source in (SOURCE_MARK, SOURCE_NOTE)):
+            return
+        if self._translation_thread is None or not self._translation_thread.is_alive():
+            if not self._ensure_translator():
+                return
+            self._translation_stop.clear()
+            self._translation_thread = threading.Thread(target=self._translation_loop, name="translation", daemon=True)
+            self._translation_thread.start()
+        self._translation_queue.put_nowait((utterance, utterance.text, time.monotonic()))
+
+    def _translation_loop(self) -> None:
+        """Фоновый перевод одним потоком, строго по порядку поступления (AC-T3.1)."""
+        while not self._translation_stop.is_set():
+            try:
+                utterance, text, enqueued_at = self._translation_queue.get(timeout=0.2)
+            except queue.Empty:
+                self.translation_lagging = False  # очередь пуста — отставать некому
+                continue
+            if time.monotonic() - enqueued_at > self._lag_s:
+                self.translation_lagging = True
+            try:
+                result = self._translator.translate(text)  # type: ignore[attr-defined]
+            except Exception:  # noqa: BLE001 — движок отказал на этой реплике: в failed и дальше
+                log.exception("Живой перевод реплики не удался")
+                self._translation_failed[id(utterance)] = utterance
+                continue
+            if not isinstance(result, str) or not result:
+                self._translation_failed[id(utterance)] = utterance
+                continue
+            updated: Utterance | None = None
+            with self._lock:
+                updated = self.transcript.set_translation(utterance, result)
+                if updated is not None:
+                    self._translation_failed.pop(id(utterance), None)
+                    self.saver.save()
+            if updated is not None:
+                self._on_translation(updated)
+            # updated is None: реплику уже убрали (эхо/правка) — тихо отпускаем
+
+    def _finish_translation(self) -> None:
+        """Остановка: дожимаем очередь не дольше TRANSLATION_DRAIN_S, остаток помечаем failed (AC-T3.2)."""
+        self._translation_stop.set()
+        thread, self._translation_thread = self._translation_thread, None
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=TRANSLATION_DRAIN_S)
+        while True:
+            try:
+                utterance, _text, _at = self._translation_queue.get_nowait()
+            except queue.Empty:
+                break
+            self._translation_failed[id(utterance)] = utterance
+
+    def translation_failures(self) -> list[Utterance]:
+        """Реплики, чей перевод не удался: плашка в ленте и кнопка повтора — шаг 5 (UI)."""
+        return list(self._translation_failed.values())
+
+    def retry_translation(self, utterance: Utterance) -> bool:
+        """Повторный перевод реплики после сбоя; True — поставлено в очередь заново."""
+        if not self._translate_on or not isinstance(utterance, Utterance):
+            return False
+        with self._lock:
+            current = next((u for u in self.transcript.utterances if u is utterance or u == utterance), None)
+            if current is None:
+                return False
+            self._translation_failed.pop(id(utterance), None)
+            self._translation_failed.pop(id(current), None)
+            self._enqueue_translation(current)
+        return True
+
     # ---------- запись экрана (дополнение к звуку) ----------
 
     def _start_screen(self) -> None:
@@ -480,6 +600,7 @@ class Session:
                 source.pipeline.stop()
             except Exception:
                 log.exception("Ошибка при остановке распознавания")
+        self._finish_translation()  # переводы дожимаем сейчас: финальное сохранение ниже заберёт результат
         self._finish_screen()  # видео рядом с текстом: сбой здесь не должен мешать сохранить транскрипт
         if not self._started:
             return None
