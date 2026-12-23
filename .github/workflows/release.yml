@@ -38,10 +38,20 @@ jobs:
         env:
           PYTHONIOENCODING: utf-8   # консоль Windows в CI не печатает кириллицу
       - name: Tests (core)
-        run: python -m pytest -q tests --ignore=tests/test_qt.py --no-header
+        run: |
+          set -o pipefail
+          python -m pytest -q tests --ignore=tests/test_qt.py --no-header | tee pytest-core.txt
         env:
           PYTHONIOENCODING: utf-8
           QT_QPA_PLATFORM: offscreen   # интерфейс тестируется без экрана
+      - name: Report core test failures
+        if: failure()
+        shell: bash
+        run: |
+          grep -E '^(FAILED|ERROR)' pytest-core.txt 2>/dev/null | while IFS= read -r line
+          do
+            echo "::error title=Tests (core)::${line}"
+          done || true
       - name: Version
         shell: bash
         run: echo "GOVORILKA_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
@@ -122,10 +132,20 @@ jobs:
         env:
           PYTHONIOENCODING: utf-8   # консоль Windows в CI не печатает кириллицу
       - name: Tests (core)
-        run: python -m pytest -q tests --ignore=tests/test_qt.py --no-header
+        run: |
+          set -o pipefail
+          python -m pytest -q tests --ignore=tests/test_qt.py --no-header | tee pytest-core.txt
         env:
           PYTHONIOENCODING: utf-8
           QT_QPA_PLATFORM: offscreen   # интерфейс тестируется без экрана
+      - name: Report core test failures
+        if: failure()
+        shell: bash
+        run: |
+          grep -E '^(FAILED|ERROR)' pytest-core.txt 2>/dev/null | while IFS= read -r line
+          do
+            echo "::error title=Tests (core)::${line}"
+          done || true
       - name: Version
         run: echo "GOVORILKA_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
         if: startsWith(github.ref, 'refs/tags/v')
@@ -236,10 +256,20 @@ jobs:
           PYTHONIOENCODING: utf-8
           QT_QPA_PLATFORM: offscreen   # без экрана: программная отрисовка
       - name: Tests (core)
-        run: python -m pytest -q tests --ignore=tests/test_qt.py --no-header
+        run: |
+          set -o pipefail
+          python -m pytest -q tests --ignore=tests/test_qt.py --no-header | tee pytest-core.txt
         env:
           PYTHONIOENCODING: utf-8
           QT_QPA_PLATFORM: offscreen
+      - name: Report core test failures
+        if: failure()
+        shell: bash
+        run: |
+          grep -E '^(FAILED|ERROR)' pytest-core.txt 2>/dev/null | while IFS= read -r line
+          do
+            echo "::error title=Tests (core)::${line}"
+          done || true
       - name: Version
         run: echo "GOVORILKA_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
         if: startsWith(github.ref, 'refs/tags/v')
