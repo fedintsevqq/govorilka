@@ -63,10 +63,12 @@ jobs:
           # На Linux UI-тесты идут здесь же: отдельным процессом на ubuntu-раннере Qt стабильно
           # сегонфаил при завершении (в release тот же прогон проходил — разница так и не нашлась,
           # а в общем процессе с ядром стабильно на всех платформах в локальном гейте).
+          # -X faulthandler и 2>&1: при сегфолте (ubuntu, код 139) стек крэша падает в pytest-core.txt,
+          # который следующим шагом уходит артефактом — без него место падения не видно вообще
           if [ "$RUNNER_OS" = "Linux" ]; then
-            python -m pytest -q tests --no-header | tee pytest-core.txt
+            python -X faulthandler -m pytest -q tests --no-header 2>&1 | tee pytest-core.txt
           else
-            python -m pytest -q tests --ignore=tests/test_qt.py --no-header | tee pytest-core.txt
+            python -X faulthandler -m pytest -q tests --ignore=tests/test_qt.py --no-header 2>&1 | tee pytest-core.txt
           fi
         env:
           PYTHONIOENCODING: utf-8   # консоль Windows в CI не печатает кириллицу
@@ -84,3 +86,10 @@ jobs:
           do
             echo "::error title=Tests (core)::${line}"
           done || true
+      - name: Upload pytest output on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pytest-core-${{ matrix.os }}
+          path: pytest-core.txt
+          if-no-files-found: ignore
