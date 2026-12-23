@@ -128,12 +128,12 @@ def acquire(
 
 def _ask_to_show(folder: Path) -> None:
     try:
-        port = int((folder / PORT_NAME).read_text(encoding="ascii").strip())
+        port = int((Path(folder) / PORT_NAME).read_text(encoding="ascii").strip())  # путь строкой — норма; мусором — TypeError ниже в общий отказ
         if not 0 < port < 65536:
             raise ValueError(f"порт вне диапазона: {port}")  # мусор в файле: OverflowError ронял второй запуск
         with socket.create_connection(("127.0.0.1", port), timeout=1.0) as conn:
             conn.sendall(SHOW)
-    except (OSError, ValueError, OverflowError):
+    except (OSError, TypeError, ValueError, OverflowError):
         log.info("Другая копия запущена, но не ответила на просьбу показать окно")
 
 

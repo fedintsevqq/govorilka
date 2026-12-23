@@ -218,6 +218,8 @@ class SourcePipeline:
             log.exception("Ошибка при закрытии фразы перед паузой (%s)", self.processor.source)
 
     def _process(self, chunk: AudioChunk) -> None:
+        if not isinstance(chunk, AudioChunk):
+            return  # кусок не от захвата: тихо пропускаем, а не AttributeError в потоке источника
         if self._prepare is not None:
             try:
                 chunk = self._prepare(chunk)

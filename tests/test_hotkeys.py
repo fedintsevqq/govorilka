@@ -423,3 +423,10 @@ def test_chord_and_recorder_survive_garbage():
     recorder = ChordRecorder()
     assert recorder.feed(None) is None
     assert recorder.feed("строка") is None
+
+
+def test_ask_to_show_survives_garbage_folder():
+    # папка мусором: тихо ничего, а не TypeError на делении пути во втором запуске
+    single_instance._ask_to_show(123)
+    single_instance._ask_to_show(None)
+    single_instance._ask_to_show("нет-такой-папки")

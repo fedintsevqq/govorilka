@@ -1041,6 +1041,16 @@ def test_icons_render_survives_garbage(qapp):
     assert not image.isNull()
 
 
+def test_mac_menu_survives_garbage_callbacks(qapp):
+    # колбэки мусором: меню строится, а клик по пункту не роняет процесс
+    from govorilka.qt.mac_menu import build
+
+    bar = build(None, None, None, None, None, None, None, None)
+    for action in bar.findChildren(type(bar.actions()[0])) if bar.actions() else []:
+        action.trigger()
+    bar.deleteLater()
+
+
 # ---------- тихие ошибки QML ----------
 
 

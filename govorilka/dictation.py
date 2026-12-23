@@ -173,6 +173,8 @@ class Dictation:
                 return
 
     def _feed(self, chunk: AudioChunk) -> None:
+        if not isinstance(chunk, AudioChunk):
+            return  # кусок мусором: тихо пропущен, а не AttributeError в потоке чтения
         self._heard_s += len(chunk.samples) / 16_000
         if len(chunk.samples):
             self._on_level(float(np.sqrt(np.mean(chunk.samples * chunk.samples))))

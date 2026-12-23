@@ -29,7 +29,8 @@ def build(
         if keys:
             item.setShortcut(QKeySequence(keys))
         item.setMenuRole(role)
-        item.triggered.connect(lambda _checked=False: slot())
+        safe_slot = slot if callable(slot) else (lambda: None)  # колбэк мусором: пункт молчит, а не бросает в клике
+        item.triggered.connect(lambda _checked=False: safe_slot())
         menu.addAction(item)
         return item
 

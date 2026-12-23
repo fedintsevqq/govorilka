@@ -35,7 +35,10 @@ def _usable_vector(vector: np.ndarray) -> bool:
 
 def _unit(vector: np.ndarray) -> np.ndarray:
     """Отпечаток единичной длины: сначала делим на самый большой элемент, поэтому не переполняемся."""
-    arr = np.asarray(vector, dtype=np.float64).reshape(-1)
+    try:
+        arr = np.asarray(vector, dtype=np.float64).reshape(-1)
+    except (TypeError, ValueError):  # строка вместо отпечатка — пустой вектор, а не английский ValueError
+        return np.zeros(0, dtype=np.float64)
     scale = float(np.max(np.abs(arr))) if arr.size else 0.0
     if not np.isfinite(scale) or scale == 0:
         return np.zeros(arr.shape, dtype=np.float64)

@@ -785,3 +785,22 @@ def test_source_pipeline_ctor_survives_garbage_processor():
 
     pipe = SourcePipeline(None, None, "x", on_level=123)
     assert pipe._thread.name == "pipeline-?"  # noqa: SLF001 — имя потока видно в логах
+
+
+def test_source_pipeline_process_survives_garbage_chunks():
+    # кусок мусором: тихо пропущен, а не AttributeError на chunk.samples в потоке источника
+    from govorilka.pipeline import PhraseProcessor, SourcePipeline
+
+    processor = PhraseProcessor("mic", "Я", object(), lambda e: None)
+    pipe = SourcePipeline(processor, None, 0.0)
+    pipe._process(None)
+    pipe._process("строка")
+    pipe._process(object())
+
+
+def test_speaker_unit_survives_garbage_vector():
+    # отпечаток строкой: пустой вектор, а не английский ValueError из numpy
+    from govorilka.speakers import _unit
+
+    assert _unit("x").size == 0
+    assert _unit(None).tolist() == [0.0]

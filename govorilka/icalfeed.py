@@ -511,6 +511,10 @@ def parse_ics(text: str, calendar: str) -> list[CalEvent]:
     Повторяющиеся встречи (RRULE) разворачиваем в экземпляры; отдельно пришедшие изменения
     одного дня (RECURRENCE-ID) заменяют экземпляр мастера, отменённые дни (EXDATE) пропускаем.
     """
+    if isinstance(text, (bytes, bytearray)):
+        text = bytes(text).decode("utf-8", errors="replace")  # байты от прямого вызывающего — декодируем, а не падаем
+    elif not isinstance(text, str):
+        return []  # текст мусором: встреч нет, а не AttributeError на replace внутри _unfold
     raw_events: list[dict[str, tuple[dict[str, str], str]]] = []
     parts: dict[str, tuple[dict[str, str], str]] | None = None
     for line in _unfold(text):

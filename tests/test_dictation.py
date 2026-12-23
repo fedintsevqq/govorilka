@@ -468,3 +468,17 @@ def test_dictation_ctor_rejects_garbage_engines():
         Dictation(None)
     with pytest.raises(ValueError, match="Модели не загружены"):
         Dictation(object())
+
+
+def test_dictation_feed_survives_garbage_chunks():
+    # кусок мусором: тихо пропущен, а не AttributeError в потоке чтения; finish без запуска — пустая строка
+    from types import SimpleNamespace
+
+    from govorilka.dictation import Dictation
+    from govorilka.vad import EnergyDetector
+
+    engines = SimpleNamespace(vad=SimpleNamespace(detector=lambda: EnergyDetector()))
+    dictation = Dictation(engines, on_level=123, on_limit="x", max_s="bad", preroll=123)
+    dictation._feed(None)
+    dictation._feed("строка")
+    assert dictation.finish() == ""

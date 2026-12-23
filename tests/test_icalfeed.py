@@ -461,3 +461,10 @@ def test_load_and_save_feeds_survive_garbage(tmp_path):
     assert json.loads(target.read_text(encoding="utf-8")) == []
     icalfeed.save_feeds(target, [123, "https://example.com/x.ics"])
     assert icalfeed.load_feeds(target) == ["https://example.com/x.ics"]
+
+
+def test_parse_ics_survives_garbage_text():
+    # текст мусором/байтами: пустой список (байты декодируются), а не AttributeError/TypeError
+    assert icalfeed.parse_ics(None, "cal") == []
+    assert icalfeed.parse_ics(123, "cal") == []
+    assert icalfeed.parse_ics(b"BEGIN:VCALENDAR\r\nEND:VCALENDAR", "cal") == []
