@@ -25,6 +25,7 @@ from govorilka.echo import is_echo
 from govorilka.engines import Engines
 from govorilka.names import assign_participants, suggest_names
 from govorilka.pipeline import LevelCallback, PhraseProcessor, SourcePipeline, TextEvent
+from govorilka.screen_backends import ScreenTarget, default_screen_source
 from govorilka.screenrec import RecordingInfo, ScreenError, ScreenRecorder, auto_preset, sanitize_fps, sanitize_resolution, video_path_for, write_sidecar
 from govorilka.speakers import Diarizer
 from govorilka.transcript import AutoSaver, Transcript, Utterance
@@ -650,10 +651,17 @@ class Session:
             self._notify(f"Подобрали качество записи экрана под ваш компьютер: {fps} кадров/с, {resolution}. "
                          "Изменить можно в настройках, раздел «Запись»")
         source = self._screen_source
-        if source is None:
-            from govorilka.screenrec import QtScreenSource  # лениво: Qt нужен только здесь, в GUI-потоке
-
-            source = QtScreenSource(fps=fps)
+        if source is None or isinstance(source, ScreenTarget):
+            # M1 шаг 5: платформенный источник (FR-2); явный объект источника (тесты/прежние пути) идёт как есть
+            try:
+                source = default_screen_source(fps, None if source is None else source)
+            except ScreenError as exc:
+                self._notify(f"Запись экрана не началась: {exc}")
+                return
+            except Exception:  # noqa: BLE001 — экран не должен ронять запись разговора (AC-2.2)
+                log.exception("Не выбрал источник записи экрана")
+                self._notify("Запись экрана не началась")
+                return
         try:
             recorder = ScreenRecorder(
                 source, video_path_for(self.path), session_t0=self._t0, fps=fps, resolution=resolution,

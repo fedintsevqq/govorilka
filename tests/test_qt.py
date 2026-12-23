@@ -2512,7 +2512,7 @@ def test_screen_picker_logic(backend, monkeypatch):
     # M1 шаг 4 (AC-1.1/1.3/1.4): пикер нужен только при включённой записи экрана без запомненного главного;
     # выбор с галочкой запоминает, отмена — явное «без видео», источник действует один раз (на одну запись)
     import govorilka.controller as controller_module
-    from govorilka.screenrec import QtScreenSource
+    from govorilka.screen_backends import ScreenTarget
 
     monkeypatch.setattr(controller_module, "save_settings", lambda s: True)
     b = backend
@@ -2526,7 +2526,8 @@ def test_screen_picker_logic(backend, monkeypatch):
     assert b.controller.settings.record_screen_always_main is True
     assert b.screenPickerNeeded is False
     pending = b.controller._take_screen_source()
-    assert isinstance(pending, QtScreenSource)
+    # M1 шаг 5: пикер отдаёт цель выбора, а платформенный источник из неё соберёт сессия
+    assert isinstance(pending, ScreenTarget) and pending.kind == "screen" and pending.index == 0 and pending.primary is True
     assert b.controller._take_screen_source() is None  # источник — на одну запись
 
     b.cancelScreenPicker()  # «только звук»: явно без видео, а не умолчание
@@ -2538,4 +2539,24 @@ def test_screen_picker_logic(backend, monkeypatch):
 
     b.chooseScreen(99, False)  # индекс мусором — откат к главному, без падений
     assert b.controller.settings.record_screen_always_main is True
-    assert isinstance(b.controller._take_screen_source(), QtScreenSource)
+    assert isinstance(b.controller._take_screen_source(), ScreenTarget)
+
+    # FR-3 (M1 шаг 5): свои окна прячутся из захвата на время записи и возвращаются после
+    import govorilka.qt.backend as backend_module
+    from govorilka.qt import capture_guard
+
+    protected_calls = []
+
+    class FakeWindow(backend_module.QWindow):
+        def winId(self):  # noqa: N802 — повторяет API QWindow
+            return 4242
+
+    monkeypatch.setattr(backend_module.QGuiApplication, "platformName", staticmethod(lambda: "windows"))
+    monkeypatch.setattr(backend_module.QGuiApplication, "topLevelWindows", staticmethod(lambda: [FakeWindow()]))
+    monkeypatch.setattr(capture_guard, "protect", lambda wid, hidden=True: protected_calls.append((wid, hidden)))
+    b._own_windows_protected(True)
+    assert protected_calls == [(4242, True)] and b._capture_protected == {4242}
+    b._own_windows_protected(True)  # повторно не звеним в capture_guard
+    assert protected_calls == [(4242, True)]
+    b._own_windows_protected(False)
+    assert protected_calls == [(4242, True), (4242, False)] and b._capture_protected == set()

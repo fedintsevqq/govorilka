@@ -3,12 +3,14 @@
 //   --source mic     микрофон по умолчанию через AVAudioEngine, со сменой устройства на лету
 //   --prompt         показать системный запрос на запись экрана, если доступа нет (только при старте записи
 //                    по нажатию, не при переподключении: иначе запрос всплывал бы каждые десять секунд)
-// stdout — сырой float32 моно 48 кГц, stderr — служебные строки: "ready", "error: ...", "waiting: permission",
+//   --source screen  запись экрана (M1 шаг 5): кадры "GSV1"+RGB24 в stdout, stderr — те же "ready"/"error: ..."
+// stdout — сырой float32 моно 48 кГц (или кадры экрана в режиме screen), stderr — служебные строки: "ready", "error: ...", "waiting: permission",
 // прочее — в лог. Завершается, когда закрывается stdin (родительский процесс остановил запись или упал).
 
 import AVFoundation
 import CoreGraphics
 import CoreMedia
+import CoreVideo
 import Foundation
 import ScreenCaptureKit
 
@@ -26,6 +28,15 @@ func report(_ line: String) {
 let arguments = CommandLine.arguments
 let source = arguments.firstIndex(of: "--source").flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil } ?? "system"
 let mayPrompt = arguments.contains("--prompt")
+func argumentValue(_ name: String) -> String? {
+    guard let index = arguments.firstIndex(of: name), index + 1 < arguments.count else { return nil }
+    return arguments[index + 1]
+}
+// режим --source screen (M1 шаг 5): параметры записи экрана
+let screenFps = argumentValue("--fps").flatMap { Int($0) } ?? 30
+let displayIndex = argumentValue("--display-index").flatMap { Int($0) } ?? 0
+let screenWindowID = argumentValue("--window").flatMap { UInt32($0) } ?? 0
+let excludeBundle = argumentValue("--exclude-bundle") ?? ""
 
 /// Ошибка запуска системного звука строкой для Говорилки: отказ в доступе помечаем "permission: screen:",
 /// чтобы приложение показало подсказку про разрешение, а не «устройство недоступно».
@@ -123,6 +134,92 @@ final class SystemTap: NSObject, SCStreamOutput, SCStreamDelegate {
                 }
             }
         }
+    }
+}
+
+/// Запись экрана (M1 шаг 5): кадры ScreenCaptureKit в stdout бинарным протоколом —
+/// заголовок "GSV1" + width/height/stride/length (UInt32 LE), затем RGB24 со stride=width*3.
+/// Окно самого приложения исключаем фильтром по bundle id (FR-3), звук здесь не нужен —
+/// его по-прежнему пишет отдельный процесс --source system.
+final class ScreenTap: NSObject, SCStreamOutput, SCStreamDelegate {
+    private var stream: SCStream?
+    private let output = FileHandle.standardOutput
+    private let videoQueue = DispatchQueue(label: "govorilka.screenvideo")
+    private let writeLock = NSLock()
+    private let fps: Int
+    private let displayIndex: Int
+    private let windowID: UInt32
+    private let excludeBundle: String
+
+    init(fps: Int, displayIndex: Int, windowID: UInt32, excludeBundle: String) {
+        self.fps = fps
+        self.displayIndex = displayIndex
+        self.windowID = windowID
+        self.excludeBundle = excludeBundle
+    }
+
+    func start() async throws {
+        if !CGPreflightScreenCaptureAccess() {
+            _ = CGRequestScreenCaptureAccess()  // системный запрос один раз; дальше решает пользователь в настройках
+        }
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let config = SCStreamConfiguration()
+        config.capturesAudio = false
+        config.minimumFrameInterval = CMTime(value: 1, timescale: Int32(max(1, min(60, fps))))
+        config.pixelFormat = kCVPixelFormatType_32BGRA
+        let filter: SCContentFilter
+        if windowID > 0 {
+            guard let window = content.windows.first(where: { $0.windowID == windowID }) else {
+                throw NSError(domain: "govorilka.screen", code: 1, userInfo: [NSLocalizedDescriptionKey: "не нашёл окно для записи"])
+            }
+            filter = SCContentFilter(desktopIndependentWindow: window)
+            config.width = max(2, Int(window.frame.width))
+            config.height = max(2, Int(window.frame.height))
+        } else {
+            guard let display = content.displays.indices.contains(displayIndex) ? content.displays[displayIndex] : content.displays.first else {
+                throw NSError(domain: "govorilka.screen", code: 2, userInfo: [NSLocalizedDescriptionKey: "не найден дисплей"])
+            }
+            let excluding = content.applications.filter { $0.bundleIdentifier == excludeBundle }
+            filter = SCContentFilter(display: display, excludingApplications: excluding, exceptingWindows: [])
+            config.width = display.width
+            config.height = display.height
+        }
+        let stream = SCStream(filter: filter, configuration: config, delegate: self)
+        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: videoQueue)
+        try await stream.startCapture()
+        self.stream = stream
+    }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen, sampleBuffer.isValid, let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+        let width = CVPixelBufferGetWidth(pixelBuffer)
+        let height = CVPixelBufferGetHeight(pixelBuffer)
+        let stride = CVPixelBufferGetBytesPerRow(pixelBuffer)
+        guard width > 0, height > 0, let baseAddress = CVPixelBufferGetBaseAddress(pixelBuffer) else { return }
+        let base = baseAddress.assumingMemoryBound(to: UInt8.self)
+        var frame = Data(capacity: 20 + width * height * 3)
+        frame.append(contentsOf: "GSV1".utf8)
+        for value in [UInt32(width), UInt32(height), UInt32(width * 3), UInt32(width * height * 3)] {
+            var little = value.littleEndian
+            frame.append(Data(bytes: &little, count: MemoryLayout<UInt32>.size))
+        }
+        for y in 0..<height {
+            let row = y * stride
+            for x in 0..<width {
+                let offset = row + x * 4  // BGRA → RGB: альфа не нужна
+                frame.append(contentsOf: [base[offset + 2], base[offset + 1], base[offset]])
+            }
+        }
+        writeLock.lock()
+        output.write(frame)
+        writeLock.unlock()
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        report("error: \(describeSystemFailure(error))")
+        exit(2)
     }
 }
 
@@ -235,6 +332,7 @@ final class MicTap {
 // держим ссылки до конца процесса
 let systemTap = SystemTap()
 let micTap = MicTap()
+let screenTap = ScreenTap(fps: screenFps, displayIndex: displayIndex, windowID: screenWindowID, excludeBundle: excludeBundle)
 
 func failSystem(_ error: Error) -> Never {
     let description = describeSystemFailure(error)
@@ -280,6 +378,15 @@ case "system":
     Task {
         do {
             try await systemTap.start()
+            report("ready")
+        } catch {
+            failSystem(error)
+        }
+    }
+case "screen":
+    Task {
+        do {
+            try await screenTap.start()
             report("ready")
         } catch {
             failSystem(error)

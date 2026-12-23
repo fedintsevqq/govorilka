@@ -52,7 +52,8 @@ from govorilka.eventcal import CalEvent, CalendarStore, parse_fields
 from govorilka.qt import autopaste, capture_guard, mac_overlay
 from govorilka.qt.foreground import allow_foreground_handoff, bring_to_front
 from govorilka.qt.models import TranscriptModel
-from govorilka.screenrec import QtScreenSource, list_screens
+from govorilka.screen_backends import ScreenTarget
+from govorilka.screenrec import list_screens
 from govorilka.session import TRANSLATION_BUNDLE
 from govorilka.transcript import Transcript, Utterance, format_offset, write_atomic
 from govorilka.translate import install_bundle, parse_catalog
@@ -395,6 +396,7 @@ class Backend(QObject):
         self._install_error = ""
         self._reminder_fired = ""  # слот напоминания, о котором уже напомнили: «2026-12-21 10:00»
         self._window_hidden = False  # окно спрятано в трей: плашки в нём никто не видит
+        self._capture_protected: set[int] = set()  # свои окна, спрятанные из собственной записи экрана (FR-3)
         self._calendar = CalendarStore(DATA_DIR / "calendar.json")
         self._meeting_proposed = ""  # какую встречу уже предлагали: «24.12.2026 15:00»
         self._feeds_path = DATA_DIR / "feeds.json"
@@ -616,10 +618,17 @@ class Backend(QObject):
         выбор другого экрана запоминание сбрасывает. Индекс мусором — главный экран."""
         objects = self._screen_objects()
         primary = QGuiApplication.primaryScreen()
-        chosen = objects[index] if isinstance(index, int) and not isinstance(index, bool) and 0 <= index < len(objects) else primary
+        valid = isinstance(index, int) and not isinstance(index, bool) and 0 <= index < len(objects)
+        chosen = objects[index] if valid else primary
         if chosen is None:
             return
-        self.controller.set_screen_source(QtScreenSource(screen=chosen))
+        # M1 шаг 5: пикер отдаёт цель, платформенный источник соберёт сессия (FR-2)
+        chosen_index = index if valid else next(
+            (number for number, screen in enumerate(objects) if self._screen_is_primary(screen, primary)), 0
+        )
+        self.controller.set_screen_source(
+            ScreenTarget(kind="screen", index=chosen_index, primary=self._screen_is_primary(chosen, primary))
+        )
         settings = self.controller.settings
         if not self._screen_is_primary(chosen, primary):
             new_flag = False
@@ -1392,6 +1401,7 @@ class Backend(QObject):
             return
         if self.controller.state == AppState.IDLE:
             self._meeting_proposed = ""  # новая запись — о встрече спросим заново
+            self._protect_for_recording_start()
         self.controller.toggle_recording(title)
 
     @Slot(str)
@@ -1400,6 +1410,7 @@ class Backend(QObject):
         """Только начать (не переключать): кнопка «Начать запись» не должна останавливать уже идущую."""
         if self.controller.state == AppState.IDLE:
             self._meeting_proposed = ""
+            self._protect_for_recording_start()
             self.controller.start_recording(title)
 
     @Slot()
@@ -2319,6 +2330,38 @@ class Backend(QObject):
         if QGuiApplication.platformName() in ("windows", "cocoa") and isinstance(window, QWindow):
             capture_guard.protect(int(window.winId()), True)
 
+    def _protect_for_recording_start(self) -> None:
+        """Перед стартом с видео: свои окна — вне кадра (FR-3); «только звук» из пикера не прячем зря."""
+        if not getattr(self.controller.settings, "record_screen", False):
+            return
+        if getattr(self.controller, "_screen_source_pending", None) is False:
+            return
+        self._own_windows_protected(True)
+
+    def _own_windows_protected(self, hidden: bool) -> None:
+        """FR-3 (M1 шаг 5): окна Говорилки не попадают в её же запись экрана (windows/cocoa; X11 не умеет — честно)."""
+        if QGuiApplication.platformName() not in ("windows", "cocoa"):
+            return
+        try:
+            windows = list(QGuiApplication.topLevelWindows())
+        except Exception:  # noqa: BLE001 — защита окна не должна ронять старт записи
+            log.exception("Не перечислил окна для защиты от захвата")
+            return
+        for window in windows:
+            if not isinstance(window, QWindow):
+                continue
+            try:
+                wid = int(window.winId())
+            except Exception:  # noqa: BLE001 — одно окно без id не должно ронять остальные
+                log.debug("Не получил id окна для защиты от захвата", exc_info=True)
+                continue
+            if hidden and wid not in self._capture_protected:
+                capture_guard.protect(wid, True)
+                self._capture_protected.add(wid)
+            elif not hidden and wid in self._capture_protected:
+                capture_guard.protect(wid, False)
+                self._capture_protected.discard(wid)
+
     @Slot(QObject)
     @safe_slot
     def prepareOverlay(self, window: QObject) -> None:  # noqa: N802
@@ -2545,7 +2588,12 @@ class Backend(QObject):
             self._elapsed_timer.start()
         elif not recording:
             self._elapsed_timer.stop()
+        # FR-3 вдогонку за стартом по хоткею: рекордер уже идёт — прячем окна; кончилась запись — возвращаем
+        if recording and getattr(self.controller.session, "_recorder", None) is not None:
+            self._own_windows_protected(True)
         if self.controller.state == AppState.IDLE:
+            if self._capture_protected:
+                self._own_windows_protected(False)
             self._partials.clear()
             self._update_live_text()
             self._schedule_refresh()

@@ -9,11 +9,11 @@
 M1 шаг 1: рекордер пишет и звук — микс микрофона и колонок, который сессия отдаёт отводом от
 очередей захвата (`feed_audio`); pts аудио и видео считаются от одного нуля (`session_t0`).
 
-Источники кадров: сейчас один — Qt (`QtScreenSource`, таймер в GUI-потоке, главный экран):
-работает на всех трёх системах, но снимает программно и не так плавно, как нативные пути.
-Нативные бэкенды подключаются следующими фазами за тот же интерфейс: macOS — расширение
-Swift-хелпера ScreenCaptureKit (`mac/audiotap.swift` уже пишет системный звук тем же путём),
-Windows — DXGI Desktop Duplication, Linux/Wayland — PipeWire-портал.
+Источники кадров: Qt (`QtScreenSource`, таймер в GUI-потоке — запасной путь фазы 1) плюс
+нативные бэкенды M1 шага 5 в `govorilka/screen_backends.py` за тот же интерфейс: macOS —
+Swift-хелпер ScreenCaptureKit (`mac/audiotap.swift --source screen`), Windows — DXGI
+Desktop Duplication, Linux/X11 — Xlib. Wayland — PipeWire-портал последним (пока честный
+русский отказ, AC-2.2); фабрика там — `default_screen_source`.
 """
 
 from __future__ import annotations
