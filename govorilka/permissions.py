@@ -78,6 +78,8 @@ def decode_automation(code: int | None) -> bool | None:
 
 
 def _call_bool(library: str, function: str) -> bool | None:
+    if not isinstance(library, str) or not isinstance(function, str):
+        return None  # мусор вместо имён — «неизвестно», а не TypeError из ctypes
     try:
         fn = getattr(ctypes.CDLL(library), function)
     except (OSError, AttributeError):

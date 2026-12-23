@@ -98,3 +98,10 @@ def test_reset_permission_survives_garbage_arguments():
     assert permissions.reset_permission("Microphone", None)
     assert permissions.reset_permission(None, "com.example")
     assert permissions.reset_permission(123, 456)
+
+
+def test_call_bool_survives_garbage_arguments():
+    # библиотека/функция мусором: «неизвестно» (None), а не TypeError из ctypes
+    assert permissions._call_bool(123, "f") is None
+    assert permissions._call_bool("nolib", 123) is None
+    assert permissions._call_bool(None, None) is None

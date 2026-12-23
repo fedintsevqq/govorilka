@@ -101,7 +101,13 @@ class Transcript:
     def __init__(self, started_at: datetime, title: str = "", names: Iterable[str] = ()) -> None:
         self.started_at = started_at
         self.title = title
-        self.names = tuple(names)  # имена участников из настроек: известны до первого «меня зовут»
+        # имена участников из настроек: известны до первого «меня зовут»; битое значение — пусто,
+        # а одна строка — одно имя, а не кортеж букв
+        given = (names,) if isinstance(names, str) else names
+        try:
+            self.names = tuple(name for name in given if isinstance(name, str))
+        except TypeError:  # не итерируется вовсе — имён нет
+            self.names = ()
         self._items: list[Utterance] = []
         self.aliases: dict[str, str] = {}  # ярлык голоса -> имя, которое дал пользователь или узнала память голосов
         self.centroids: dict[str, np.ndarray] = {}  # ярлык голоса -> усреднённый отпечаток (для памяти голосов)
@@ -113,6 +119,8 @@ class Transcript:
         """Добавляет реплику. Если говорящего уже назвали, новая реплика сразу приходит с его именем.
         Текст приводится к читаемому виду: запинки и паразиты убираются, числа и даты пишутся цифрами,
         имена и термины — в правильном написании."""
+        if not isinstance(utterance, Utterance):
+            return  # мусор вместо реплики молча пропускаем: звуковой поток из-за него не должен вставать
         with self._lock:
             name = self.aliases.get(utterance.voice_id) if utterance.voice_id else None
             if name and utterance.speaker != name:
@@ -126,6 +134,8 @@ class Transcript:
 
     def edit_utterance(self, old: Utterance, text: str) -> bool:
         """Меняет текст реплики вручную — в отличие от edit_note, подходит и для реплик людей."""
+        if not isinstance(text, str):
+            return False  # текст мусором в реплику не пишем: остался бы не-текст, и экспорт упал бы позже
         with self._lock:
             for index, item in enumerate(self._items):
                 if item is old or item == old:
@@ -135,6 +145,8 @@ class Transcript:
 
     def edit_note(self, old: Utterance, text: str | None) -> bool:
         """Меняет текст отметки или убирает её (text=None). Работает только с отметками и заметками, не с репликами людей."""
+        if text is not None and not isinstance(text, str):
+            return False  # число/объект вместо текста отметки — отказ, а не мусор в ленте
         with self._lock:
             for index, item in enumerate(self._items):
                 if item is old or item == old:
@@ -153,14 +165,14 @@ class Transcript:
         Имя едет за человеком: если ярлык, которому дали имя, исчез (его реплики переехали к другому номеру),
         имя переходит туда, куда ушло больше всего его реплик, — если там своего имени ещё нет.
         Всё под одной блокировкой: параллельно добавленная реплика другого источника не потеряется."""
-        if not labels:
-            return 0
+        if not isinstance(labels, dict) or not labels:
+            return 0  # метки мусором — переподписывать нечем, а не AttributeError на .get
         with self._lock:
             moved: dict[str, dict[str, int]] = {}
             items, changed = [], 0
             for item in self._items:
                 new = labels.get(item.start) if item.source == source else None
-                if new is not None and new != item.voice_id:
+                if isinstance(new, str) and new != item.voice_id:  # не-строковая метка — не ярлык, пропускаем
                     old = item.voice_id or item.speaker
                     moved.setdefault(old, {}).setdefault(new, 0)
                     moved[old][new] += 1

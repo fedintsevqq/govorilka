@@ -36,7 +36,11 @@ class ClaudeNotFoundError(RuntimeError):
 
 def _npm_shim_is_alive(shim: Path) -> bool:
     # от удалённого npm-пакета остаётся claude.ps1, который ведёт в никуда
-    return (shim.parent / "node_modules" / "@anthropic-ai" / "claude-code").is_dir()
+    try:
+        folder = Path(shim).parent  # путь строкой принимаем, а мусор — просто «не живой»
+    except (TypeError, ValueError):
+        return False
+    return (folder / "node_modules" / "@anthropic-ai" / "claude-code").is_dir()
 
 
 def find_claude() -> Path | None:

@@ -147,3 +147,11 @@ def test_format_progress_survives_garbage_inputs():
     assert format_progress("модель", "x", "y").startswith("Скачиваю модель: 0 МБ")
     assert format_progress(None, None, None).startswith("Скачиваю None: 0 МБ")
     assert "из" not in format_progress("модель", 5, "мусор")
+
+
+def test_quantization_survives_garbage_name():
+    # имя мусором: квантизация неизвестна (None), а не ModelError из parse
+    assert models._quantization("asr", None) is None
+    assert models._quantization("asr", 123) is None
+    assert models._quantization("vad", None) is None
+    assert models._quantization("asr", "gigaam-v3-e2e-ctc") is None

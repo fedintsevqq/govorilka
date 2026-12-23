@@ -152,3 +152,18 @@ def test_parse_survives_non_string_key():
     for key in (None, 123):
         with pytest.raises(asr_models.ModelError):
             asr_models.parse(key)
+
+
+def test_key_helpers_survive_garbage():
+    # не-строка вместо ключа: is_valid честно False, normalize даёт модель по умолчанию
+    for key in (None, 123, []):
+        assert asr_models.is_valid(key) is False
+        assert asr_models.normalize(key) == DEFAULT_MODEL
+    # репозиторий мусором: пустой hf-ключ вместо AttributeError на strip; валидный путь не сломан
+    assert asr_models.hf_key(None) == asr_models.HF_PREFIX
+    assert asr_models.hf_key(123) == asr_models.HF_PREFIX
+    assert asr_models.hf_key(" a/b ") == "hf:a/b"
+    # папка мусором: понятная ModelError вместо TypeError на делении строки
+    for folder in ("строка", None, 123):
+        with pytest.raises(asr_models.ModelError):
+            asr_models.read_model_type(folder)

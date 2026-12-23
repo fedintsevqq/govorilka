@@ -252,3 +252,10 @@ def test_find_bundled_claude_survives_garbage_base(tmp_path):
     assert claude_bridge.find_bundled_claude(str(tmp_path / "нет-папки")) is None
     assert claude_bridge._version_key(None) == (0,)
     assert claude_bridge._version_key("2.10.0") == (2, 10, 0)
+
+
+def test_npm_shim_check_survives_garbage_path():
+    # путь шима мусором: просто «не живой», а не AttributeError на parent
+    assert claude_bridge._npm_shim_is_alive("строка") is False
+    assert claude_bridge._npm_shim_is_alive(None) is False
+    assert claude_bridge._npm_shim_is_alive(123) is False

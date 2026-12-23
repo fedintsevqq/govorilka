@@ -49,7 +49,12 @@ def _resolver(kind: str, name: str, offline: bool) -> Any:  # noqa: ANN401 — �
 
 
 def _quantization(kind: str, name: str) -> str | None:
-    return asr_models.parse(name).quantization if kind == "asr" else None
+    if kind != "asr":
+        return None
+    try:
+        return asr_models.parse(name).quantization
+    except asr_models.ModelError:
+        return None  # имя мусором — квантизация просто неизвестна, а не исключение наружу
 
 
 def is_downloaded(kind: str, name: str) -> bool:

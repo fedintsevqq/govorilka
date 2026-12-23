@@ -128,7 +128,8 @@ def catalog_key(model_id: str, quantization: str | None = None) -> str:
 
 
 def hf_key(repo: str, quantization: str | None = None) -> str:
-    return HF_PREFIX + catalog_key(repo.strip(), quantization)
+    repo_text = repo.strip() if isinstance(repo, str) else ""  # мусор вместо репозитория — пустой ключ, а не AttributeError
+    return HF_PREFIX + catalog_key(repo_text, quantization)
 
 
 def dir_key(model_type: str, path: str | Path) -> str:
@@ -142,6 +143,10 @@ def is_custom(key: str) -> bool:
 
 def read_model_type(folder: Path) -> str:
     """Тип модели из config.json в её папке. ModelError, если файла нет или тип незнакомый."""
+    try:
+        folder = Path(folder)  # путь строкой принимаем, а мусор превращаем в понятную ошибку ниже
+    except (TypeError, ValueError) as exc:
+        raise ModelError("Папка модели не указана — не могу прочитать, что это за модель") from exc
     config = folder / "config.json"
     if not config.is_file():
         raise ModelError(
@@ -195,6 +200,8 @@ def parse(key: str) -> ModelRef:
 
 def is_valid(key: str) -> bool:
     """Ключ разобрать можно (папка при этом может ещё не существовать — это проверяется при запуске записи)."""
+    if not isinstance(key, str):
+        return False  # не строка — не ключ; дальше только честное False, без startswith на мусоре
     try:
         parse(key)
     except ModelError:

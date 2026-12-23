@@ -254,3 +254,34 @@ def test_apply_refined_and_remove_survive_garbage():
     assert len(tr.utterances) == 1
     tr.remove([])
     assert len(tr.utterances) == 1
+
+
+def test_ctor_names_add_and_edits_survive_garbage():
+    # имена мусором: None/число — пусто, строка — одно имя, не-строки в списке отфильтрованы
+    assert Transcript(datetime(2026, 12, 19), "тест", None).names == ()
+    assert Transcript(datetime(2026, 12, 19), "тест", 123).names == ()
+    assert Transcript(datetime(2026, 12, 19), "тест", "Аня").names == ("Аня",)
+    assert Transcript(datetime(2026, 12, 19), "тест", ["Аня", 123, None, "Боря"]).names == ("Аня", "Боря")
+    # добавить мусором — тихий пропуск, а не AttributeError на voice_id
+    tr = Transcript(datetime(2026, 12, 19), "тест")
+    tr.add(None)
+    tr.add(object())
+    tr.add("строка")
+    assert len(tr.utterances) == 0
+    # правка текста мусором: честный False, и текст реплики не испорчен
+    tr.add(Utterance("A", 0, "текст", 2, "system"))
+    live = tr.utterances[0]
+    assert tr.edit_utterance(live, 123) is False
+    assert tr.edit_utterance(live, None) is False
+    assert tr.utterances[0].text == live.text
+    # метка мусором: тоже False, текст прежний (None при этом легально удаляет)
+    tr2 = Transcript(datetime(2026, 12, 19), "тест2")
+    tr2.add(Utterance("", 1, "метка", 1, SOURCE_MARK))
+    mark = tr2.utterances[0]
+    assert tr2.edit_note(mark, 123) is False
+    assert tr2.utterances[0].text == mark.text
+    # переподпись мусором: не-dict — ноль, не-строковые метки пропускаются
+    assert tr.relabel("system", "строка") == 0
+    assert tr.relabel("system", None) == 0
+    assert tr.relabel("system", {0.0: 123}) == 0
+    assert tr.utterances[0].voice_id == live.voice_id
