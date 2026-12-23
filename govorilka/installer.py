@@ -319,7 +319,10 @@ def designated_requirement(app: Path, run: Runner = _run) -> str:
 
 def verify_app_signature(new_app: Path, current_app: Path, run: Runner = _run) -> None:
     """Подпись новой программы цела и сделана тем же сертификатом, что у установленной."""
-    checked = run(["codesign", "--verify", "--deep", "--strict", str(new_app)])
+    try:
+        checked = run(["codesign", "--verify", "--deep", "--strict", str(new_app)])
+    except OSError as exc:  # инструмента нет: человеку по-русски, а не сырой FileNotFoundError
+        raise InstallError("Не нашёл инструмент проверки подписи (codesign): подпись проверить нечем") from exc
     if checked.returncode != 0:
         raise InstallError("Подпись новой версии повреждена или отсутствует. Она не будет установлена")
     wanted = leaf_hash(designated_requirement(current_app, run))
@@ -450,6 +453,10 @@ def spawn_swap_mac(current: Path, staged: Path, **options: object) -> Path:
 
 
 def mac_backup(current: Path) -> Path:
+    try:
+        current = Path(current)  # путь строкой принимаем; мусором — понятный InstallError, а не AttributeError
+    except (TypeError, ValueError) as exc:
+        raise InstallError("Не указан путь программы для резервной копии") from exc
     return current.with_name(MAC_BACKUP_NAME.format(stem=current.stem))
 
 
@@ -458,6 +465,10 @@ def mac_backup(current: Path) -> Path:
 
 def install(info: UpdateInfo, on_status: Callable[[str], None], cancelled: Callable[[], bool] = lambda: False) -> None:
     """Скачивает, проверяет и запускает подмену. После возврата программа должна закрыться."""
+    if not isinstance(info, UpdateInfo):
+        raise InstallError("Нет данных обновления: нечего устанавливать")  # данные мусором, а не AttributeError на asset_url
+    on_status = on_status if callable(on_status) else (lambda _s: None)
+    cancelled = cancelled if callable(cancelled) else (lambda: False)
     if sys.platform == "darwin":
         bundle = app_bundle()
         if bundle is None:

@@ -18,7 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
-from govorilka.config import SAMPLE_RATE, SOURCE_FILE, SPEAKER_FILE, Settings
+from govorilka.config import DATA_DIR, SAMPLE_RATE, SOURCE_FILE, SPEAKER_FILE, Settings
 from govorilka.engines import Engines
 from govorilka.pipeline import PhraseProcessor, TextEvent
 from govorilka.segmenter import Segmenter
@@ -120,10 +120,11 @@ class FileJob:
         except (TypeError, ValueError) as exc:
             raise FileJobError("Не указан файл для расшифровки") from exc
         self.source_path = path
-        self.transcript = Transcript(datetime.now(), path.stem, settings.participant_names)
-        self.saver = AutoSaver(self.transcript, settings.transcripts_path)
+        # настройки мусором: умолчания полей, а не AttributeError в конструкторе
+        self.transcript = Transcript(datetime.now(), path.stem, getattr(settings, "participant_names", ()))
+        self.saver = AutoSaver(self.transcript, getattr(settings, "transcripts_path", None) or DATA_DIR)
         self._engines = engines
-        self._diarize = settings.split_speakers
+        self._diarize = bool(getattr(settings, "split_speakers", False))
         self._on_text = on_text
         self._on_progress = on_progress
         self._on_done = on_done

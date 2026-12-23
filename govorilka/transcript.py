@@ -41,8 +41,25 @@ class Utterance:
     marks: tuple[Mark, ...] = ()  # сомнительные слова — где распознавание могло напутать
 
     def __post_init__(self) -> None:
+        # поля мусором: числа и строки приведены к безопасным — сравнение end < start не должно падать
+        object.__setattr__(self, "start", _seconds_or(self.start, 0.0))
+        object.__setattr__(self, "end", _seconds_or(self.end, -1.0))
+        for field in ("speaker", "text", "source", "voice_id"):
+            if not isinstance(getattr(self, field), str):
+                object.__setattr__(self, field, "")
+        if not isinstance(self.marks, tuple):
+            object.__setattr__(self, "marks", tuple(self.marks) if isinstance(self.marks, list) else ())
         if self.end < self.start:
             object.__setattr__(self, "end", self.start)
+
+
+def _seconds_or(value: object, default: float) -> float:
+    try:
+        # время реплики приходит любым от вызывающих
+        number = float(value)  # type: ignore[arg-type]
+    except (OverflowError, TypeError, ValueError):
+        return default
+    return number if math.isfinite(number) else default
 
 
 def format_offset(seconds: float) -> str:

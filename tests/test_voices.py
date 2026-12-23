@@ -804,3 +804,11 @@ def test_speaker_unit_survives_garbage_vector():
 
     assert _unit("x").size == 0
     assert _unit(None).tolist() == [0.0]
+
+
+def test_is_echo_survives_garbage_utterances():
+    # реплика с битыми полями и мусор в остальных: эха нет, а не TypeError на сравнениях времени
+    from govorilka.echo import is_echo
+    from govorilka.transcript import Utterance
+
+    assert is_echo(Utterance("Я", "x", "текст", None, "mic"), [None, 123, "строка"]) is False

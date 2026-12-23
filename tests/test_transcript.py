@@ -343,3 +343,14 @@ def test_autosaver_and_writers_survive_garbage(tmp_path):
     assert unique_path(str(target)) == tmp_path / "запись_2.txt"  # файл занят — следующая свободная нумерация
     with pytest.raises(TypeError):
         unique_path(None)
+
+
+def test_utterance_coerces_garbage_fields():
+    # поля реплики мусором: числа и строки приведены к безопасным, а не TypeError при создании/сравнении
+    from govorilka.transcript import Utterance, format_line
+
+    u = Utterance(123, "x", None, None, 42, voice_id=99, marks="мусор")
+    assert u.start == 0.0 and u.end == 0.0
+    assert u.speaker == "" and u.text == "" and u.source == "" and u.voice_id == ""
+    assert u.marks == ()
+    assert isinstance(format_line(u, True), str)

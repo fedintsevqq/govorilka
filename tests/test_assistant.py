@@ -362,3 +362,8 @@ def test_api_chat_rejects_garbage_endpoint():
         assistant.ApiChat(123).chat("s", "u")
     with pytest.raises(assistant.AssistantError):
         assistant.ApiChat(None).chat(None, None)
+    # адрес строкового типа, но само значение мусором: тот же отказ, а не AttributeError на startswith
+    with pytest.raises(assistant.AssistantError):
+        assistant.ApiChat(assistant.ChatEndpoint(123, "m")).chat("s", "u")
+    with pytest.raises(assistant.AssistantError):
+        assistant.ApiChat(assistant.ChatEndpoint(None, None)).chat("s", "u")

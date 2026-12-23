@@ -193,6 +193,8 @@ def stream_chat(
     """Запрос /chat/completions с stream=true. Каждый кусочек текста — в on_delta. Возвращает весь ответ."""
     if not isinstance(endpoint, ChatEndpoint):
         raise AssistantError("Не настроен адрес нейросети: ответы помощника недоступны")  # адрес мусором, а не AttributeError на is_local
+    if not isinstance(endpoint.base_url, str):
+        raise AssistantError("Не настроен адрес нейросети: ответы помощника недоступны")  # значение адреса мусором — тот же отказ, а не AttributeError на startswith
     on_delta = on_delta if callable(on_delta) else (lambda _p: None)
     cancelled = cancelled if callable(cancelled) else (lambda: False)
     if not endpoint.is_local and not endpoint.base_url.startswith("https://"):

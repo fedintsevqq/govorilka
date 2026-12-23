@@ -389,3 +389,20 @@ def test_bundle_and_hash_helpers_survive_garbage(tmp_path):
     for folder in (123, "строка", tmp_path / "нет-папки"):
         with pytest.raises(installer.InstallError):
             installer.find_app(folder)
+
+
+def test_install_and_mac_backup_survive_garbage():
+    # данные обновления/путь мусором: русский InstallError, а не сырой AttributeError
+    with pytest.raises(installer.InstallError):
+        installer.install(123, 123)
+    with pytest.raises(installer.InstallError):
+        installer.mac_backup(123)
+
+
+def test_verify_app_signature_wraps_missing_codesign():
+    # инструмента проверки нет: русский InstallError, а не сырой FileNotFoundError
+    def missing(_args):
+        raise FileNotFoundError("codesign")
+
+    with pytest.raises(installer.InstallError, match="подписи"):
+        installer.verify_app_signature(123, None, run=missing)

@@ -275,3 +275,9 @@ def test_delete_model_and_helpers_survive_garbage():
     assert summary._gb("5") == "0,0"
     summary._gb(None)  # размер мусором — ноль, а не TypeError
     summary._gb("мусор")
+
+
+def test_refresh_rejects_garbage_url():
+    # адрес каталога мусором: False (прежний каталог остался), а не AttributeError наружу
+    assert model_catalog.refresh(123) is False
+    assert model_catalog.refresh(None) is False

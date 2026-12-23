@@ -18,7 +18,7 @@ from pathlib import Path
 from govorilka.aec import EchoCanceller, ReferenceTee
 from govorilka.audio import AudioChunk, AudioError, AudioSystem, Capture
 from govorilka.audio_base import PermissionDeniedError
-from govorilka.config import SOURCE_MARK, SOURCE_MIC, SOURCE_NOTE, SOURCE_SYSTEM, SPEAKER_ME, SPEAKER_OTHERS, Settings
+from govorilka.config import DATA_DIR, SOURCE_MARK, SOURCE_MIC, SOURCE_NOTE, SOURCE_SYSTEM, SPEAKER_ME, SPEAKER_OTHERS, Settings
 from govorilka.echo import is_echo
 from govorilka.engines import Engines
 from govorilka.names import assign_participants, suggest_names
@@ -57,15 +57,19 @@ class Session:
         on_level: LevelCallback,
         on_notice: Callable[[str], None] = lambda _: None,
     ) -> None:
-        if not (settings.capture_mic or settings.capture_system):
+        # настройки мусором: нет ни одного источника — тот же понятный отказ, а не AttributeError
+        if not (getattr(settings, "capture_mic", False) or getattr(settings, "capture_system", False)):
             raise AudioError("Включите хотя бы один источник: микрофон или звук компьютера")
-        self.transcript = Transcript(datetime.now(), title, settings.participant_names)
+        self.transcript = Transcript(datetime.now(), title if isinstance(title, str) else "",
+                                     getattr(settings, "participant_names", ()))
         self._settings = settings
         self._engines = engines
-        self._on_text = on_text
-        self._on_level = on_level
-        self._on_notice = on_notice
-        self.saver = AutoSaver(self.transcript, settings.transcripts_path, self._on_save_state)
+        # колбэки мусором: тихие заглушки, а не TypeError в потоке записи
+        self._on_text = on_text if callable(on_text) else (lambda _e: None)
+        self._on_level = on_level if callable(on_level) else (lambda *_a: None)
+        self._on_notice = on_notice if callable(on_notice) else (lambda _m: None)
+        self.saver = AutoSaver(self.transcript, getattr(settings, "transcripts_path", None) or DATA_DIR,
+                               self._on_save_state)
         self._audio: AudioSystem | None = AudioSystem()
         self._sources: list[_Source] = []
         self._signature = AudioSystem.default_signature()
@@ -274,6 +278,8 @@ class Session:
     # ---------- текст ----------
 
     def _handle_text(self, event: TextEvent) -> None:
+        if not isinstance(event, TextEvent):
+            return  # событие не от распознавания: одна битая фраза не должна ронять запись
         if event.kind != "final":
             self._on_text(event)
             return
@@ -353,6 +359,8 @@ class Session:
         новую фразу микрофона против собеседников и старые фразы микрофона против новой фразы собеседника.
         Старые эхи возвращаем: их оператор уже показал, и отзыв нужен отдельным discard-событием.
         """
+        if not isinstance(utterance, Utterance):
+            return False, []
         current = self.transcript.utterances
         others = [u for u in current if u.source == SOURCE_SYSTEM]
         if utterance.source == SOURCE_MIC:

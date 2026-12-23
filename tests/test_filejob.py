@@ -220,3 +220,11 @@ def test_filejob_constructor_survives_string_path(tmp_path):
     with pytest.raises(filejob.FileJobError):
         filejob.FileJob(None, Settings(transcripts_dir=str(tmp_path)), object(),
                         lambda e: None, lambda f: None, lambda *a: None)
+
+
+def test_filejob_ctor_survives_garbage_settings(tmp_path):
+    # настройки мусором: умолчания полей, а не AttributeError в конструкторе
+    job = filejob.FileJob(tmp_path / "a.wav", object(), object(), lambda e: None, lambda f: None, lambda *a: None)
+    assert job._diarize is False  # noqa: SLF001 — разбор на голоса без настроек выключен
+    job2 = filejob.FileJob(tmp_path / "a.wav", None, object(), lambda e: None, lambda f: None, lambda *a: None)
+    assert job2._diarize is False  # noqa: SLF001

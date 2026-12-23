@@ -174,7 +174,7 @@ def refresh(url: str = CATALOG_URL) -> bool:
             raise CatalogError("каталог слишком большой")
         data = json.loads(raw.decode("utf-8"))
         apply(data)
-    except (OSError, ValueError, installer.InstallError) as exc:
+    except (AttributeError, OSError, TypeError, ValueError, installer.InstallError) as exc:  # адрес мусором — тот же отказ, а не падение
         log.info("Каталог моделей из сети не обновлён: %s", exc)
         return False
     try:
