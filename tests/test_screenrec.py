@@ -188,3 +188,120 @@ def test_qt_source_without_application_is_russian_error():
         pytest.skip("приложение Qt уже запущено в этом процессе")
     with pytest.raises(ScreenError, match="Нет доступа к экрану"):
         QtScreenSource().start(lambda frame: None)
+
+
+def _decoded_audio(path):
+    """(частота, время первого сэмпла, моно-сэмплы) звуковой дорожки mp4; дорожки нет — (0, 0.0, пусто)."""
+    import numpy as np
+
+    av = pytest.importorskip("av")
+    with av.open(str(path)) as container:
+        streams = [stream for stream in container.streams if stream.type == "audio"]
+        if not streams:
+            return 0, 0.0, np.empty(0, dtype=np.float32)
+        stream = streams[0]
+        rate = stream.codec_context.sample_rate
+        start_s = float(stream.start_time * stream.time_base) if stream.start_time is not None else 0.0
+        parts = [frame.to_ndarray().astype("float32", copy=False).reshape(-1) for frame in container.decode(audio=0)]
+    samples = np.concatenate(parts) if parts else np.empty(0, dtype=np.float32)
+    return rate, start_s, samples
+
+
+def _audio_chunks(start, stop, amp, base=1000.0, rate=16000, step=0.1):
+    """[(samples, taken_at)] долей секунды от base+start до base+stop кусками по step секунд."""
+    import numpy as np
+
+    size = int(rate * step)
+    out, moment = [], round(start, 6)
+    while moment < stop - 1e-9:
+        out.append((np.full(size, amp, dtype=np.float32), base + moment))
+        moment = round(moment + step, 6)
+    return out
+
+
+def _feed(recorder, chunks):
+    for samples, taken_at in chunks:
+        recorder.feed_audio(samples, taken_at)
+
+
+def test_recorder_muxes_audio_in_sync_with_video(tmp_path):
+    # M1 шаг 1 (AC-6.1/AC-6.2): аудио и видео от одного нуля (session_t0), всплеск звука в файле
+    # оказывается в том же месте шкалы, что и в момент записи, с расхождением не больше 0,5 с
+    import numpy as np
+
+    zero = 1000.0
+    source = ManualSource()
+    recorder = ScreenRecorder(source, tmp_path / "sync.mp4", session_t0=zero, fps=5, with_audio=True)
+    recorder.start()
+    _feed(recorder, _audio_chunks(0.0, 1.4, 0.0, base=zero))          # тишина до всплеска — ещё до первого кадра
+    for i in range(16):                                                # кадры с zero+0.4 каждые 0.2 с
+        source.push(solid_frame(taken_at=zero + 0.4 + i * 0.2))
+    _feed(recorder, _audio_chunks(1.4, 1.6, 0.8, base=zero))          # всплеск на [1.4, 1.6] от нуля сессии
+    _feed(recorder, _audio_chunks(1.6, 3.4, 0.0, base=zero))
+    info = recorder.stop()
+
+    assert info.has_audio
+    rate, start_s, samples = _decoded_audio(info.path)
+    assert rate == 16000 and len(samples) > 16000
+    loud = np.flatnonzero(np.abs(samples) > 0.3)
+    assert len(loud)
+    onset = start_s + loud[0] / rate
+    assert abs(onset - 1.4) <= 0.5  # AC-6.2: аудио/видео расходятся не больше чем на полсекунды
+
+
+def test_recorder_mixes_audio_sources_and_keeps_single_source(tmp_path):
+    # M1 шаг 1 (AC-6.1): микрофон + звук компьютера в одной дорожке суммируются (с клиппингом),
+    # один источник — только он
+    import numpy as np
+
+    def record(feeds, name):
+        source = ManualSource()
+        recorder = ScreenRecorder(source, tmp_path / name, session_t0=1000.0, fps=5, with_audio=True)
+        recorder.start()
+        for chunk_set in feeds:
+            _feed(recorder, chunk_set)
+        for i in range(6):
+            source.push(solid_frame(taken_at=1000.0 + i * 0.2))
+        info = recorder.stop()
+        _, _, samples = _decoded_audio(info.path)
+        mid = samples[1600:16000]  # середина секунды после нуля: установившийся уровень
+        return float(np.sqrt(np.mean(mid * mid))) if len(mid) else 0.0
+
+    both = record([_audio_chunks(0.0, 1.0, 0.6), _audio_chunks(0.0, 1.0, 0.6)], "both.mp4")
+    only = record([_audio_chunks(0.0, 1.0, 0.6)], "only.mp4")
+    assert both > 0.85          # 0.6 + 0.6 с клиппингом у единицы — громче любого одного источника
+    assert 0.4 < only < 0.8     # один источник — его уровень как есть (AAC-артефакты учтены запасом)
+
+
+def test_recorder_without_audio_writes_valid_video_only(tmp_path):
+    # M1 шаг 1 (AC-6.3): аудио не подавали — файл валиден и звуковой дорожки нет, а не битый AAC
+    source = ManualSource()
+    recorder = ScreenRecorder(source, tmp_path / "silent.mp4", session_t0=1000.0, fps=5)
+    recorder.start()
+    for i in range(4):
+        source.push(solid_frame(taken_at=1000.0 + i * 0.2))
+    info = recorder.stop()
+    assert not info.has_audio
+    _, _, samples = _decoded_audio(info.path)
+    assert len(samples) == 0
+
+
+def test_recorder_survives_garbage_audio(tmp_path):
+    # M1 шаг 1: аудио мусором (None, строка, стерео, пусто, время мусором) — рекордер не падает,
+    # видео пишется как раньше; громкие значения за пределами [-1, 1] режутся клиппингом
+    import numpy as np
+
+    source = ManualSource()
+    recorder = ScreenRecorder(source, tmp_path / "garbage.mp4", session_t0=1000.0, fps=5, with_audio=True)
+    recorder.start()
+    source.push(solid_frame(taken_at=1000.0))
+    recorder.feed_audio(None, None)
+    recorder.feed_audio("шум", "когда-нибудь")
+    recorder.feed_audio(np.zeros((2, 1600), dtype=np.float32), 1000.0)   # не моно — отброс
+    recorder.feed_audio(np.empty(0, dtype=np.float32), 1000.0)
+    recorder.feed_audio(np.full(16000, 5.0, dtype=np.float32), 1000.1)    # клиппинг в единицу
+    source.push(solid_frame(taken_at=1000.2))
+    info = recorder.stop()
+    assert info.frames_written == 2
+    _, _, samples = _decoded_audio(info.path)
+    assert len(samples) > 8000 and float(np.max(np.abs(samples))) <= 1.05

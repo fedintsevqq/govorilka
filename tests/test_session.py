@@ -123,6 +123,50 @@ def test_session_screen_recording_off_by_default_and_garbage_source_only_notices
     session._finish_screen()
 
 
+def test_session_taps_capture_audio_into_screen_recording(tmp_path):
+    # M1 шаг 1: отвод от очереди захвата (тот же приём, что ReferenceTee у эхоподавления):
+    # кусок сначала уходит в распознавание, одновременно — в звуковую дорожку видео;
+    # мусорный кусок не роняет поток захвата
+    import queue
+    import time
+
+    import numpy as np
+
+    from govorilka.audio_base import AudioChunk
+    from govorilka.screenrec import Frame
+
+    class Source:
+        def start(self, on_frame):
+            self._on_frame = on_frame
+
+        def stop(self):
+            pass
+
+        def push(self, frame):
+            self._on_frame(frame)
+
+    source = Source()
+    session, _ = _screen_session(tmp_path, True, source)
+    session._start_screen()
+    assert session._recorder is not None
+    inner: queue.Queue = queue.Queue()
+    tap = session._screen_tap(inner)
+    chunk = AudioChunk(np.full(1600, 0.5, dtype=np.float32), session._t0 + 0.1)
+    tap.put_nowait(chunk)
+    assert inner.get_nowait() is chunk  # распознавание получило кусок как раньше
+    tap.put_nowait(object())          # мусор: ни подъёма, ни падения потока захвата
+    assert inner.get_nowait() is not None
+    for _ in range(3):
+        source.push(Frame(rgb=bytes([90]) * (32 * 24 * 3), width=32, height=24, taken_at=time.monotonic()))
+    session._finish_screen()
+    assert session.video_info is not None and session.video_info.has_audio
+
+    import av
+
+    with av.open(str(session.video_info.path)) as container:
+        assert [s.type for s in container.streams].count("audio") == 1
+
+
 class _MappingTranslator:
     """Фейковый движок перевода: словарь фраз без учёта регистра, журнал увиденного."""
 

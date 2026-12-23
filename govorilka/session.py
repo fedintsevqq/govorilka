@@ -19,7 +19,7 @@ from pathlib import Path
 from govorilka.aec import EchoCanceller, ReferenceTee
 from govorilka.audio import AudioChunk, AudioError, AudioSystem, Capture
 from govorilka.audio_base import PermissionDeniedError
-from govorilka.config import DATA_DIR, MODELS_DIR, SOURCE_MARK, SOURCE_MIC, SOURCE_NOTE, SOURCE_SYSTEM, SPEAKER_ME, SPEAKER_OTHERS, Settings
+from govorilka.config import DATA_DIR, MODELS_DIR, SAMPLE_RATE, SOURCE_MARK, SOURCE_MIC, SOURCE_NOTE, SOURCE_SYSTEM, SPEAKER_ME, SPEAKER_OTHERS, Settings
 from govorilka.echo import is_echo
 from govorilka.engines import Engines
 from govorilka.names import assign_participants, suggest_names
@@ -50,6 +50,66 @@ class _Source:
     pipeline: SourcePipeline
     capture_queue: object  # куда захват кладёт звук: очередь конвейера или «тройник» для эхоподавления
     capture: Capture | None = None
+
+
+class _ScreenAudioHub:
+    """Куда отводы от очередей захвата отдают звук: в активный рекордер экрана, если он есть (M1 шаг 1).
+
+    Рекордер создаётся после запуска источников, а отводы ставятся раньше, — хаб живёт с начала
+    сессии и молчит, пока записывать экран некому: звуковая запись от этого не зависит.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._recorder: ScreenRecorder | None = None
+
+    def attach(self, recorder: ScreenRecorder) -> None:
+        with self._lock:
+            self._recorder = recorder
+
+    def detach(self) -> None:
+        with self._lock:
+            self._recorder = None
+
+    def feed(self, samples: object, taken_at: object) -> None:
+        with self._lock:
+            recorder = self._recorder
+        if recorder is not None:
+            recorder.feed_audio(samples, taken_at)
+
+
+class _ScreenAudioTee:
+    """Подменяет очередь захвата: кусок идёт в распознавание и копией — в микс видео (M1 шаг 1).
+
+    По образцу ReferenceTee: сначала настоящая очередь, потом отвод; отвод никогда не роняет
+    поток захвата, а битый кусок отключает отвод до конца сессии, но не распознавание.
+    """
+
+    def __init__(self, target: object, hub: _ScreenAudioHub) -> None:  # noqa: ANN001 — queue.Queue
+        self._target = target
+        self._hub = hub
+        self._failed = False
+
+    def put_nowait(self, chunk) -> None:  # noqa: ANN001 — AudioChunk
+        try:
+            self._target.put_nowait(chunk)
+        finally:
+            self._tap(chunk)
+
+    def put(self, chunk, block=True, timeout=None) -> None:  # noqa: ANN001, ANN202 — как у queue.Queue
+        try:
+            self._target.put(chunk, block=block, timeout=timeout)
+        finally:
+            self._tap(chunk)
+
+    def _tap(self, chunk) -> None:  # noqa: ANN001 — AudioChunk
+        if self._failed:
+            return
+        try:
+            self._hub.feed(chunk.samples, chunk.t)
+        except Exception:  # noqa: BLE001 — отвод не должен ронять поток захвата
+            self._failed = True
+            log.exception("Отвод звука в запись экрана не принял кусок")
 
 
 class Session:
@@ -90,6 +150,7 @@ class Session:
         self._started = True  # False — запуск не удался, и сохранять нечего
         self._canceller: EchoCanceller | None = None
         self._screen_source = screen_source
+        self._screen_hub = _ScreenAudioHub()
         self._recorder: ScreenRecorder | None = None
         self.video_info: RecordingInfo | None = None  # итог записи экрана после остановки; None — экрана не было
         self._translator = translator
@@ -173,10 +234,16 @@ class Session:
                 return AudioChunk(cleaned, start)
         pipeline = SourcePipeline(processor, detector, t0, self._on_level, prepare)
         pipeline.start()
-        capture_queue = (
-            ReferenceTee(pipeline.queue, canceller) if canceller is not None and name == SOURCE_SYSTEM else pipeline.queue
-        )
+        # M1 шаг 1: отвод в микс видео — прямо над очередью конвейера, под ReferenceTee эхоподавления;
+        # ставится всегда, хаб молчит без рекордера экрана
+        capture_queue = self._screen_tap(pipeline.queue)
+        if canceller is not None and name == SOURCE_SYSTEM:
+            capture_queue = ReferenceTee(capture_queue, canceller)
         self._sources.append(_Source(name, find_device, pipeline, capture_queue))
+
+    def _screen_tap(self, target: object) -> _ScreenAudioTee:
+        """Отвод в запись экрана поверх очереди захвата: распознавание получает кусок первым."""
+        return _ScreenAudioTee(target, self._screen_hub)
 
     def _make_canceller(self) -> EchoCanceller | None:
         """Эхоподавление нужно, только когда пишутся и микрофон, и колонки. Не завелось — работаем без него."""
@@ -566,7 +633,12 @@ class Session:
 
             source = QtScreenSource()
         try:
-            recorder = ScreenRecorder(source, video_path_for(self.path), session_t0=self._t0)
+            recorder = ScreenRecorder(
+                source, video_path_for(self.path), session_t0=self._t0,
+                with_audio=bool(getattr(self._settings, "capture_mic", False)
+                                or getattr(self._settings, "capture_system", False)),
+                audio_rate=SAMPLE_RATE,
+            )
             recorder.start()
         except ScreenError as exc:
             self._notify(f"Запись экрана не началась: {exc}")
@@ -576,9 +648,11 @@ class Session:
             self._notify("Запись экрана не началась")
             return
         self._recorder = recorder
+        self._screen_hub.attach(recorder)  # с этого момента отводы захвата несут звук в видео
 
     def _finish_screen(self) -> None:
         """Останавливает рекордер и кладёт рядом с транскриптом .video.json; сбой — только в журнал."""
+        self._screen_hub.detach()
         recorder, self._recorder = self._recorder, None
         if recorder is None:
             return

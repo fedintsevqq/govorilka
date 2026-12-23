@@ -6,6 +6,9 @@
 в транскрипте — секунды от начала записи звука, а у видео — от его первого кадра; `offset_s`
 связывает две шкалы, поэтому клик по реплике открывает видео в нужном месте и наоборот.
 
+M1 шаг 1: рекордер пишет и звук — микс микрофона и колонок, который сессия отдаёт отводом от
+очередей захвата (`feed_audio`); pts аудио и видео считаются от одного нуля (`session_t0`).
+
 Источники кадров: сейчас один — Qt (`QtScreenSource`, таймер в GUI-потоке, главный экран):
 работает на всех трёх системах, но снимает программно и не так плавно, как нативные пути.
 Нативные бэкенды подключаются следующими фазами за тот же интерфейс: macOS — расширение
@@ -155,6 +158,7 @@ class RecordingInfo:
     frames_dropped: int
     started_at: float  # unix-время первого кадра — для подписи файла человеку
     offset_s: float = 0.0
+    has_audio: bool = False  # в mp4 есть звуковая дорожка с содержимым (M1 шаг 1): микс микрофона и колонок
 
     def __post_init__(self) -> None:
         try:
@@ -168,6 +172,7 @@ class RecordingInfo:
         object.__setattr__(self, "frames_dropped", max(0, int(_seconds_or(self.frames_dropped))))
         object.__setattr__(self, "started_at", _seconds_or(self.started_at))
         object.__setattr__(self, "offset_s", _seconds_or(self.offset_s))
+        object.__setattr__(self, "has_audio", bool(self.has_audio))
 
     def video_time(self, utterance_start: float) -> float:
         """Момент в видео для времени реплики: та же шкала плюс сдвиг начала записи."""
@@ -242,7 +247,8 @@ class ScreenRecorder:
     """
 
     def __init__(self, source: object, target: Path, session_t0: float | None = None,
-                 fps: float = DEFAULT_FPS, queue_size: int = 90) -> None:
+                 fps: float = DEFAULT_FPS, queue_size: int = 90,
+                 with_audio: bool = False, audio_rate: int = 16000) -> None:
         if not callable(getattr(source, "start", None)) or not callable(getattr(source, "stop", None)):
             raise ScreenError("Не задан источник экрана для записи")
         try:
@@ -253,6 +259,10 @@ class ScreenRecorder:
         self._session_t0 = _seconds_or(session_t0) if session_t0 is not None else None
         self._fps = _fps_or(fps)
         self._queue: queue.Queue[Frame] = queue.Queue(maxsize=max(1, int(_seconds_or(queue_size, 90))))
+        self._audio_queue: queue.Queue = queue.Queue(maxsize=512)  # куски звука от врезки сессии (M1 шаг 1)
+        self._with_audio = bool(with_audio)
+        rate = int(_seconds_or(audio_rate, 16000))
+        self._audio_rate = min(48000, max(8000, rate)) if rate else 16000
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._error: BaseException | None = None
@@ -273,6 +283,36 @@ class ScreenRecorder:
     def set_paused(self, paused: object) -> None:
         """Пауза записи, как у звука: кадры не пишем, но шкала времени не плывёт (pts — от taken_at)."""
         self._paused = bool(paused)
+
+    def feed_audio(self, samples: object, taken_at: object) -> None:
+        """Кусок звука (моно, float32, частота рекордера) с монотонной меткой — в микс видео (M1 шаг 1).
+
+        Зовётся из потока захвата звука: никогда не бросает и не ждёт; переполненная очередь
+        отбрасывает самый старый кусок, как у видео. Мусор на входе — кусок пропущен, запись цела.
+        Два источника (микрофон и колонки) суммируются в кодировщике по общей шкале времени.
+        """
+        if self._paused or self._thread is None:
+            return
+        try:
+            import numpy as np
+
+            arr = np.asarray(samples, dtype=np.float32)
+        except Exception:  # noqa: BLE001 — кусок мусором: пропускаем, поток захвата не падаем
+            return
+        if arr.ndim == 2 and arr.shape[1] == 1:
+            arr = arr.reshape(-1)
+        if arr.ndim != 1 or arr.size == 0:
+            return
+        item = (arr.copy(), _seconds_or(taken_at))
+        try:
+            self._audio_queue.put_nowait(item)
+        except queue.Full:
+            try:
+                self._audio_queue.get_nowait()  # выкидываем самый старый кусок: отставать нельзя
+            except queue.Empty:
+                pass
+            with contextlib.suppress(queue.Full):
+                self._audio_queue.put_nowait(item)
 
     def start(self) -> None:
         if self._thread is not None:  # повторный старт игнорируем: один рекордер — одна запись
@@ -347,36 +387,115 @@ class ScreenRecorder:
         last_pts = -1
         written = 0
         width = height = 0
+        # M1 шаг 1: аудио и видео — от одного нуля (начало записи звука); без session_t0 ноль по первому кадру
+        zero = self._session_t0
+        rate = self._audio_rate
+        astream = None
+        audio_buf = np.empty(0, dtype=np.float32)
+        buf_start = 0  # абсолютный индекс сэмпла audio_buf[0] от нуля шкалы
+        emit_pos = 0   # следующий сэмпл звука, которого ещё не видел кодер
+        audio_sent = 0
+        pending_audio: list[tuple] = []  # куски, пришедшие до известного нуля
+
+        def integrate(samples: object, taken_at: float) -> None:
+            """Кусок в микс-буфер по абсолютной позиции: источники суммируются, дырки — тишина."""
+            nonlocal audio_buf, buf_start
+            if zero is None:
+                if len(pending_audio) < 512:
+                    pending_audio.append((samples, taken_at))
+                return
+            start = round((taken_at - zero) * rate)
+            alpha = np.asarray(samples, dtype=np.float32).reshape(-1)
+            floor = max(buf_start, emit_pos)
+            if start < floor:  # кусок частично уже отдан кодеру (или пришёл из прошлого) — берём хвост
+                if floor - start >= len(alpha):
+                    return
+                alpha, start = alpha[floor - start:], floor
+            end = start + len(alpha)
+            have = buf_start + len(audio_buf)
+            if end > have:
+                grown = np.zeros(max(end - buf_start, 2 * len(audio_buf), 16384), dtype=np.float32)
+                grown[:len(audio_buf)] = audio_buf
+                audio_buf = grown
+            audio_buf[start - buf_start:end - buf_start] += alpha
+
+        def drain_audio() -> None:
+            while True:
+                try:
+                    chunk_samples, chunk_t = self._audio_queue.get_nowait()
+                except queue.Empty:
+                    return
+                integrate(chunk_samples, chunk_t)
+
+        def flush_audio(limit: int) -> None:
+            """Отдаёт кодеру звук до абсолютного сэмпла limit (время текущего кадра видео)."""
+            nonlocal audio_buf, buf_start, emit_pos, audio_sent
+            if astream is None or container is None:
+                return
+            limit = min(limit, buf_start + len(audio_buf))
+            while emit_pos < limit:
+                take = min(1024, limit - emit_pos)
+                piece = np.clip(audio_buf[emit_pos - buf_start:emit_pos - buf_start + take], -1.0, 1.0)
+                audio = av.AudioFrame.from_ndarray(piece.reshape(1, -1).copy(), format="flt", layout="mono")
+                audio.sample_rate = rate  # без частоты фильтр кодера не инициализируется (EINVAL)
+                audio.pts, audio.time_base = emit_pos, astream.time_base
+                for packet in astream.encode(audio):
+                    container.mux(packet)
+                emit_pos += take
+                audio_sent += take
+            if emit_pos - buf_start > 32768:  # урежем голову буфера: дальше только хвост
+                audio_buf = audio_buf[emit_pos - buf_start:].copy()
+                buf_start = emit_pos
+
         try:
             while True:
                 try:
-                    frame = self._queue.get(timeout=0.1)
+                    frame = self._queue.get(timeout=0.05)
                 except queue.Empty:
-                    if self._stop.is_set():
-                        break
+                    frame = None
+                drain_audio()
+                if self._stop.is_set() and frame is None and self._queue.empty() and self._audio_queue.empty():
+                    break
+                if frame is None:
                     continue
                 if first_t is None:
                     first_t = frame.taken_at
                     started_unix = time.time()
+                    if zero is None:
+                        zero = first_t  # общего нуля от сессии нет: шкала — от первого кадра
+                        for chunk_samples, chunk_t in pending_audio:
+                            integrate(chunk_samples, chunk_t)
+                        pending_audio.clear()
                     width, height = frame.width // 2 * 2, frame.height // 2 * 2  # h264/yuv420p: чётные стороны
                     self._target.parent.mkdir(parents=True, exist_ok=True)
                     container = av.open(str(temp), mode="w")
                     stream = container.add_stream("libx264", rate=self._fps, options={"preset": "veryfast", "crf": "28"})
                     stream.width, stream.height, stream.pix_fmt = width, height, "yuv420p"
                     stream.time_base = Fraction(1, self._fps)  # иначе None до первого пакета: pts присвоить некуда
-                if first_t is None or stream is None or container is None:  # unreachable, для типов
+                    if self._with_audio:
+                        astream = container.add_stream("aac", rate=rate)
+                        astream.codec_context.format = "fltp"  # planar float: кадры flt кодер пересчитает сам
+                        astream.codec_context.layout = "mono"
+                        astream.time_base = Fraction(1, rate)
+                if zero is None or stream is None or container is None:  # unreachable, для типов
                     continue
+                flush_audio(round((frame.taken_at - zero) * rate))  # звук — до этого кадра, порядок в файле ровный
                 image = np.frombuffer(frame.rgb, dtype=np.uint8).reshape(frame.height, frame.width, 3)
                 video = av.VideoFrame.from_ndarray(image[:height, :width].copy(), format="rgb24")
-                pts = max(last_pts + 1, round((frame.taken_at - first_t) * self._fps))
+                pts = max(last_pts + 1, round((frame.taken_at - zero) * self._fps), 0)
                 video.pts, video.time_base = pts, stream.time_base
                 last_pts = pts
                 for packet in stream.encode(video):
                     container.mux(packet)
                 written += 1
             if container is not None and stream is not None and written:
+                drain_audio()
+                flush_audio(buf_start + len(audio_buf))  # хвост звука после последнего кадра — тоже в файл
                 for packet in stream.encode():
                     container.mux(packet)
+                if astream is not None:
+                    for packet in astream.encode():
+                        container.mux(packet)
                 container.close()
                 container = None
                 temp.replace(self._target)
@@ -389,6 +508,7 @@ class ScreenRecorder:
                     frames_dropped=self.frames_dropped,
                     started_at=started_unix,
                     offset_s=(first_t - self._session_t0) if (first_t is not None and self._session_t0 is not None) else 0.0,
+                    has_audio=audio_sent > 0,
                 )
             elif container is not None:
                 container.close()
