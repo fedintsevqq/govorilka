@@ -198,6 +198,8 @@ class Controller:
         self._schedule_update_check(AUTO_CHECK_DELAY_S)
         self._maybe_cleanup_videos()  # M1 шаг 7: автоудаление устаревшего видео — в фоне, не чаще раза в сутки
         threading.Thread(target=self._recover_videos_once, name="video-recovery", daemon=True).start()  # M1 шаг 9
+        if self.settings.preload_models:  # волна 0 шаг 1: модели в фоне — диктовка не ждёт загрузки
+            threading.Thread(target=self._preload_models_once, name="model-preload", daemon=True).start()
         if not self.settings.folders_migrated:  # M1 шаг 3: первый запуск — раскладываем старое по папкам в фоне
             threading.Thread(target=self._migrate_folders_once, name="folders-migration", daemon=True).start()
 
@@ -430,6 +432,26 @@ class Controller:
         with self._engines_lock:  # запись, диктовка и файл одновременно: модели грузятся один раз, а не трижды
             self.engines = load_engines(self.settings.model, self.listener.on_status, self.engines)
             return self.engines
+
+    def _preload_models_once(self) -> None:
+        """Волна 0 шаг 1 (OQ-P4): выбранная модель — в память сразу при старте приложения,
+        чтобы диктовка по хоткею не показывала «Загружаю модель…». Ничего не качаем:
+        если хоть одной модели нет на диске, пропускаем — её скачает первая запись
+        или диктовка, штатно и с прогрессом на экране, а не молча в фоне при старте.
+        Сбой загрузки — только журнал: старт не страдает, модели подгрузятся позже."""
+        try:
+            downloaded = (
+                models.is_downloaded("asr", self.settings.model)
+                and models.is_downloaded("vad", models.VAD_NAME)
+                and models.is_downloaded("se", models.SPEAKER_REPO)
+            )
+            if downloaded:
+                self._ensure_engines()
+        except Exception:  # noqa: BLE001 — предзагрузка не должна ронять старт приложения
+            log.exception("Предзагрузка моделей при старте не удалась")
+            return
+        if self.state == AppState.IDLE and self.session is None and self._dictation_run is None:
+            self._schedule_unload()  # как после сессии: простой выгрузит модели по сроку
 
     # ---------- память: модели выгружаются, когда запись не идёт ----------
 

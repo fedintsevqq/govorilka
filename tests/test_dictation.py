@@ -290,6 +290,28 @@ def test_controller_hands_the_text_over_after_release(controller):
     assert "recognizing" in listener.phases and c._dictation_run is None
 
 
+def test_dictation_never_enters_loading_when_models_preloaded(controller):
+    # волна 0: предзагрузка при старте-app сделала модели — пилюля диктовки не показывает «Загружаю модель…»
+    c, listener = controller
+    c.engines = object()  # результат предзагрузки (Controller.start, волна 0 шаг 1)
+    c.start_dictation()
+    assert wait_for(lambda: "listening" in listener.phases)
+    c.stop_dictation()
+    assert wait_for(lambda: listener.texts == ["Купить хлеб."])
+    assert wait_for(lambda: listener.phases[-1] == "")
+    assert "loading" not in listener.phases
+
+
+def test_dictation_enters_loading_until_models_ready(controller):
+    # обратная сторона: пока моделей нет, фаза loading честно показывается (диктовка дождётся)
+    c, listener = controller
+    assert c.engines is None
+    c.start_dictation()
+    assert wait_for(lambda: "loading" in listener.phases)
+    c.stop_dictation()
+    assert wait_for(lambda: listener.phases[-1] == "")
+
+
 def test_release_before_the_microphone_opened_still_gives_text(controller):
     c, listener = controller
     c.start_dictation()

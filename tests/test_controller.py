@@ -496,6 +496,88 @@ def test_unload_is_scheduled_after_a_recording_and_cancelled_by_the_next_one(app
     assert c._unload_timer is None
 
 
+# ---------- волна 0, шаг 1: предзагрузка моделей при старте ----------
+
+
+def _preload_thread_alive():
+    return any(t.name == "model-preload" and t.is_alive() for t in threading.enumerate())
+
+
+def _stub_downloaded(monkeypatch, downloaded):
+    """is_downloaded в контроллере: или всё скачано, или ничего (по списку kind)."""
+    seen = []
+
+    def fake(kind, name):
+        seen.append(kind)
+        return downloaded(kind) if callable(downloaded) else downloaded
+
+    monkeypatch.setattr(controller_module.models, "is_downloaded", fake)
+    return seen
+
+
+def test_start_preloads_downloaded_models_in_background(app, monkeypatch):
+    # OQ-P4: после запуска модели уже в памяти — диктовка по хоткею не ждёт загрузки;
+    # старт при этом не блокируется: загрузка в фоновом потоке
+    c, _ = app
+    _stub_downloaded(monkeypatch, True)
+    gate = threading.Event()
+    calls = []
+
+    def fake_load(model_name, on_status, previous=None):
+        calls.append(model_name)
+        gate.wait(5)
+        return object()
+
+    monkeypatch.setattr(controller_module, "load_engines", fake_load)
+    c.start()
+    assert wait_for(lambda: bool(calls)), "предзагрузка не началась в фоне"
+    assert _preload_thread_alive(), "start дождался загрузки, хотя должен вернуться сразу"
+    gate.set()
+    assert wait_for(lambda: c.engines is not None)
+    assert wait_for(lambda: not _preload_thread_alive())
+    # простой после предзагрузки — как после сессии: выгрузка запланирована штатно
+    assert c._unload_timer is not None
+
+
+def test_start_does_not_download_anything_for_preload(app, monkeypatch):
+    # модели нет на диске — старт её не качает: скачает первая запись/диктовка с прогрессом
+    c, _ = app
+    seen = _stub_downloaded(monkeypatch, False)
+    calls = []
+    monkeypatch.setattr(controller_module, "load_engines", lambda *a, **k: calls.append(a) or object())
+    c.start()
+    assert _preload_thread_alive() or wait_for(lambda: not _preload_thread_alive())
+    assert calls == [] and c.engines is None
+    assert seen  # наличие проверялось именно перед решением «грузить»
+
+
+def test_start_skips_preload_when_setting_disabled(app, monkeypatch):
+    c, _ = app
+    c.settings = c.settings.__class__(preload_models=False, transcripts_dir=c.settings.transcripts_dir)
+    _stub_downloaded(monkeypatch, True)
+    calls = []
+    monkeypatch.setattr(controller_module, "load_engines", lambda *a, **k: calls.append(a) or object())
+    c.start()
+    assert wait_for(lambda: not _preload_thread_alive())
+    assert calls == [] and c.engines is None
+
+
+def test_preload_failure_does_not_harm_start(app, monkeypatch):
+    # битая загрузка в фоне — только журнал: старт и запись не страдают, модели подгрузятся позже
+    from govorilka.recognizer import RecognizerError
+
+    c, _ = app
+    _stub_downloaded(monkeypatch, True)
+
+    def boom(*a, **k):
+        raise RecognizerError("нет модели")
+
+    monkeypatch.setattr(controller_module, "load_engines", boom)
+    c.start()  # не бросает, даже если фоновая загрузка упадёт сразу
+    assert wait_for(lambda: not _preload_thread_alive())
+    assert c.engines is None and c._unload_timer is None
+
+
 def test_unloading_asks_the_interface_for_garbage_collection_instead_of_doing_it_in_a_timer_thread(app):
     c, events = app
     calls = []

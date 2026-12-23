@@ -93,6 +93,16 @@ def test_garbage_values_for_enums_fall_back_to_defaults(tmp_path):
     assert settings.assistant_source == "local"
 
 
+def test_preload_models_on_by_default_and_garbage_falls_back_to_on(tmp_path):
+    # волна 0 шаг 1: предзагрузка моделей включена по умолчанию; мусор вместо флага — снова «включено»
+    assert Settings().preload_models is True
+    path = tmp_path / "settings.json"
+    path.write_text('{"preload_models": "да"}', encoding="utf-8")
+    assert load_settings(path).preload_models is True
+    path.write_text('{"preload_models": false}', encoding="utf-8")
+    assert load_settings(path).preload_models is False
+
+
 def test_startup_is_never_silent_when_the_program_cannot_start(monkeypatch):
     """Собранное приложение запускается без консоли: без верхнего перехвата сбой выглядел бы как «не открывается».
 

@@ -537,6 +537,12 @@ Window {
                     lineHeight: 1.2
                     color: Theme.textTertiary
                 }
+                ToggleRow {
+                    title: "Предзагрузка моделей при запуске"
+                    hint: "Выбранная модель распознавания сразу грузится в память после старта — диктовка по горячей клавише начнется без ожидания. Скачанной модели нет — Говорилка ничего не качает при старте: все скачает первая запись, с прогрессом на экране"
+                    checked: win.draft.preload_models === true
+                    onToggled: (v) => win.setValue("preload_models", v)
+                }
                 Label { text: "Куда сохранять транскрипты" }
                 FieldBox { id: folderField; trailingButton: true; onBrowse: { folderDialog.target = folderField; folderDialog.open() } }
                 ToggleRow { title: "Микрофон"; hint: "Ваш голос — «Я»"; checked: win.draft.capture_mic === true; onToggled: (v) => win.setValue("capture_mic", v) }
