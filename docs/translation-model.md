@@ -6,15 +6,24 @@
 
 ## Железо: честный выбор устройства
 
-- **Учим на CPU (рекомендуется).** Модель класса MarianMT — маленькая (десятки миллионов параметров),
-  реплики короткие. Ryzen 7 9800X3D тянет обучение comfortably: дымовой прогон — минуты,
-  полное дообучение на 100–200 тыс. пар — несколько часов (замер на smoke-прогоне покажет точнее).
-- **RX 7700 XT не используем.** PyTorch на Windows AMD-видеокарту через ROCm не видит
-  (ROCm там — только Linux), а DirectML для обучения MT-моделей — лотерея с неподдерживаемыми
-  операциями. Не тратим дни на борьбу с драйверами ради сомнительного выигрыша на маленькой модели.
-  Если когда-нибудь поставите на этот ПК Linux — ROCm ускорит обучение в разы, скрипты подхватят GPU сами (`cuda` в PyTorch = ROCm-устройство под капотом).
+Два рабочих пути — оба на скриптах ниже (устройство выбирается само: PyTorch видит ROCm как `cuda`):
 
-## Шаг 1. Окружение (Windows, PowerShell)
+- **Путь A — CPU (простой, запасной).** Windows нативно или WSL2 без GPU: модель класса MarianMT
+  маленькая (десятки миллионов параметров), реплики короткие. Ryzen 7 9800X3D тянет обучение
+  комфортно: дымовой прогон — минуты, полное дообучение на 100–200 тыс. пар — несколько часов
+  (точный темп покажет smoke-прогон по логу «шаг/сек»).
+- **Путь B — WSL2 + ROCm на RX 7700 XT (быстрый, с проверками).** ROCm в WSL2 у AMD поддерживается,
+  карта RDNA3 (gfx1101) — в поддерживаемых. Выигрыш против CPU — разы (модель целиком в VRAM,
+  12 ГБ с запасом), но настройка хрупче: драйвер Windows с поддержкой WSL2, колесо torch
+  с ROCm, доступ к `/dev/kfd`. **Стоп-кран: если за ~час GPU не завёлся — переходим на путь A**,
+  не тратим вечер на борьбу с ROCm: качество модели от устройства не зависит, зависит только время.
+
+На Windows без WSL видеокарту не используем: ROCm там нет, DirectML для обучения MT-моделей —
+лотерея с неподдерживаемыми операциями.
+
+## Шаг 1. Окружение
+
+**Путь A — Windows нативно (PowerShell):**
 
 ```powershell
 git clone -b arena/36e277a7-govorilka https://github.com/fedintsevqq/govorilka.git govorilka-build
@@ -26,6 +35,39 @@ pip install transformers datasets sentencepiece onnx onnxruntime
 ```
 
 `torch` — именно CPU-индекс (полный wheel с CUDA весит гигабайты и AMD всё равно не увидит).
+
+**Путь B — WSL2 + ROCm (Ubuntu):**
+
+```powershell
+# в Windows PowerShell (от администратора): свежий WSL-движок
+wsl --update
+wsl --status   # версия WSL 2, дистрибутив Ubuntu 24.04
+```
+
+Нужен актуальный драйвер AMD с поддержкой WSL2 (в релизных ноутах ищется «WSL2»,
+на всякий случай — вариант PRO). Дальше всё внутри WSL — **клон обязательно в домашнюю
+папку Linux (`~/`), не в `/mnt/c`**: файловая система Windows из WSL медленная и ломает venv:
+
+```bash
+sudo apt update && sudo apt install -y python3-venv python3-pip git
+git clone -b arena/36e277a7-govorilka https://github.com/fedintsevqq/govorilka.git ~/govorilka-build
+cd ~/govorilka-build
+python3 -m venv .venv && source .venv/bin/activate
+pip install torch --index-url https://download.pytorch.org/whl/rocm6.4   # версия ROCm — под вашу систему; критерии ниже
+pip install transformers datasets sentencepiece onnx onnxruntime
+```
+
+Проверки GPU (все три должны пройти, иначе — стоп-кран на путь A):
+
+```bash
+ls -l /dev/kfd /dev/dri        # устройство видно из WSL
+sudo usermod -aG render,video $USER   # затем wsl --shutdown из Windows и зайти заново
+python3 -c "import torch; print(torch.cuda.is_available(), torch.version.hip); print(torch.zeros(3, device='cuda') + 1)"
+```
+
+`True` + тензор на GPU посчитался — путь B живой, скрипты обучения подхватят устройство сами
+и напечатают `Устройство: cuda`. Колесо `rocm6.4` — известный рабочий вариант; если в индексе
+PyTorch есть новее под вашу версию ROCm — берите его, проверка выше решает.
 
 ## Шаг 2. Данные
 
