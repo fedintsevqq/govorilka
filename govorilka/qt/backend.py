@@ -105,6 +105,8 @@ def access_state(granted: bool | None) -> str:
 
 
 def settings_to_map(settings: Settings) -> dict[str, object]:
+    if settings is None:
+        return {}  # настроек ещё нет (старт окна): пустая карта, а не TypeError из asdict
     data = asdict(settings)
     for field_name, label in (("hotkey", "hotkeyLabel"), ("dictation_hotkey", "dictationLabel")):
         try:

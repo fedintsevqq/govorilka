@@ -33,7 +33,9 @@ def is_echo(mic: Utterance, others: Iterable[Utterance]) -> bool:
     if len(mic_words) < MIN_WORDS:
         return False
     nearby: set[str] = set()
-    for other in others:
+    for other in others or []:
+        if not isinstance(other, Utterance):  # мусор в списке чужих реплик — пропускаем, а не падаем
+            continue
         if _overlaps(mic, other) and isinstance(other.text, str):
             nearby |= words(other.text)
     if not nearby:

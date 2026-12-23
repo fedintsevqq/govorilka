@@ -2286,3 +2286,10 @@ def test_sector_for_non_numbers_is_no_sector():
     assert sector_for(1.0, "x", 8, 10.0) == -1
     assert sector_for(1.0, 1.0, None, 10.0) == -1
     assert sector_for(1.0, 1.0, 8, None) == -1
+
+
+def test_settings_to_map_survives_none():
+    # None вместо настроек — пустая карта для QML, а не TypeError из asdict
+    from govorilka.qt.backend import settings_to_map
+
+    assert settings_to_map(None) == {}

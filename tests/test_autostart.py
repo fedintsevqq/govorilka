@@ -137,3 +137,10 @@ def test_exec_line_escapes_newline_inside_argument():
     # перевод строки в аргументе рвал файл .desktop на две строки: вторая могла стать своей директивой
     line = autostart._linux_exec_line(["govorilka", "первая\nExec=чужая программа"])
     assert "\n" not in line and "\\n" in line
+
+
+def test_autostart_helpers_survive_garbage():
+    # None вместо пути/команды — «не из образа» и пустой plist, а не TypeError
+    assert autostart.unstable_location(None) is False
+    assert autostart.unstable_location(123) is False
+    assert autostart.launch_agent_plist(None) == autostart.launch_agent_plist([])

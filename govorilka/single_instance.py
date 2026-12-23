@@ -89,6 +89,10 @@ def acquire(
     """Замок, если мы первый экземпляр. None — уже запущена другая копия (ей отправлено «покажись»)."""
     folder = folder or DATA_DIR
     try:
+        folder = Path(folder)  # путь строкой от вызывающего — нормализуем, а не падаем на mkdir
+    except (TypeError, ValueError):
+        folder = DATA_DIR
+    try:
         folder.mkdir(parents=True, exist_ok=True)
         handle = open(folder / LOCK_NAME, "a+b")  # noqa: SIM115 — держим открытым, пока живёт программа
     except OSError:

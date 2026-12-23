@@ -40,6 +40,8 @@ def launch_command() -> list[str]:
 def unstable_location(executable: str) -> bool:
     """Приложение запущено прямо из образа диска или из временной копии macOS (App Translocation): после
     перезагрузки этого пути не будет, и автозапуск сломался бы молча."""
+    if not isinstance(executable, str):
+        return False
     return "/AppTranslocation/" in executable or executable.startswith("/Volumes/")
 
 
@@ -72,6 +74,7 @@ def _linux_exec_line(command: list[str]) -> str:
 
 
 def launch_agent_plist(command: list[str]) -> bytes:
+    command = [part for part in (command or []) if isinstance(part, str)]
     return plistlib.dumps(
         {
             "Label": LAUNCH_AGENT_ID,

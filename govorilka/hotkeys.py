@@ -84,10 +84,14 @@ def parse_chord(text: str) -> Chord:
 
 
 def chord_to_string(chord: Chord) -> str:
+    if not isinstance(chord, Chord):
+        return ""
     return "+".join([*(m for m in MODIFIERS if m in chord.mods), *([chord.key] if chord.key else [])])
 
 
 def format_chord(chord: Chord, mac: bool = IS_MAC) -> str:
+    if not isinstance(chord, Chord):
+        return ""
     names = (
         {"ctrl": "Control", "alt": "Option", "shift": "Shift", "cmd": "Command"}
         if mac
@@ -159,6 +163,8 @@ class HotkeyDetector:
 
 def chord_held(chord: Chord, snap: KeySnapshot) -> bool:
     """Комбинация всё ещё зажата целиком (лишние модификаторы не мешают)."""
+    if not isinstance(chord, Chord) or not isinstance(snap, KeySnapshot):
+        return False
     return chord.mods <= snap.mods and (chord.key is None or chord.key in snap.keys)
 
 
@@ -308,6 +314,8 @@ def request_input_monitoring() -> None:
 
 def format_snapshot(snap: KeySnapshot, mac: bool = IS_MAC) -> str:
     """Что сейчас нажато, словами: для живой подсказки в настройках."""
+    if not isinstance(snap, KeySnapshot):
+        return "ничего"  # снимка нет — как пустой (клавиатура недоступна), а не AttributeError
     if not snap.mods and not snap.keys:
         return "ничего"
     names = (

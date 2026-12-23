@@ -208,3 +208,12 @@ def test_known_name_survives_non_string():
     # None/число вместо слова — не имя, а не AttributeError на lower
     assert known_name(None) is None
     assert known_name(123) is None
+
+
+def test_lexicon_survives_non_string_input():
+    from govorilka import lexicon
+
+    # None/число вместо слова или текста — как раньше у соседних модулей: тихо, без падений
+    assert lexicon.distance_one(None, "а") is False
+    assert lexicon.distance_one("а", 1) is False
+    assert lexicon.correct(None, ["Анна"]) == ""

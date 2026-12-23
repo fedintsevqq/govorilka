@@ -29,6 +29,8 @@ def _stem(word: str) -> str:
 
 def distance_one(left: str, right: str) -> bool:
     """Различаются одной правкой: заменой, вставкой или удалением буквы."""
+    if not isinstance(left, str) or not isinstance(right, str):
+        return False
     if left == right or abs(len(left) - len(right)) > 1:
         return False
     if len(left) == len(right):
@@ -83,6 +85,8 @@ def _fix_word(match: re.Match[str], forms: dict[str, str]) -> str:
 
 def correct(text: str, names: Iterable[str]) -> str:
     """Поправляет слова с повреждённой основой имени. Остальной текст остаётся как есть."""
+    if not isinstance(text, str):
+        return ""
     forms = known_forms(names)
     if not forms:
         return text

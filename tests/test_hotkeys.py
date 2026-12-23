@@ -388,3 +388,20 @@ def test_keep_awake_failure_is_not_fatal(monkeypatch):
     monkeypatch.setattr(objc_bridge, "runtime", no_macos)
     hotkeys.keep_awake()  # не получилось — молча сдаёмся, наблюдатель работает как раньше
     assert hotkeys._activity is None
+
+
+def test_chord_helpers_survive_none():
+    # None вместо комбинации/снимка — пустая строка или «не зажата», а не AttributeError на mods
+    assert hotkeys.chord_to_string(None) == ""
+    assert hotkeys.format_chord(None) == ""
+    assert hotkeys.format_snapshot(None) == "ничего"
+    snap = hotkeys.KeySnapshot(mods=frozenset({"ctrl"}), keys=frozenset({"a"}))
+    assert hotkeys.chord_held(None, snap) is False
+    assert hotkeys.chord_held(hotkeys.parse_chord("ctrl+a"), None) is False
+
+
+def test_acquire_accepts_string_folder(tmp_path):
+    # папка строкой от вызывающего — замок всё равно встаёт, а не AttributeError на mkdir
+    lock = single_instance.acquire(lambda: None, folder=str(tmp_path / "sub"))
+    assert lock is not None
+    lock.close()
