@@ -101,3 +101,16 @@ def test_unfinished_phrase_of_a_named_speaker_shows_the_name():
     partial = TextEvent("system", "Собеседник 1", "partial", "давайте", 3, 4)
     rows = build_rows([], [partial], SpeakerColors(), {"Собеседник 1": "Аня"}.get)
     assert rows[0].speaker == "Аня" and rows[0].voice_id == "Собеседник 1"
+
+
+def test_features_render_and_platform_survive_garbage():
+    # возможность мусором: пустой словарь/список, а не AttributeError/TypeError всего окна новинок
+    from govorilka import features
+
+    empty = {"key": "", "since": "", "icon": "", "title": "", "body": ""}
+    assert features.render(None, "h", "d", True) == empty
+    assert features.render("мусор", "h", "d", True) == empty
+    assert features.for_platform(None, True) == []
+    assert features.for_platform(123, True) == []
+    assert features.for_platform([object()], True) == []
+    assert features.new_since(None)  # версия не числом — все возможности, без падения

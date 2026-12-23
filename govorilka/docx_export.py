@@ -75,6 +75,10 @@ def _document(markdown: str) -> str:
 
 def write(path: Path, markdown: str) -> None:
     """Пишет .docx через временный файл: читатель не увидит половину документа."""
+    try:
+        path = Path(path)  # путь строкой от вызывающего — нормализуем
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Не указан файл для сохранения документа") from exc
     if not isinstance(markdown, str):  # не текст — пустой документ, а не AttributeError
         markdown = ""
     markdown = markdown.encode("utf-8", "replace").decode("utf-8")  # lone surrogate из JSON провайдера ронял сборку XML

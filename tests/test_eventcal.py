@@ -151,3 +151,16 @@ def test_store_survives_garbage_upsert_and_delete(tmp_path):
     event = parse_fields({"title": "Планёрка", "date": "21.12.2026", "startTime": "15:00", "endTime": "16:00"})
     store.upsert(event)
     assert [e.uid for e in store.events()] == [event.uid]
+
+
+def test_calendar_store_accepts_string_path_and_rejects_garbage(tmp_path):
+    # путь строкой от вызывающего — нормальный случай; совсем мусор — русская ValueError при создании
+    store = CalendarStore(str(tmp_path / "cal.json"))
+    assert store.events() == []
+    event = parse_fields({"title": "Планёрка", "date": "21.12.2026", "startTime": "15:00", "endTime": "16:00"})
+    store.upsert(event)
+    assert [e.uid for e in CalendarStore(str(tmp_path / "cal.json")).events()] == [event.uid]
+    with pytest.raises(ValueError, match="Не указан файл календаря"):
+        CalendarStore(None)
+    with pytest.raises(ValueError, match="Не указан файл календаря"):
+        CalendarStore(123)

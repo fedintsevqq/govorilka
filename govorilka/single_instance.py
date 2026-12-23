@@ -161,6 +161,8 @@ LEGACY_PORT = 47653
 
 
 def legacy_instance_suspected(port: int = LEGACY_PORT) -> bool:
+    if isinstance(port, bool) or not isinstance(port, int) or not 0 <= port <= 65535:
+        return False  # порт мусором/вне диапазона: старого экземпляра нет, а не TypeError/OverflowError из bind
     probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
         probe.bind(("127.0.0.1", port))

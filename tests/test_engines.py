@@ -72,3 +72,9 @@ def test_unexpected_error_is_explained(fakes):
     message = str(caught.value)
     assert "интернет" in message and "свободное место" in message
     assert "disk full" not in message  # сырой английский текст — только в журнал
+
+
+def test_load_engines_survives_garbage_previous(fakes):
+    # «предыдущие движки» мусором: загрузка честно упала русской RecognizerError, а не AttributeError на recognizer
+    with pytest.raises(RecognizerError):
+        engines.load_engines("m", lambda _s: None, previous=object())

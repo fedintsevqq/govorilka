@@ -223,3 +223,20 @@ def test_restore_ignores_broken_snapshots():
     state = Transcript(datetime(2026, 12, 19), "x").full_state()
     tr.restore(state)
     assert len(tr.utterances) == 0
+
+
+def test_docx_write_survives_garbage_path(tmp_path):
+    # путь строкой от вызывающего — нормальный случай; совсем мусор — русская ValueError, а не AttributeError
+    from pathlib import Path
+
+    import pytest
+
+    from govorilka import docx_export
+
+    target = str(tmp_path / "d.docx")
+    docx_export.write(target, "# Итоги")
+    assert Path(target).exists()
+    with pytest.raises(ValueError, match="Не указан файл"):
+        docx_export.write(None, "текст")
+    with pytest.raises(ValueError, match="Не указан файл"):
+        docx_export.write(123, "текст")

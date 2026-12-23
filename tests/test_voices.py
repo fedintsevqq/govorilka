@@ -682,3 +682,16 @@ def test_phrase_processor_ignores_broken_events():
     proc = PhraseProcessor("system", "Гость", object(), lambda e: None)
     proc.handle(None)
     proc.handle(object())
+
+
+def test_phrase_processor_ignores_events_with_broken_fields():
+    # у фразы битый звук/время: пропускаем, а не падаем на len()/сложении посреди записи
+    import numpy as np
+
+    from govorilka.pipeline import PhraseProcessor
+    from govorilka.segmenter import SegmentEvent
+
+    proc = PhraseProcessor("system", "Гость", object(), lambda e: None)
+    proc.handle(SegmentEvent("discard", None, 0.0))
+    proc.handle(SegmentEvent("final", 123, 0.0))
+    proc.handle(SegmentEvent("final", np.zeros(0, np.float32), "x"))

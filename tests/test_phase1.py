@@ -218,3 +218,13 @@ def test_acquire_survives_folder_being_a_file(tmp_path):
     lock = single_instance.acquire(lambda: None, folder=blocker, notify_existing=False)
     assert lock is not None  # без замка не остаёмся: берём временную папку
     lock.close()
+
+
+def test_legacy_instance_suspected_survives_garbage_port():
+    # порт мусором или вне диапазона: «старого экземпляра нет», а не TypeError/OverflowError из bind
+    from govorilka import single_instance
+
+    assert single_instance.legacy_instance_suspected(None) is False
+    assert single_instance.legacy_instance_suspected("x") is False
+    assert single_instance.legacy_instance_suspected(99999) is False
+    assert single_instance.legacy_instance_suspected(-1) is False

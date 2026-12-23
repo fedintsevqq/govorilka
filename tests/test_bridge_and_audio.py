@@ -226,3 +226,19 @@ def test_audio_base_survives_garbage_inputs():
     assert resample_mono(None, 16000).size == 0
     with pytest.raises(AudioError):
         resample_mono(np.zeros(160, dtype=np.float32), None)
+
+
+def test_stream_resampler_survives_garbage_rate_and_chunk():
+    # частота не числом — русская AudioError (как для нуля), а не TypeError; битый кусок — пустой результат
+    from govorilka.audio_base import AudioError, StreamResampler
+
+    with pytest.raises(AudioError):
+        StreamResampler(None)
+    with pytest.raises(AudioError):
+        StreamResampler("мусор")
+    assert StreamResampler("16000").rate == 16000  # частота строкой-числом: приводим, а не падаем
+    with pytest.raises(AudioError):
+        StreamResampler(True)
+    resampler = StreamResampler(16000)
+    assert resampler.process("строка").size == 0
+    assert resampler.process(None).size == 0

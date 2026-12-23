@@ -76,6 +76,12 @@ class StreamResampler:
     def __init__(self, rate: int) -> None:
         import soxr
 
+        if isinstance(rate, bool):
+            raise AudioError(f"Устройство звука сообщило непонятную частоту дискретизации: {rate}")
+        try:
+            rate = int(rate)
+        except (TypeError, ValueError):
+            raise AudioError(f"Устройство звука сообщило непонятную частоту дискретизации: {rate}") from None
         if rate <= 0:
             raise AudioError(f"Устройство звука сообщило непонятную частоту дискретизации: {rate}")
         self.rate = rate
@@ -84,7 +90,10 @@ class StreamResampler:
     def process(self, mono: np.ndarray) -> np.ndarray:
         if mono is None:
             return np.zeros(0, dtype=np.float32)
-        samples = np.asarray(mono, dtype=np.float32).reshape(-1)
+        try:
+            samples = np.asarray(mono, dtype=np.float32).reshape(-1)
+        except (TypeError, ValueError):
+            return np.zeros(0, dtype=np.float32)  # кусок не массивом — пустой, как и None выше
         if self._stream is None:
             return samples
         return np.asarray(self._stream.resample_chunk(samples), dtype=np.float32)

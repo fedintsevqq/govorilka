@@ -25,8 +25,9 @@ LOADING = "Загружаю модели в память…"
 
 def load_engines(model_name: str, on_status: models.StatusCallback, previous: Engines | None = None) -> Engines:
     """Грузит то, чего ещё нет. При смене модели распознавания детектор и голоса не перегружаются."""
-    if previous and previous.recognizer.model_name == model_name:
-        return previous
+    previous_name = getattr(getattr(previous, "recognizer", None), "model_name", None)
+    if previous_name is not None and previous_name == model_name:
+        return previous  # прежний recognizer той же модели — не перегружаем (мусорный previous имя не даст)
     on_status(LOADING)
     try:
         vad = previous.vad if previous else SileroModel(on_status)

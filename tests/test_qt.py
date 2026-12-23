@@ -2347,3 +2347,20 @@ def test_map_to_settings_without_current_uses_defaults():
     result = map_to_settings(None, {"transcripts_dir": "/tmp/x", "split_speakers": True})
     assert result.transcripts_dir == "/tmp/x"
     assert result.split_speakers is True
+
+
+def test_build_rows_and_common_prefix_survive_garbage():
+    # списки/цвета/имена мусором: пустой результат, а не TypeError всего окна расшифровки
+    from govorilka.pipeline import TextEvent
+    from govorilka.qt.models import common_prefix
+
+    assert build_rows(None, None, SpeakerColors()) == []
+    assert build_rows([object()], [], SpeakerColors()) == []
+    assert build_rows([], None, SpeakerColors()) == []
+    assert build_rows([], [object()], SpeakerColors()) == []
+    assert build_rows([], [], None) == []
+    partial = TextEvent("system", "Гость", "partial", "привет", 0, 1)
+    assert len(build_rows([], [partial], SpeakerColors(), names=123)) == 1
+    assert common_prefix(None, []) == 0
+    assert common_prefix([], None) == 0
+    assert common_prefix(5, []) == 0

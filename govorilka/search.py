@@ -180,10 +180,21 @@ def search(folder: Path | str, query: str, limit: int = MAX_RESULTS, speaker: st
     wanted, phrases, _excluded, _excluded_phrases = _parse_query(query)
     if not wanted and not phrases:
         return []
-    root = Path(folder) if folder else None
+    try:
+        root = Path(folder) if folder else None
+    except (TypeError, ValueError):
+        return []  # папку мусором в путь не собрать: ничего не найдено, поиск продолжается
     if root is None or not root.is_dir():
         return []
-    speaker = speaker.strip().lower()
+    speaker = speaker.strip().lower() if isinstance(speaker, str) else ""
+    try:
+        days = int(days)
+    except (TypeError, ValueError):
+        days = 0  # фильтр по дням мусором — без фильтра, а не TypeError из timedelta
+    try:
+        limit = int(limit)
+    except (TypeError, ValueError):
+        limit = MAX_RESULTS  # лимит мусором — обычный максимум, а не TypeError на вычитании
     if days == 1:
         # «сегодня» — календарный день: вчерашний вечерний созвон в 1 утра уже не сегодня
         deadline = (now or datetime.now()).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -226,7 +237,7 @@ def _speaker_hit(wanted: str, speaker: str) -> bool:
 def _parse_when(when: str) -> datetime | None:
     try:
         return datetime.strptime(when, "%d.%m.%Y %H:%M")
-    except ValueError:
+    except (TypeError, ValueError):
         return None
 
 
@@ -239,10 +250,16 @@ def relevant_lines(query: str, lines: list[str], limit: int = 8) -> list[str]:
     if not isinstance(query, str):
         return []
     wanted = words(query)
+    try:
+        limit = int(limit)
+    except (TypeError, ValueError):
+        limit = 8  # лимит мусором — обычный, а не TypeError на сравнении
     if not wanted or limit <= 0:
         return []
     if isinstance(lines, str):
         lines = [lines]
+    elif not isinstance(lines, (list, tuple)):
+        lines = []  # строки мусором (число/None): важных реплик нет, а не TypeError на переборе
     scored: list[tuple[int, int, str]] = []
     for index, line in enumerate(lines or []):
         if not isinstance(line, str):

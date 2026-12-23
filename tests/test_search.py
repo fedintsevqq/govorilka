@@ -227,3 +227,28 @@ def test_relevant_lines_survives_garbage():
     assert relevant_lines(None, ["текст"]) == []
     assert relevant_lines("текст", None) == []
     assert relevant_lines("текст", [None, "текст про дело"]) == ["текст про дело"]
+
+
+def test_search_entry_survives_garbage_inputs(tmp_path):
+    # папка числом, спикер None, дни/лимит строками: поиск продолжается, а не TypeError посреди окна поиска
+    from datetime import datetime
+
+    (tmp_path / "2026-12-18_12-00.md").write_text(
+        "# Созвон\nДата: 18.12.2026 12:00\n**[0:05] Аня:** привет мир\n", encoding="utf-8")
+    now = datetime(2026, 12, 19, 12, 0)
+    assert search(123, "привет", now=now) == []
+    assert len(search(tmp_path, "привет", speaker=None, now=now)) == 1
+    assert len(search(tmp_path, "привет", days="7", now=now)) == 1
+    assert len(search(tmp_path, "привет", limit=None, now=now)) == 1
+    assert len(search(tmp_path, "привет", limit="5", now=now)) == 1
+
+
+def test_relevant_lines_and_parse_when_survive_garbage():
+    # лимит мусором — умолчание; строки числом — пропуск; дата None — None, а не TypeError из strptime
+    from govorilka.search import _parse_when
+
+    assert relevant_lines("привет", ["привет мир"], limit=None)
+    assert relevant_lines("привет", ["привет мир"], limit="8")
+    assert relevant_lines("привет", 123) == []
+    assert _parse_when(None) is None
+    assert _parse_when(123) is None

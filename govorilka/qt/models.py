@@ -79,9 +79,17 @@ def build_rows(
     names: Callable[[str], str] = lambda voice: voice,
 ) -> list[Row]:
     """names — как показывать ярлык голоса недосказанной фразы (имя, если человека уже подписали)."""
+    if not isinstance(utterances, (list, tuple)):
+        utterances = []  # реплики мусором: строк нет, а не TypeError всего окна
+    if not isinstance(partials, (list, tuple)):
+        partials = []
+    if not isinstance(colors, SpeakerColors):
+        colors = SpeakerColors()  # цвета мусором: свежие, а не AttributeError на index
     rows: list[Row] = []
     previous_speaker: str | None = None
     for u in utterances:
+        if not isinstance(u, Utterance):
+            continue  # реплика не от транскрипта: пропускаем строку, а не падаем на source
         if u.source == SOURCE_MARK:
             rows.append(Row("mark", format_offset(u.start), "", u.text, 0, True, u))
             previous_speaker = None
@@ -94,6 +102,7 @@ def build_rows(
             rows.append(Row("speech", format_offset(u.start), u.speaker, u.text, colors.index(voice, u.source), first, u, voice,
                             _mark_dicts(u.marks)))
             previous_speaker = voice
+    partials = [e for e in partials if isinstance(e, TextEvent)]  # черновики не от конвейера пропускаем целиком
     for event in sorted(partials, key=lambda e: e.start):
         if not event.text:
             continue
@@ -101,7 +110,7 @@ def build_rows(
             Row(
                 "partial",
                 format_offset(event.start),
-                names(event.speaker),
+                names(event.speaker) if callable(names) else event.speaker,
                 event.text,
                 colors.index(event.speaker, event.source),
                 True,
@@ -114,6 +123,8 @@ def build_rows(
 
 def common_prefix(old: list[Row], new: list[Row]) -> int:
     """Сколько первых строк совпадает целиком (та же реплика, та же группа, тот же цвет)."""
+    if not isinstance(old, (list, tuple)) or not isinstance(new, (list, tuple)):
+        return 0  # списки мусором: общего начала нет, а не TypeError на переборе
     count = 0
     for a, b in zip(old, new, strict=False):  # короткий список и задаёт конец общего начала
         if a != b:  # строки неизменяемые: равенство учитывает и реплику, и группу, и цвет

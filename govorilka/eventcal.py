@@ -89,7 +89,10 @@ class CalendarStore:
     """Файл встреч: читается один раз, пишется целиком и атомарно — полфайла не бывает."""
 
     def __init__(self, path: Path) -> None:
-        self._path = path
+        try:
+            self._path = Path(path)  # путь строкой от вызывающего — нормализуем
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Не указан файл календаря") from exc
         self._lock = threading.Lock()
         self._events: list[CalEvent] | None = None
 

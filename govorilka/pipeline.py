@@ -70,7 +70,10 @@ class PhraseProcessor:
     def handle(self, event: SegmentEvent) -> None:
         if not isinstance(event, SegmentEvent):
             return  # событие не от сегментера: одна битая фраза не должна ронять запись
-        end = event.start + len(event.audio) / SAMPLE_RATE
+        try:
+            end = event.start + len(event.audio) / SAMPLE_RATE
+        except TypeError:
+            return  # у фразы битый звук/время: такую сегментер не присылает
         if event.kind == "discard":
             self._emit("discard", self.speaker, "", event.start, end)
             return

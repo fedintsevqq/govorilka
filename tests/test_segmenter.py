@@ -76,3 +76,12 @@ def test_feed_survives_garbage_inputs():
     assert isinstance(seg.feed([0.0] * 1600, 0.0), list)
     assert isinstance(seg.feed(np.zeros(1600, dtype=np.float32), None), list)
     assert isinstance(seg.feed(np.zeros((10, 10), dtype=np.float32), "x"), list)
+
+
+def test_feed_survives_garbage_samples():
+    # звук не массивом (строка/словарь): пустой кусок, а не ValueError/TypeError из преобразования в float32
+    segmenter = Segmenter()
+    assert segmenter.feed("мусор", 0.0) == []
+    assert segmenter.feed({"a": 1}, 0.0) == []
+    assert segmenter.feed(None, None) == []
+    assert segmenter.feed(np.zeros(480, dtype=np.float32), "x") == []

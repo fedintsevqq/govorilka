@@ -164,20 +164,30 @@ def new_since(previous: str) -> list[Feature]:
     return [f for f in FEATURES if _tuple(f.since) > base]
 
 
+def _feature_text(feature: object, name: str) -> str:
+    """Текстовое поле возможности. Не строка (у строки-метода title!) — пусто, а не метод-объект в словарь окна."""
+    value = getattr(feature, name, "")
+    return value if isinstance(value, str) else ""
+
+
 def render(feature: Feature, hotkey: str, dictation: str, mac: bool) -> dict[str, object]:
     """Возможность для окна: подставлены комбинации клавиш и слова под систему."""
     class _Keep(dict):  # незнакомый {плейсхолдер} в тексте — как есть, а не KeyError всего окна
         def __missing__(self, key: str) -> str:
             return "{" + key + "}"
 
-    text = feature.body.format_map(_Keep(
+    body = _feature_text(feature, "body")  # возможность не Feature: пустые поля, а не AttributeError
+    text = body.format_map(_Keep(
         hotkey=hotkey,
         dictation=dictation,
         copy="⌘C" if mac else "Ctrl+C",
         tray="строке меню" if mac else "трее",
     ))
-    return {"key": feature.key, "since": feature.since, "icon": feature.icon, "title": feature.title, "body": text}
+    return {"key": _feature_text(feature, "key"), "since": _feature_text(feature, "since"),
+            "icon": _feature_text(feature, "icon"), "title": _feature_text(feature, "title"), "body": text}
 
 
 def for_platform(items: list[Feature], mac: bool) -> list[Feature]:
-    return [f for f in items if not (f.mac_only and not mac) and not (f.windows_only and mac)]
+    if not isinstance(items, (list, tuple)):
+        return []  # список возможностей мусором: пустой список, а не TypeError всего окна
+    return [f for f in items if isinstance(f, Feature) and not (f.mac_only and not mac) and not (f.windows_only and mac)]
