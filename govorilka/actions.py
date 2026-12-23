@@ -190,6 +190,8 @@ def extract(summary: str) -> list[ActionItem]:
 
 def toggle(summary: str, index: int) -> str:
     """Переключает отметку «сделано» пункта index и возвращает новый Markdown."""
+    if not isinstance(summary, str) or isinstance(index, bool) or not isinstance(index, int):
+        return summary  # текст/индекс мусором: без изменений, а не TypeError на сравнении с границами
     items = extract(summary)
     if not 0 <= index < len(items):
         return summary
@@ -209,6 +211,8 @@ def toggle(summary: str, index: int) -> str:
 
 def toggle_inplace(summary: str, items: list[ActionItem], index: int) -> list[ActionItem]:
     """Новый список пунктов после переключения отметки (список — т.к. done в самих пунктах устаревает)."""
+    if not isinstance(items, list):
+        return []  # пунктов нет: новый список пуст, а не TypeError на len
     updated = toggle(summary, index)
     fresh = extract(updated)
     # сохраняем порядок и число: если парсер что-то не разобрал после правки, возвращаем прежний список

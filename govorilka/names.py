@@ -115,9 +115,13 @@ def assign_participants(utterances: Iterable[Utterance], sources: set[str], take
     голоса берут имена по порядку, а одиночный «Собеседник» без разделения получает имя, только
     когда участник один — иначе непонятно, кто из них это.
     """
+    taken = taken if isinstance(taken, dict) else {}
+    sources = sources if isinstance(sources, (set, frozenset, list, tuple)) else set()
     used = set(taken.values())
     free: list[str] = []
-    for raw in participants:
+    for raw in participants if isinstance(participants, (list, tuple, set, frozenset)) else ():
+        if not isinstance(raw, str):
+            continue  # участник не строкой (битый файл настроек): пропускаем, а не падаем на strip
         name = raw.strip()
         # одно имя — одному человеку: дубли в списке участников не должны подписать два голоса одинаково
         if name and name not in used and name not in free:
@@ -125,8 +129,8 @@ def assign_participants(utterances: Iterable[Utterance], sources: set[str], take
     if not free:
         return {}
     order: list[str] = []
-    for u in utterances:
-        if not u.text or u.source not in sources:
+    for u in utterances if isinstance(utterances, (list, tuple)) else ():
+        if not isinstance(u, Utterance) or not isinstance(u.text, str) or not u.text or u.source not in sources:
             continue
         voice = u.voice_id or u.speaker
         if voice and voice not in taken and voice not in order:
@@ -141,7 +145,10 @@ def assign_participants(utterances: Iterable[Utterance], sources: set[str], take
 
 def suggest_names(utterances: Iterable[Utterance], sources: set[str], taken: dict[str, str]) -> dict[str, str]:
     """Ярлык голоса -> имя, которое прозвучало в разговоре. taken — уже подписанные (их не трогаем, их имена не раздаём)."""
-    items = [u for u in utterances if u.text]
+    sources = sources if isinstance(sources, (set, frozenset, list, tuple)) else set()
+    taken = taken if isinstance(taken, dict) else {}
+    items = ([u for u in utterances if isinstance(u, Utterance) and isinstance(u.text, str) and u.text]
+             if isinstance(utterances, (list, tuple)) else [])
     votes: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     for i, u in enumerate(items):
         voice = u.voice_id or u.speaker

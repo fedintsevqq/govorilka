@@ -217,3 +217,16 @@ def test_lexicon_survives_non_string_input():
     assert lexicon.distance_one(None, "а") is False
     assert lexicon.distance_one("а", 1) is False
     assert lexicon.correct(None, ["Анна"]) == ""
+
+
+def test_assign_and_suggest_survive_garbage_inputs():
+    # участники/голоса мусором: пустой результат, а не AttributeError посреди подписи реплик
+    from govorilka import names
+
+    assert names.assign_participants([], set(), None, []) == {}
+    assert names.assign_participants(None, None, None, None) == {}
+    assert names.assign_participants([], set(), {}, None) == {}
+    assert names.assign_participants([], set(), {}, [123, "Аня"]) == {}
+    assert names.assign_participants([object()], set(), {}, ["Аня"]) == {}
+    assert names.suggest_names(None, None, None) == {}
+    assert names.suggest_names([object()], None, None) == {}

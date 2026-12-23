@@ -161,3 +161,12 @@ def test_settings_properties_survive_bad_field_types():
     assert Settings(participants=None).participant_names == ()
     assert Settings(participants=123).participant_names == ()
     assert Settings(claude_workdir=123).claude_path == Settings(claude_workdir=123).transcripts_path
+
+
+def test_is_echo_survives_garbage_utterance():
+    # реплика не от транскрипта: не эхо, а не AttributeError на text
+    from govorilka import echo
+
+    assert echo.is_echo(None, []) is False
+    assert echo.is_echo(None, None) is False
+    assert echo.is_echo("строка", []) is False

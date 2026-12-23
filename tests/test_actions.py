@@ -218,3 +218,13 @@ def test_ownerless_item_with_dash_due_is_not_lost():
     # и круговой путь через to_markdown (без владельца) не должен терять пункт
     (back,) = actions.extract(actions.to_markdown([item]))
     assert back.text == "Позвонить" and back.due == "до пятницы"
+
+
+def test_toggle_survives_garbage_inputs():
+    # индекс/текст мусором: текст без изменений, а не TypeError посреди итогов
+    from govorilka import actions
+
+    assert actions.toggle("текст [ ] задача", None) == "текст [ ] задача"
+    assert actions.toggle("текст [ ] задача", "0") == "текст [ ] задача"
+    assert actions.toggle(None, 0) is None
+    assert actions.toggle_inplace("текст [ ] задача", None, 0) == []

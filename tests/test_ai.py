@@ -444,3 +444,14 @@ def test_probe_and_reachable_survive_non_string_url():
     assert ai.probe_country(123) is None
     assert ai.reachable(None) is False
     assert ai.reachable(123) is False
+
+
+def test_autopaste_matches_and_start_survive_garbage_target():
+    # цель вставки мусором: не совпало/не стартовало, а не TypeError на нехешируемом типе в словаре заголовков
+    from govorilka.qt.autopaste import matches, start
+
+    assert matches("Заголовок окна", []) is False
+    assert matches("Заголовок окна", 123) is False
+    start([])
+    start(None)
+    start(123)  # без падения: ждать нечего

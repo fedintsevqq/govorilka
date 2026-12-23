@@ -27,6 +27,8 @@ def _overlaps(a: Utterance, b: Utterance) -> bool:
 
 
 def is_echo(mic: Utterance, others: Iterable[Utterance]) -> bool:
+    if not isinstance(mic, Utterance):
+        return False  # реплика не от транскрипта: эхом назвать нечего, а не AttributeError на text
     if not isinstance(mic.text, str):  # реплика без текста эхом быть не может
         return False
     mic_words = words(mic.text)

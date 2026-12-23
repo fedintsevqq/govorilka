@@ -138,3 +138,12 @@ def test_models_helpers_survive_garbage():
     assert models.folder_bytes(None) == 0
     assert models.local_dir(None) == models.local_dir("")
     assert all(kind != "asr" for kind, _, _ in models.missing(None))  # без имени не предлагаем качать asr
+
+
+def test_format_progress_survives_garbage_inputs():
+    # общий объём мусором — «просто мегабайты», а не TypeError на делении в статусе загрузки
+    from govorilka.models import format_progress
+
+    assert format_progress("модель", "x", "y").startswith("Скачиваю модель: 0 МБ")
+    assert format_progress(None, None, None).startswith("Скачиваю None: 0 МБ")
+    assert "из" not in format_progress("модель", 5, "мусор")

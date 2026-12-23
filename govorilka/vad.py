@@ -27,6 +27,16 @@ class EnergyDetector:
     frame_size = 480  # 30 мс
 
     def __init__(self, factor: float = 3.0, min_threshold: float = 0.004, adapt: float = 0.05) -> None:
+        try:
+            factor, min_threshold, adapt = float(factor), float(min_threshold), float(adapt)
+        except (TypeError, ValueError):
+            factor, min_threshold, adapt = 3.0, 0.004, 0.05  # пороги мусором — умолчания, а не падение на делении
+        if not np.isfinite(factor) or factor <= 0:
+            factor = 3.0
+        if not np.isfinite(min_threshold) or min_threshold < 0:
+            min_threshold = 0.004
+        if not np.isfinite(adapt) or adapt < 0:
+            adapt = 0.05
         self._factor = factor
         self._min = min_threshold
         self._adapt = adapt

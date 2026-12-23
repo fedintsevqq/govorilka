@@ -429,3 +429,14 @@ def test_energy_detector_survives_garbage_frames():
     detector = EnergyDetector()
     assert detector.is_speech(None) is False
     assert detector.is_speech([0.0] * 480) is False
+
+
+def test_energy_detector_survives_garbage_params():
+    # пороги мусором: умолчания, а не ZeroDivision/TypeError в конструкторе детектора речи
+    import numpy as np
+
+    from govorilka.vad import EnergyDetector
+
+    for kwargs in ({"factor": 0}, {"factor": None}, {"min_threshold": "x"}, {"adapt": None}):
+        detector = EnergyDetector(**kwargs)
+        assert detector.is_speech(np.zeros(480, dtype=np.float32)) is False

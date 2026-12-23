@@ -240,3 +240,17 @@ def test_docx_write_survives_garbage_path(tmp_path):
         docx_export.write(None, "текст")
     with pytest.raises(ValueError, match="Не указан файл"):
         docx_export.write(123, "текст")
+
+
+def test_apply_refined_and_remove_survive_garbage():
+    # снимок мусором целиком: транскрипт не падает, а честно пустеет; remove мусором — no-op
+    tr = Transcript(datetime(2026, 12, 19), "тест")
+    tr.add(Utterance("A", 0, "текст", 2, "system"))
+    tr.apply_refined(None, None, None, None)
+    assert len(tr.utterances) == 0
+    tr.add(Utterance("A", 0, "текст", 2, "system"))
+    tr.remove(None)
+    tr.remove(123)
+    assert len(tr.utterances) == 1
+    tr.remove([])
+    assert len(tr.utterances) == 1

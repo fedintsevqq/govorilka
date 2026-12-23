@@ -714,3 +714,20 @@ def test_refine_survives_garbage_inputs():
     assert refine.refine_transcript(tr, 123, {}) == refine.RefineResult(0, 0, [])
     assert refine.refine_transcript(tr, {"system": None}, None) == refine.RefineResult(0, 0, [])
     assert refine.refine_transcript(None, {}, {}) == refine.RefineResult(0, 0, [])
+
+
+def test_voice_book_survives_garbage_inputs(tmp_path):
+    # путь строкой — нормальный случай; совсем мусор — русская ошибка при создании, а не AttributeError в карантине
+    import numpy as np
+
+    from govorilka.voices import VoiceBook
+
+    book = VoiceBook(str(tmp_path / "voices.json"))
+    vector = np.zeros(4, dtype=np.float32)
+    vector[0] = 1.0
+    assert book.remember("Аня", vector) is True
+    assert book.forget(123) == 0
+    assert book.match(None) is None
+    assert book.rank(None) == []
+    with pytest.raises(ValueError, match="Не указан файл памяти голосов"):
+        VoiceBook(None)

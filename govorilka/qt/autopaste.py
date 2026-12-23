@@ -56,8 +56,8 @@ def supported() -> bool:
 
 
 def matches(title: str, target: str) -> bool:
-    if not isinstance(title, str):
-        return False
+    if not isinstance(title, str) or not isinstance(target, str):
+        return False  # заголовок/цель не строкой: не совпало, а не TypeError на нехешируемой цели
     lowered = title.lower()
     return any(marker in lowered for marker in TITLES.get(target, ()))
 
@@ -292,8 +292,8 @@ def paste_when_ready(
 
 def start(target: str, on_no_permission: Callable[[], None] = lambda: None) -> None:
     """Запускает ожидание в фоне. on_no_permission зовётся из фонового потока (на Mac без «Универсального доступа»)."""
-    if not supported() or target not in TITLES:
-        return
+    if not supported() or not isinstance(target, str) or target not in TITLES:
+        return  # цель не строкой: ждать нечего (нехешируемый тип ронял проверку в словаре)
 
     def run() -> None:
         try:

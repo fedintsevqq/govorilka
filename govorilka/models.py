@@ -97,6 +97,7 @@ def folder_bytes(folder: Path) -> int:
 
 def format_progress(label: str, done: int, total: int | None) -> str:
     done = int(done) if isinstance(done, (int, float)) and not isinstance(done, bool) else 0
+    total = int(total) if isinstance(total, (int, float)) and not isinstance(total, bool) and total > 0 else 0
     if total:
         pct = min(100, done * 100 // total)
         return f"Скачиваю {label}: {done // MB} из {total // MB} МБ ({pct}%)"

@@ -242,10 +242,11 @@ class Transcript:
     ) -> None:
         """Применяет результат уточнения голосов целиком и сразу: реплики, имена и отпечатки меняются под одной блокировкой."""
         with self._lock:
-            self._items = sorted(items, key=lambda u: u.start)
-            self.aliases = dict(aliases)
-            self.centroids = dict(centroids)
-            self.user_named = set(user_named)
+            clean = [u for u in items if isinstance(u, Utterance)] if isinstance(items, (list, tuple)) else []
+            self._items = sorted(clean, key=lambda u: u.start)
+            self.aliases = dict(aliases) if isinstance(aliases, dict) else {}
+            self.centroids = dict(centroids) if isinstance(centroids, dict) else {}
+            self.user_named = set(user_named) if isinstance(user_named, (set, frozenset, list, tuple)) else set()
 
     def restore(self, state: tuple[list[Utterance], dict[str, str], set[str], dict[str, np.ndarray]]) -> None:
         """Возвращает транскрипт к снимку (если уточнение не удалось сохранить)."""
@@ -262,7 +263,10 @@ class Transcript:
             return list(self._items), dict(self.aliases), set(self.user_named), dict(self.centroids)
 
     def remove(self, doomed: Iterable[Utterance]) -> None:
-        doomed_ids = {id(u) for u in doomed}
+        try:
+            doomed_ids = {id(u) for u in doomed}
+        except TypeError:
+            return  # список реплик мусором: убирать нечего, а не TypeError посреди транскрипта
         with self._lock:
             self._items = [u for u in self._items if id(u) not in doomed_ids]
 

@@ -2406,3 +2406,15 @@ def test_backend_model_slots_survive_garbage_keys(backend):
     assert backend.isCustomModel(None) is False
     backend.setAssistantKey(None)  # без падения: пустой ключ — обычный случай
     backend.showFeatures(None)
+
+
+def test_backend_misc_slots_survive_garbage(backend):
+    # слоты без контракта на мусор из QML: обёртка safe_slot или ранний выход, а не исключения в окно
+    backend.protectWindow(None, True)
+    backend.toggleAction(None)
+    backend.toggleAction("мусор")
+    backend.setAssistantHidden(None)
+    backend.setAssistantHidden("да")
+    backend.copySummary()
+    backend.copyActions()
+    backend.copyAssistantAnswer()

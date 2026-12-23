@@ -33,7 +33,10 @@ class KnownVoice:
 
 class VoiceBook:
     def __init__(self, path: Path) -> None:
-        self.path = path
+        try:
+            self.path = Path(path)  # путь строкой от вызывающего — нормализуем
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Не указан файл памяти голосов") from exc
         self.voices: list[KnownVoice] = []
         self.load_error: Path | None = None  # куда отложили битый файл; None — всё прочиталось
         self._lock = threading.RLock()  # книгу трогают и окно (имена, «забыть»), и рабочий поток (уточнение)
@@ -130,6 +133,8 @@ class VoiceBook:
 
     def forget(self, name: str | None = None) -> int:
         """Забывает одного человека или всех. Возвращает, сколько голосов стёрто."""
+        if name is not None and not isinstance(name, str):
+            return 0  # имя не строкой: стирать некого, а не AttributeError на casefold
         with self._lock:
             before = len(self.voices)
             self.voices = [] if name is None else [v for v in self.voices if v.name.casefold() != name.casefold()]
