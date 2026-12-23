@@ -765,6 +765,8 @@ def test_video_recovery_at_app_start_restores_crashed_part(app, tmp_path):
 
     c.start()
     final = tmp_path / "2026-12-19_10-00.mp4"
-    assert wait_for(lambda: final.exists())
+    # восстановление идёт фоном (скан папки + проба декодирования): на загруженном раннере CI
+    # двух секунд из wait_for по умолчанию не хватает, хотя локально всё делается за миллисекунды
+    assert wait_for(lambda: final.exists(), timeout=10)
     assert not part.exists()
     assert any("Восстановил" in text for text in events.statuses)
