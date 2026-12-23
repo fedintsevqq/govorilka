@@ -487,3 +487,45 @@ def test_session_finalizes_video_when_recorder_stops_it_for_disk(tmp_path, monke
     session._start_screen()
     assert seen["kwargs"]["on_disk_low"](0) is False
     session._finish_screen()
+
+
+def test_session_warns_participants_when_screen_video_starts(tmp_path):
+    # M1 шаг 8 (FR-12/AC-12.1): старт с видео — подсказка «Предупредите участников»; без видео её нет
+    class Source:
+        def start(self, on_frame):
+            self._on_frame = on_frame
+
+        def stop(self):
+            pass
+
+    session, notices = _screen_session(tmp_path, True, Source())
+    session._start_screen()
+    assert session._recorder is not None
+    assert any("Предупредите участников" in text for text in notices)
+    session._finish_screen()
+
+    session, notices = _screen_session(tmp_path, False, Source())
+    session._start_screen()
+    assert not any("Предупредите участников" in text for text in notices)
+
+    session, notices = _screen_session(tmp_path, True, False)  # «только звук» из пикера — видео нет, подсказки нет
+    session._start_screen()
+    assert not any("Предупредите участников" in text for text in notices)
+
+
+def test_session_without_screen_permission_keeps_audio_recording(tmp_path):
+    # M1 шаг 8 (FR-11): нет разрешения — видео не стартует, уведомление по-русски про доступ, сессия жива
+    from govorilka.screenrec import ScreenError
+
+    class DeniedSource:
+        def start(self, on_frame):
+            raise ScreenError("Нет доступа к записи экрана — разрешите запись экрана в настройках системы")
+
+        def stop(self):
+            pass
+
+    session, notices = _screen_session(tmp_path, True, DeniedSource())
+    session._start_screen()  # не бросает: звук и транскрипт продолжаются без видео
+    assert session._recorder is None and session.video_info is None
+    assert any("Запись экрана не началась" in text and "разрешите" in text for text in notices)
+    session._finish_screen()  # повторная финализация без рекордера — тихий no-op

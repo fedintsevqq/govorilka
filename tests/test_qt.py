@@ -2617,3 +2617,59 @@ def test_disk_low_dialog_stops_video_when_window_hidden(backend):
     backend.answerDiskLow(True)  # человек освободил место и нажал «Продолжить»
     worker.join(timeout=2)
     assert results == [True]
+
+
+def test_screen_permission_failure_opens_permission_sheet_with_action(backend):
+    # M1 шаг 8 (FR-11/AC-10.4): отказ экрана по разрешению — PermissionSheet со службой ScreenCapture
+    # (кнопка «Открыть настройки разрешений» ведёт в панель Screen Recording); прочий отказ — без листа
+    asked = []
+    backend.permissionRequested.connect(lambda text, service, can_reset: asked.append((service, can_reset)))
+    backend._set_status("Запись экрана не началась: Нет доступа к записи экрана "
+                        "— разрешите запись экрана в настройках системы")
+    assert asked and asked[0][0] == "ScreenCapture"
+    asked.clear()
+    backend._set_status("Запись экрана не началась: экран не записался")
+    backend._set_status("Идёт запись экрана. Предупредите участников.")
+    backend._set_status("Готово")
+    assert asked == []
+
+
+def test_access_status_refreshes_itself_when_returning_to_app(backend, monkeypatch):
+    # M1 шаг 8 (AC-10.3): вернулся в приложение — refreshAccess сам перечитывает статус, кружки зеленеют
+    from govorilka import permissions
+    from govorilka.qt import backend as backend_module
+
+    state = {"screen": False}
+    monkeypatch.setattr(backend_module.sys, "platform", "darwin")
+    monkeypatch.setattr(permissions, "access_status",
+                        lambda: {"microphone": True, "input": True, "accessibility": True, **state})
+    backend._access_status = None
+    rows = {row["id"]: row for row in backend._get_access()}
+    assert rows["screen"]["state"] == "no"
+
+    fired = []
+    backend.accessChanged.connect(lambda: fired.append(True))
+    state["screen"] = True  # человек включил переключатель в Системных настройках
+    backend.refreshAccess()
+    assert fired  # уведомление на перерисовку без ручного «проверить»
+    rows = {row["id"]: row for row in backend._get_access()}
+    assert rows["screen"]["state"] == "yes"
+    assert "видео" in rows["screen"]["hint"]  # строка экрана объясняет и видео, а не только звук
+
+
+def test_first_screen_permission_click_asks_system_flow_not_settings(backend, qapp, monkeypatch):
+    # M1 шаг 8 (AC-10.2/10.4): первый щелчок по строке экрана — системный запрос CGRequestScreenCaptureAccess,
+    # панель настроек сразу не открывается; отказано раньше — наоборот, deep-link без запроса
+    from conftest import pump
+
+    from govorilka import permissions
+    from govorilka.qt import backend as backend_module
+
+    asked, opened = [], []
+    monkeypatch.setattr(backend_module.sys, "platform", "darwin")
+    monkeypatch.setattr(permissions, "request", asked.append)
+    monkeypatch.setattr(backend_module.QDesktopServices, "openUrl", staticmethod(lambda url: opened.append(url.toString())))
+    monkeypatch.setattr(permissions, "access_status", lambda: {"screen": None, "input": None, "microphone": None})
+    backend.requestAccess("screen")
+    assert pump(qapp, lambda: asked)
+    assert asked == ["screen"] and opened == []

@@ -103,6 +103,16 @@ def safe_slot(func):  # noqa: ANN001, ANN201
     return wrapper
 
 
+def _is_screen_permission_failure(text: object) -> bool:
+    """Статус «запись экрана не началась» именно из-за разрешения (M1 шаг 8, FR-11): лист «Нужен доступ».
+
+    Сессия об отказе источника пишет «Запись экрана не началась: <причина>», а причина отказа по
+    разрешению всегда зовёт человека разрешить доступ. Прочие отказы листа не вызывают.
+    """
+    return (isinstance(text, str) and text.startswith("Запись экрана не началась")
+            and "разреш" in text.lower())
+
+
 def access_state(granted: bool | None) -> str:
     """Статус разрешения для QML: "yes" — разрешено, "no" — запрещено, "unknown" — macOS ещё не спрашивала."""
     try:
@@ -2676,6 +2686,8 @@ class Backend(QObject):
         self._track_loading(text)
         self._status = text
         self.statusChanged.emit()
+        if _is_screen_permission_failure(text):  # FR-11: уведомление с действием — лист разрешений экрана
+            self.permissionRequested.emit(text, "ScreenCapture", permissions.can_reset())
 
     liveTextChanged = Signal()  # noqa: N815
     liveText = Property(str, lambda self: self._live_text, notify=liveTextChanged)  # noqa: N815 — последняя недосказанная фраза
