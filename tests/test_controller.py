@@ -765,11 +765,12 @@ def test_video_recovery_at_app_start_restores_crashed_part(app, tmp_path):
 
     c.start()
     final = tmp_path / "2026-12-19_10-00.mp4"
-    # восстановление идёт фоном (скан папки + проба декодирования): на Windows-раннерах CI не
-    # срабатывало месяцами (M1 шаг 9), причину видно только изнутри — при сбое тест сам пробует
-    # файл ещё раз и прикладывает итог к сообщению, чтобы было видно: поток ещё жив? проба
-    # проходит сейчас? что лежит в папке?
-    if not wait_for(lambda: final.exists(), timeout=10):
+    # ждём именно статусное событие, а не файл: поток восстановления сначала переименовывает
+    # файл и пишет sidecar, и только потом зовёт listener.on_status. Проверка статуса сразу
+    # после появления файла — гонка: на Windows-раннерах CI она месяцами роняла этот тест
+    # (в summary оба assert'а выглядят одинаково — «assert False»), хотя восстановление
+    # отрабатывало. Диагностика ниже — на случай, если восстановление не случится вовсе.
+    if not wait_for(lambda: any("Восстановил" in text for text in events.statuses), timeout=10):
         import threading
 
         files = sorted(p.name for p in tmp_path.iterdir())
@@ -784,5 +785,5 @@ def test_video_recovery_at_app_start_restores_crashed_part(app, tmp_path):
         except Exception as exc:  # noqa: BLE001 — диагностика обязана доложить, а не упасть самой
             probe_report = f"probe_error={exc!r}"
         raise AssertionError(f"files={files} threads={threads} {probe_report}")
+    assert final.exists()
     assert not part.exists()
-    assert any("Восстановил" in text for text in events.statuses)
