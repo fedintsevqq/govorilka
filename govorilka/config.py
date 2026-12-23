@@ -123,6 +123,7 @@ class Settings:
     capture_system: bool = True
     echo_filter: bool = True  # убирать из микрофона звук колонок
     record_screen: bool = False  # писать экран в .mp4 рядом с транскриптом; синхронизация — в .video.json
+    translate_enabled: bool = False  # живой перевод реплик RU→EN второй строкой в ленте (LT-1)
     split_speakers: bool = True  # различать собеседников по голосу: «Собеседник 1», «Собеседник 2»
     participants: str = ""  # имена участников созвона через запятую: реплики подписываются сразу
     hotkey_enabled: bool = True  # старт и стоп записи по комбинации клавиш, когда окно свёрнуто

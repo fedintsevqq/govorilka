@@ -39,12 +39,13 @@ class Utterance:
     source: str = ""  # откуда звук: mic, system или file (см. config.SOURCE_*)
     voice_id: str = ""  # стабильный ярлык голоса («Собеседник 2»); speaker — то, что показываем (может быть именем)
     marks: tuple[Mark, ...] = ()  # сомнительные слова — где распознавание могло напутать
+    translation: str = ""  # живой перевод реплики (LT-1): пусто — перевода нет
 
     def __post_init__(self) -> None:
         # поля мусором: числа и строки приведены к безопасным — сравнение end < start не должно падать
         object.__setattr__(self, "start", _seconds_or(self.start, 0.0))
         object.__setattr__(self, "end", _seconds_or(self.end, -1.0))
-        for field in ("speaker", "text", "source", "voice_id"):
+        for field in ("speaker", "text", "source", "voice_id", "translation"):
             if not isinstance(getattr(self, field), str):
                 object.__setattr__(self, field, "")
         if not isinstance(self.marks, tuple):
@@ -156,7 +157,22 @@ class Transcript:
         with self._lock:
             for index, item in enumerate(self._items):
                 if item is old or item == old:
-                    self._items[index] = replace(item, text=text, marks=())  # позиции меток к новому тексту не годятся
+                    self._items[index] = replace(item, text=text, marks=(), translation="")  # метки и перевод привязаны к старому тексту
+                    return True
+        return False
+
+    def set_translation(self, utterance: Utterance, translation: str) -> bool:
+        """Привязывает живой перевод к уже добавленной реплике (поток перевода в сессии).
+
+        Реплика заморожена — меняем копию внутри списка под замком; поиск тот же, что у правок
+        (тождество или равенство). Мусором перевод не пишем: осталась бы реплика с не-текстом.
+        """
+        if not isinstance(utterance, Utterance) or not isinstance(translation, str):
+            return False
+        with self._lock:
+            for index, item in enumerate(self._items):
+                if item is utterance or item == utterance:
+                    self._items[index] = replace(item, translation=translation)
                     return True
         return False
 
@@ -357,7 +373,11 @@ def format_line(u: Utterance, markdown: bool) -> str:
     if u.source == SOURCE_NOTE:
         return f"_{stamp} {text}_" if markdown else f"{stamp} {text}"
     speaker = _one_line(u.speaker) or "—"  # без говорящего строка не читалась поиском; имя с переводом строки разорвало бы строку файла на две
-    return f"**{stamp} {speaker}:** {text}" if markdown else f"{stamp} {speaker}: {text}"
+    line = f"**{stamp} {speaker}:** {text}" if markdown else f"{stamp} {speaker}: {text}"
+    english = _one_line(u.translation)  # живой перевод (LT-1): второй строкой; у служебных строк выше его нет
+    if english:
+        line += f"\n> EN: {english}" if markdown else f"\nEN: {english}"
+    return line
 
 
 _WRITE_LOCKS: dict[Path, threading.Lock] = {}

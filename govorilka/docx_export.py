@@ -61,6 +61,8 @@ def _paragraph(line: str) -> str:
         text, size = line[3:], 28
     elif line.startswith("### "):
         text, size = line[4:], 26
+    elif line.startswith("> "):
+        text, italic = line[2:], True  # перевод реплики: цитата в Markdown — курсив в Word
     elif line.startswith(("- ", "* ")):
         text = "• " + line[2:]
     if text.startswith("_") and text.endswith("_") and len(text) > 1:  # пауза и заметка в транскрипте

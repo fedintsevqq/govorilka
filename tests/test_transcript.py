@@ -354,3 +354,75 @@ def test_utterance_coerces_garbage_fields():
     assert u.speaker == "" and u.text == "" and u.source == "" and u.voice_id == ""
     assert u.marks == ()
     assert isinstance(format_line(u, True), str)
+
+
+def test_utterance_translation_field_and_garbage():
+    # LT-1 шаг 1: перевод реплики — поле с жизнью (мусор → пусто), по умолчанию пусто
+    from govorilka.transcript import Utterance
+
+    u = Utterance("Я", 1.0, "бюджет принят", 2.0, "mic", translation="The budget was approved")
+    assert u.translation == "The budget was approved"
+    for junk in (123, None, ["x"], object()):
+        assert Utterance("Я", 1.0, "текст", 2.0, "mic", translation=junk).translation == ""
+    assert Utterance("Я", 1.0, "текст").translation == ""
+
+
+def test_markdown_and_plain_include_en_translation_line():
+    # LT-1: в .md перевод — строка-цитата > EN: под репликой (OQ-T1), обычная реплика её не получает
+    from datetime import datetime
+
+    from govorilka.transcript import Transcript, Utterance
+
+    t = Transcript(datetime(2026, 12, 19, 10, 0), "Созвон")
+    t.add(Utterance("Я", 1.0, "бюджет принят", 2.0, "mic", translation="The budget was approved"))
+    t.add(Utterance("Аня", 3.0, "без перевода", 4.0, "system"))
+    md = t.to_markdown()
+    assert "> EN: The budget was approved" in md
+    assert md.count("> EN:") == 1
+    assert "EN: The budget was approved" in t.to_plain_text()
+
+
+def test_translation_not_rendered_for_marks_and_notes():
+    # служебные строки не переводятся (FR-T2): даже подложенный перевод в файл не попадает
+    from govorilka.transcript import SOURCE_MARK, SOURCE_NOTE, format_line
+
+    mark = Utterance("", 1.0, "тут обсуждали баг", 1.0, SOURCE_MARK, translation="bug discussed")
+    note = Utterance("", 1.0, "Пауза", 1.0, SOURCE_NOTE, translation="Pause")
+    assert "bug discussed" not in format_line(mark, True)
+    assert "Pause" not in format_line(note, False)
+
+
+def test_set_translation_and_edit_clears_it():
+    # привязка перевода к реплике потокобезопасно; ручная правка текста сбрасывает устаревший перевод
+    from datetime import datetime
+
+    from govorilka.transcript import Transcript, Utterance
+
+    t = Transcript(datetime(2026, 12, 19, 10, 0))
+    t.add(Utterance("Я", 1.0, "бюджет принят", 2.0, "mic"))
+    stored = t.utterances[0]
+    assert t.set_translation(stored, "The budget was approved") is True
+    assert t.utterances[0].translation == "The budget was approved"
+    assert t.set_translation(t.utterances[0], 123) is False  # мусором не пишем
+    assert t.set_translation(Utterance("Я", 9.0, "нет такой"), "x") is False
+    assert t.edit_utterance(t.utterances[0], "бюджет утверждён") is True
+    assert t.utterances[0].translation == ""
+
+
+def test_docx_includes_translation_as_italic(tmp_path):
+    # AC-T6.1: docx получает перевод (курсивом, без маркера цитаты «>»)
+    import zipfile
+    from datetime import datetime
+
+    from govorilka import docx_export
+    from govorilka.transcript import Transcript, Utterance
+
+    t = Transcript(datetime(2026, 12, 19, 10, 0), "Созвон")
+    t.add(Utterance("Я", 1.0, "бюджет принят", 2.0, "mic", translation="The budget was approved"))
+    target = tmp_path / "call.docx"
+    docx_export.write(target, t.to_markdown())
+    with zipfile.ZipFile(target) as archive:
+        xml = archive.read("word/document.xml").decode("utf-8")
+    assert "The budget was approved" in xml
+    assert "> EN:" not in xml
+    assert "<w:i/>" in xml

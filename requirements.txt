@@ -2,6 +2,7 @@ onnx-asr[hub]==0.13.0
 # для Mac на Intel последний onnxruntime — 1.23.2, новее под x86_64 macOS не выпускают
 onnxruntime==1.31.0; sys_platform != "darwin" or platform_machine == "arm64"
 onnxruntime==1.23.2; sys_platform == "darwin" and platform_machine == "x86_64"
+sentencepiece==0.2.0  # токенизатор локальной модели живого перевода (LT-1)
 numpy==2.5.5
 scipy==1.18.1
 av==19.1.0  # чтение аудио и видео (внутри ffmpeg)

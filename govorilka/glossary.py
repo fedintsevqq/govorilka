@@ -80,6 +80,14 @@ def _table() -> dict[str, str]:
     return _full()[0]
 
 
+def canonical_terms() -> list[str]:
+    """Канонические написания с латиницей (Kubernetes, Jira) из обоих словарей — для живого перевода (LT-1).
+
+    Длинные первыми: порядок важен, когда один термин — начало другого.
+    """
+    return sorted({c for c in _table().values() if re.search(r"[a-zA-Z]", c)}, key=len, reverse=True)
+
+
 def _invalidate() -> None:
     """Мы сами переписали личный словарь: кэш перестроится при следующем обращении."""
     global _full_cache
