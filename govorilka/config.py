@@ -106,6 +106,7 @@ CHOICES = {
     "hotkey_action": ("menu", "record"),
     "ai_open_in": ("auto", "browser"),
     "assistant_source": ("local", "api"),
+    "record_resolution": ("native", "1080", "720"),  # потолок разрешения видео (M1 шаг 2)
 }
 
 
@@ -123,6 +124,8 @@ class Settings:
     capture_system: bool = True
     echo_filter: bool = True  # убирать из микрофона звук колонок
     record_screen: bool = False  # писать экран в .mp4 рядом с транскриптом; синхронизация — в .video.json
+    record_fps: int = 30  # частота кадров видео: 5/15/30; мусор отсекается при загрузке, дальше — sanitize_fps
+    record_resolution: str = "native"  # native/1080/720: потолок разрешения видео (M1 шаг 2)
     translate_enabled: bool = False  # живой перевод реплик RU→EN второй строкой в ленте (LT-1)
     split_speakers: bool = True  # различать собеседников по голосу: «Собеседник 1», «Собеседник 2»
     participants: str = ""  # имена участников созвона через запятую: реплики подписываются сразу

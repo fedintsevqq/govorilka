@@ -78,6 +78,8 @@ Window {
         unloadBox.currentIndex = Math.max(0, [5, 10, 30, 0].indexOf(draft.unload_after_min))
         themeBox.currentIndex = ["system", "dark", "light"].indexOf(draft.theme)
         actionBox.currentIndex = draft.hotkey_action === "record" ? 1 : 0
+        recordFpsBox.currentIndex = Math.max(0, [5, 15, 30].indexOf(draft.record_fps))
+        recordResBox.currentIndex = Math.max(0, ["native", "1080", "720"].indexOf(draft.record_resolution || "native"))
         glossaryList.reload()
         show()
         raise()
@@ -540,6 +542,20 @@ Window {
                 ToggleRow { title: "Звук компьютера"; hint: "Собеседники из Zoom, Teams, Телемоста, браузера"; checked: win.draft.capture_system === true; onToggled: (v) => win.setValue("capture_system", v) }
                 ToggleRow { title: "Убирать эхо колонок"; hint: "Эхоподавление: без наушников слова собеседника не попадут в ваш микрофон"; checked: win.draft.echo_filter === true; onToggled: (v) => win.setValue("echo_filter", v) }
                 ToggleRow { title: "Записывать экран"; hint: "Видео рядом с транскриптом: по репликам видно, что было на экране в этот момент"; checked: win.draft.record_screen === true; onToggled: (v) => win.setValue("record_screen", v) }
+                Label { text: "Видео: частота кадров"; visible: win.draft.record_screen === true }
+                ComboField {
+                    id: recordFpsBox
+                    visible: win.draft.record_screen === true
+                    model: ["5 — экономно (слайды)", "15 — обычно", "30 — плавно"]
+                    onActivated: win.setValue("record_fps", [5, 15, 30][currentIndex])
+                }
+                Label { text: "Видео: разрешение"; visible: win.draft.record_screen === true }
+                ComboField {
+                    id: recordResBox
+                    visible: win.draft.record_screen === true
+                    model: ["Родное разрешение экрана", "Не выше 1080p", "Не выше 720p — слабым компьютерам"]
+                    onActivated: win.setValue("record_resolution", ["native", "1080", "720"][currentIndex])
+                }
                 ToggleRow { title: "Различать голоса"; hint: "«Собеседник 1», «Собеседник 2»… у каждого свой цвет. После созвона подписи уточняются по всем фразам сразу. Список участников Говорилка читает из окна Zoom или Телемоста сама. Нажмите на имя в ленте, чтобы подписать человека."; checked: win.draft.split_speakers === true; onToggled: (v) => win.setValue("split_speakers", v) }
                 ToggleRow { title: "Живой перевод RU→EN"; hint: "Каждая реплика сразу получает английский перевод второй строкой в ленте и в файле транскрипта. Перевод целиком на этом компьютере, без интернета."; checked: win.draft.translate_enabled === true; onToggled: (v) => win.setValue("translate_enabled", v) }
                 Rectangle {   // LT-1 шаг 4: локальная модель перевода скачивается из каталога
@@ -1170,7 +1186,7 @@ Window {
     // Esc в открытом списке закрывает только список, а не всё окно
     Shortcut {
         sequences: ["Escape"]
-        enabled: !actionBox.popup.visible && !apiBox.popup.visible && !themeBox.popup.visible && !aiBox.popup.visible && !unloadBox.popup.visible && !customType.popup.visible
+        enabled: !actionBox.popup.visible && !apiBox.popup.visible && !themeBox.popup.visible && !aiBox.popup.visible && !unloadBox.popup.visible && !customType.popup.visible && !recordFpsBox.popup.visible && !recordResBox.popup.visible
         onActivated: win.close()
     }
 }

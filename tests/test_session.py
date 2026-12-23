@@ -100,8 +100,9 @@ def test_session_writes_video_and_sidecar_when_screen_recording_on(tmp_path):
     session, _ = _screen_session(tmp_path, True, source)
     session._start_screen()
     assert session._recorder is not None
-    for i in range(3):
-        source.push(Frame(rgb=bytes([90]) * (32 * 24 * 3), width=32, height=24, taken_at=time.monotonic()))
+    started_at = time.monotonic()
+    for i in range(3):  # кадры во времени: рекордер прореживает до целевого fps (M1 шаг 2)
+        source.push(Frame(rgb=bytes([90]) * (32 * 24 * 3), width=32, height=24, taken_at=started_at + i * 0.25))
     session._finish_screen()
     assert session.video_info is not None and session.video_info.frames_written == 3
     assert video_path_for(session.path).exists()
@@ -165,6 +166,51 @@ def test_session_taps_capture_audio_into_screen_recording(tmp_path):
 
     with av.open(str(session.video_info.path)) as container:
         assert [s.type for s in container.streams].count("audio") == 1
+
+
+def test_session_applies_screen_quality_settings_and_weak_preset(tmp_path, monkeypatch):
+    # M1 шаг 2: fps/разрешение из настроек уходят в рекордер; мусором — умолчания;
+    # на слабом железе авто-пресет понижает умолчания и один раз за запуск предупреждает
+    from types import SimpleNamespace
+
+    import govorilka.session as session_module
+    from govorilka.session import Session
+
+    class Source:
+        def start(self, on_frame):
+            self._on_frame = on_frame
+
+        def stop(self):
+            pass
+
+    def make(record_fps, record_resolution):
+        notices = []
+        settings = SimpleNamespace(capture_mic=True, capture_system=False, participant_names=(),
+                                   transcripts_path=tmp_path, echo_filter=False, record_screen=True,
+                                   record_fps=record_fps, record_resolution=record_resolution)
+        session = Session(settings, object(), "тест", lambda e: None, lambda *a: None,
+                          on_notice=notices.append, screen_source=Source())
+        return session, notices
+
+    monkeypatch.setattr(session_module, "auto_preset", lambda cores, ram: (30, "native"))
+    monkeypatch.setitem(session_module._SCREEN_PRESET_HINTED, "done", False)
+    session, _ = make(15, "720")
+    session._start_screen()
+    assert session._recorder is not None and session._recorder._fps == 15 and session._recorder._resolution == "720"
+    session._finish_screen()
+
+    session, _ = make("мусор", "4k")  # мусором — умолчания 30/native, рекордер не падает
+    session._start_screen()
+    assert session._recorder is not None and session._recorder._fps == 30 and session._recorder._resolution == "native"
+    session._finish_screen()
+
+    monkeypatch.setattr(session_module, "auto_preset", lambda cores, ram: (15, "720"))
+    session, notices = make(30, "native")  # умолчания на слабом железе понижаются под авто-пресет
+    session._start_screen()
+    assert session._recorder._fps == 15 and session._recorder._resolution == "720"
+    assert session_module._SCREEN_PRESET_HINTED["done"] is True
+    assert any("качество" in text for text in notices)
+    session._finish_screen()
 
 
 class _MappingTranslator:

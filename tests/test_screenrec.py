@@ -305,3 +305,61 @@ def test_recorder_survives_garbage_audio(tmp_path):
     assert info.frames_written == 2
     _, _, samples = _decoded_audio(info.path)
     assert len(samples) > 8000 and float(np.max(np.abs(samples))) <= 1.05
+
+
+def test_recorder_thins_frames_to_target_fps(tmp_path):
+    # M1 шаг 2 (AC-5.1): источник шлёт кадры чаще заданного fps — рекордер прореживает до целевого,
+    # по реальному числу записанных кадров это видно
+    source = ManualSource()
+    recorder = ScreenRecorder(source, tmp_path / "thin.mp4", session_t0=1000.0, fps=5)
+    recorder.start()
+    for i in range(20):  # 20 fps на входе в течение секунды
+        source.push(solid_frame(taken_at=1000.0 + i * 0.05))
+    info = recorder.stop()
+    assert 4 <= info.frames_written <= 6  # ~5 кадров за секунду, а не все 20
+
+    av = pytest.importorskip("av")
+    with av.open(str(info.path)) as container:
+        assert sum(1 for _ in container.decode(video=0)) == info.frames_written
+
+
+def test_recorder_downscales_to_resolution_cap(tmp_path):
+    # M1 шаг 2 (AC-5.1): потолок 720p — видео и метаданные честно 1280x720; native не трогает размер
+    big = solid_frame(width=1920, height=1080, taken_at=1000.0)
+    cap_source = ManualSource()
+    capped = ScreenRecorder(cap_source, tmp_path / "cap.mp4", session_t0=1000.0, fps=5, resolution="720")
+    capped.start()
+    cap_source.push(big)
+    capped_info = capped.stop()
+    assert (capped_info.width, capped_info.height) == (1280, 720)
+
+    full_source = ManualSource()
+    full = ScreenRecorder(full_source, tmp_path / "full.mp4", session_t0=1000.0, fps=5, resolution="native")
+    full.start()
+    full_source.push(big)
+    full_info = full.stop()
+    assert (full_info.width, full_info.height) == (1920, 1080)
+
+
+def test_quality_helpers_sanitize_and_preset():
+    # M1 шаг 2 (AC-5.2): санитайзеры fps/разрешения и авто-пресет слабого железа на фейковых входах
+    from govorilka.screenrec import auto_preset, sanitize_fps, sanitize_resolution, target_size
+
+    assert sanitize_fps(30) == 30 and sanitize_fps(15) == 15 and sanitize_fps(5) == 5
+    assert sanitize_fps("мусор") == 30 and sanitize_fps(None) == 30 and sanitize_fps(True) == 30
+    assert sanitize_fps(7) == 5 and sanitize_fps(24) == 30 and sanitize_fps(0) == 30
+    assert sanitize_resolution("720") == "720" and sanitize_resolution(1080) == "1080"
+    assert sanitize_resolution("4k") == "native" and sanitize_resolution(None) == "native"
+
+    assert target_size(1920, 1080, "720") == (1280, 720)
+    assert target_size(1280, 720, "1080") == (1280, 720)  # вверх не растягиваем
+    assert target_size(2560, 1440, "1080") == (1920, 1080)
+    assert target_size(1919, 1079, "native") == (1918, 1078)  # h264: чётные стороны
+    assert target_size("мусор", None, "720") == (2, 2)
+
+    assert auto_preset(2, 4.0) == (15, "720")
+    assert auto_preset(4, 32.0) == (15, "720")
+    assert auto_preset(6, 8.0) == (30, "1080")
+    assert auto_preset(16, 32.0) == (30, "native")
+    assert auto_preset(None, None) == (30, "native")
+    assert auto_preset("мусор", "x") == (30, "native")

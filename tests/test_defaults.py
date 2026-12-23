@@ -179,3 +179,17 @@ def test_settings_io_survives_garbage_path_and_value(tmp_path):
     # сами настройки мусором: честное False «не сохранились», а не TypeError из asdict/Path
     assert config.save_settings(None, tmp_path / "s.json") is False
     assert config.save_settings(Settings(), 123) is False
+
+
+def test_screen_quality_settings_survive_garbage(tmp_path):
+    # M1 шаг 2: fps мусором (строка/bool) — умолчание 30; разрешение вне списка — native; валидные значения живут
+    path = tmp_path / "s.json"
+    path.write_text(json.dumps({"record_fps": "быстро", "record_resolution": "4k"}), encoding="utf-8")
+    loaded = load_settings(path)
+    assert loaded.record_fps == 30 and loaded.record_resolution == "native"
+    path.write_text(json.dumps({"record_fps": True, "record_resolution": "720"}), encoding="utf-8")
+    loaded = load_settings(path)
+    assert loaded.record_fps == 30 and loaded.record_resolution == "720"  # bool — не int, отсекается типом
+    path.write_text(json.dumps({"record_fps": 15, "record_resolution": "1080"}), encoding="utf-8")
+    loaded = load_settings(path)
+    assert loaded.record_fps == 15 and loaded.record_resolution == "1080"

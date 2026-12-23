@@ -55,6 +55,62 @@ def _fps_or(value: object) -> int:
     return min(30, max(1, fps))
 
 
+def sanitize_fps(value: object) -> int:
+    """Допустимые fps записи экрана: 5/15/30 (M1 шаг 2, AC-5.1).
+
+    Мусор, bool и неположительное — умолчание 30; прочие числа — к ближайшему порогу:
+    меньше 10 — 5, меньше 22 — 15, иначе 30.
+    """
+    if isinstance(value, bool):
+        return 30
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (OverflowError, TypeError, ValueError):
+        return 30
+    if not math.isfinite(number) or number <= 0:
+        return 30
+    if number < 10:
+        return 5
+    return 15 if number < 22 else 30
+
+
+def sanitize_resolution(value: object) -> str:
+    """Потолок разрешения видео одной строкой: native/1080/720; числа 1080/720 годятся, остальное — native."""
+    text = str(value).strip().lower() if isinstance(value, (str, int)) and not isinstance(value, bool) else ""
+    return text if text in ("native", "1080", "720") else "native"
+
+
+def target_size(width: object, height: object, resolution: object) -> tuple[int, int]:
+    """Размер видео для кадра: потолок разрешения с сохранением сторон, без растягивания вверх.
+
+    Стороны чётные (h264/yuv420p); мусор в размерах — минимальный кадр 2x2, а не падение.
+    """
+    w = max(2, int(_seconds_or(width)) // 2 * 2)
+    h = max(2, int(_seconds_or(height)) // 2 * 2)
+    box = {"1080": (1920, 1080), "720": (1280, 720)}.get(sanitize_resolution(resolution))
+    if box is None or (w <= box[0] and h <= box[1]):
+        return w, h
+    scale = min(box[0] / w, box[1] / h)
+    return max(2, int(w * scale) // 2 * 2), max(2, int(h * scale) // 2 * 2)
+
+
+def auto_preset(cores: object, ram_gb: object) -> tuple[int, str]:
+    """Авто-пресет качества видео по железу (M1 шаг 2, AC-5.2): слабый компьютер — ниже, сильный — умолчания.
+
+    Слабый: ядер ≤ 4 или памяти < 8 ГБ → 15 fps, 720p. Средний: ядер ≤ 8 или памяти < 16 ГБ → 30 fps, 1080p.
+    Не узнали железо — умолчания спеки (30 fps, native), а не догадки.
+    """
+    count = int(_seconds_or(cores))
+    ram = _seconds_or(ram_gb)
+    if count <= 0 and ram <= 0:
+        return 30, "native"
+    if (0 < count <= 4) or (0 < ram < 8):
+        return 15, "720"
+    if (0 < count <= 8) or (0 < ram < 16):
+        return 30, "1080"
+    return 30, "native"
+
+
 @dataclass(frozen=True)
 class Frame:
     """Один кадр экрана: RGB24 без паддинга строк, момент съёмки — time.monotonic()."""
@@ -248,7 +304,7 @@ class ScreenRecorder:
 
     def __init__(self, source: object, target: Path, session_t0: float | None = None,
                  fps: float = DEFAULT_FPS, queue_size: int = 90,
-                 with_audio: bool = False, audio_rate: int = 16000) -> None:
+                 with_audio: bool = False, audio_rate: int = 16000, resolution: object = "native") -> None:
         if not callable(getattr(source, "start", None)) or not callable(getattr(source, "stop", None)):
             raise ScreenError("Не задан источник экрана для записи")
         try:
@@ -260,6 +316,7 @@ class ScreenRecorder:
         self._fps = _fps_or(fps)
         self._queue: queue.Queue[Frame] = queue.Queue(maxsize=max(1, int(_seconds_or(queue_size, 90))))
         self._audio_queue: queue.Queue = queue.Queue(maxsize=512)  # куски звука от врезки сессии (M1 шаг 1)
+        self._resolution = sanitize_resolution(resolution)  # потолок разрешения видео (M1 шаг 2)
         self._with_audio = bool(with_audio)
         rate = int(_seconds_or(audio_rate, 16000))
         self._audio_rate = min(48000, max(8000, rate)) if rate else 16000
@@ -387,6 +444,8 @@ class ScreenRecorder:
         last_pts = -1
         written = 0
         width = height = 0
+        out_w = out_h = 0  # фактический размер видео после потолка разрешения (M1 шаг 2)
+        last_frame_t: float | None = None  # момент прошлого записанного кадра: прореживание до целевого fps
         # M1 шаг 1: аудио и видео — от одного нуля (начало записи звука); без session_t0 ноль по первому кадру
         zero = self._session_t0
         rate = self._audio_rate
@@ -467,10 +526,11 @@ class ScreenRecorder:
                             integrate(chunk_samples, chunk_t)
                         pending_audio.clear()
                     width, height = frame.width // 2 * 2, frame.height // 2 * 2  # h264/yuv420p: чётные стороны
+                    out_w, out_h = target_size(frame.width, frame.height, self._resolution)
                     self._target.parent.mkdir(parents=True, exist_ok=True)
                     container = av.open(str(temp), mode="w")
                     stream = container.add_stream("libx264", rate=self._fps, options={"preset": "veryfast", "crf": "28"})
-                    stream.width, stream.height, stream.pix_fmt = width, height, "yuv420p"
+                    stream.width, stream.height, stream.pix_fmt = out_w, out_h, "yuv420p"
                     stream.time_base = Fraction(1, self._fps)  # иначе None до первого пакета: pts присвоить некуда
                     if self._with_audio:
                         astream = container.add_stream("aac", rate=rate)
@@ -479,9 +539,14 @@ class ScreenRecorder:
                         astream.time_base = Fraction(1, rate)
                 if zero is None or stream is None or container is None:  # unreachable, для типов
                     continue
+                if last_frame_t is not None and frame.taken_at - last_frame_t < 1.0 / self._fps - 0.001:
+                    continue  # источник чаще целевого fps: прореживаем, отставание не копим (M1 шаг 2)
+                last_frame_t = frame.taken_at
                 flush_audio(round((frame.taken_at - zero) * rate))  # звук — до этого кадра, порядок в файле ровный
                 image = np.frombuffer(frame.rgb, dtype=np.uint8).reshape(frame.height, frame.width, 3)
                 video = av.VideoFrame.from_ndarray(image[:height, :width].copy(), format="rgb24")
+                if (out_w, out_h) != (width, height):
+                    video = video.reformat(width=out_w, height=out_h, format="yuv420p")
                 pts = max(last_pts + 1, round((frame.taken_at - zero) * self._fps), 0)
                 video.pts, video.time_base = pts, stream.time_base
                 last_pts = pts
@@ -501,8 +566,8 @@ class ScreenRecorder:
                 temp.replace(self._target)
                 self._info = RecordingInfo(
                     path=self._target,
-                    width=width,
-                    height=height,
+                    width=out_w,
+                    height=out_h,
                     fps=float(self._fps),
                     frames_written=written,
                     frames_dropped=self.frames_dropped,

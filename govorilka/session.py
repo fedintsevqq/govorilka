@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import queue
 import threading
 import time
@@ -24,7 +25,7 @@ from govorilka.echo import is_echo
 from govorilka.engines import Engines
 from govorilka.names import assign_participants, suggest_names
 from govorilka.pipeline import LevelCallback, PhraseProcessor, SourcePipeline, TextEvent
-from govorilka.screenrec import RecordingInfo, ScreenError, ScreenRecorder, video_path_for, write_sidecar
+from govorilka.screenrec import RecordingInfo, ScreenError, ScreenRecorder, auto_preset, sanitize_fps, sanitize_resolution, video_path_for, write_sidecar
 from govorilka.speakers import Diarizer
 from govorilka.transcript import AutoSaver, Transcript, Utterance
 from govorilka import windownames
@@ -41,6 +42,7 @@ WINDOW_NAMES_RETRY_S = 10.0  # список участников открыва�
 TRANSLATION_LAG_S = 10.0  # очередь живого перевода отстала больше — показываем признак отставания (FR-T3)
 TRANSLATION_DRAIN_S = 2.0  # на остановке дожимаем переводы не дольше этого, остаток — failed (AC-T3.2)
 TRANSLATION_BUNDLE = "translation-ru-en"  # папка локальной модели перевода в MODELS_DIR (каталог — шаг 4 плана LT-1)
+_SCREEN_PRESET_HINTED: dict[str, bool] = {"done": False}  # авто-пресет качества видео уже объяснили человеку (M1 шаг 2)
 
 
 @dataclass
@@ -627,14 +629,32 @@ class Session:
         """
         if not getattr(self._settings, "record_screen", False) or self._recorder is not None:
             return
+        # M1 шаг 2: качество из настроек; на слабом железе умолчания понижает авто-пресет — один раз объясняем
+        fps = sanitize_fps(getattr(self._settings, "record_fps", 30))
+        resolution = sanitize_resolution(getattr(self._settings, "record_resolution", "native"))
+        try:
+            from govorilka.summary import total_ram_gb
+
+            preset_fps, preset_resolution = auto_preset(os.cpu_count(), total_ram_gb())
+        except Exception:  # noqa: BLE001 — железо не узнали: настройки человека как есть
+            preset_fps, preset_resolution = fps, resolution
+        lowered = False
+        if fps == 30 and preset_fps < fps:
+            fps, lowered = preset_fps, True
+        if resolution == "native" and preset_resolution != "native":
+            resolution, lowered = preset_resolution, True
+        if lowered and not _SCREEN_PRESET_HINTED["done"]:
+            _SCREEN_PRESET_HINTED["done"] = True
+            self._notify(f"Подобрали качество записи экрана под ваш компьютер: {fps} кадров/с, {resolution}. "
+                         "Изменить можно в настройках, раздел «Запись»")
         source = self._screen_source
         if source is None:
             from govorilka.screenrec import QtScreenSource  # лениво: Qt нужен только здесь, в GUI-потоке
 
-            source = QtScreenSource()
+            source = QtScreenSource(fps=fps)
         try:
             recorder = ScreenRecorder(
-                source, video_path_for(self.path), session_t0=self._t0,
+                source, video_path_for(self.path), session_t0=self._t0, fps=fps, resolution=resolution,
                 with_audio=bool(getattr(self._settings, "capture_mic", False)
                                 or getattr(self._settings, "capture_system", False)),
                 audio_rate=SAMPLE_RATE,
