@@ -765,8 +765,24 @@ def test_video_recovery_at_app_start_restores_crashed_part(app, tmp_path):
 
     c.start()
     final = tmp_path / "2026-12-19_10-00.mp4"
-    # восстановление идёт фоном (скан папки + проба декодирования): на загруженном раннере CI
-    # двух секунд из wait_for по умолчанию не хватает, хотя локально всё делается за миллисекунды
-    assert wait_for(lambda: final.exists(), timeout=10)
+    # восстановление идёт фоном (скан папки + проба декодирования): на Windows-раннерах CI не
+    # срабатывало месяцами (M1 шаг 9), причину видно только изнутри — при сбое тест сам пробует
+    # файл ещё раз и прикладывает итог к сообщению, чтобы было видно: поток ещё жив? проба
+    # проходит сейчас? что лежит в папке?
+    if not wait_for(lambda: final.exists(), timeout=10):
+        import threading
+
+        files = sorted(p.name for p in tmp_path.iterdir())
+        threads = sorted(t.name for t in threading.enumerate())
+        try:
+            with av.open(str(part)) as container:
+                vstream = next((s for s in container.streams if s.type == "video"), None)
+                packets = sum(1 for packet in container.demux(vstream) if packet.size) if vstream else -1
+                container.seek(0)
+                first_frame = next(container.decode(vstream), None) is not None if vstream else None
+            probe_report = f"packets={packets} first_frame={first_frame}"
+        except Exception as exc:  # noqa: BLE001 — диагностика обязана доложить, а не упасть самой
+            probe_report = f"probe_error={exc!r}"
+        raise AssertionError(f"files={files} threads={threads} {probe_report}")
     assert not part.exists()
     assert any("Восстановил" in text for text in events.statuses)
