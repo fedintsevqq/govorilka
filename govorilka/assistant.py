@@ -314,7 +314,7 @@ class CallAssistant:
         self._endpoint: ChatEndpoint | None = None
         self._context: deque[str] = deque(maxlen=MAX_CONTEXT_LINES)  # помним весь разговор: реплики подбираются по теме
         self._last_other = ""
-        self._questions: queue.Queue[str | None] = queue.Queue()
+        self._questions: queue.Queue[str | None] = queue.Queue(maxsize=8)  # свежих вопросов много не бывает
         self._generation = 0  # номер текущего вопроса: новый вопрос обрывает ответ на старый
         self._lock = threading.Lock()
         self._closed = threading.Event()
@@ -357,11 +357,29 @@ class CallAssistant:
     def _ask(self, question: str) -> None:
         with self._lock:
             self._generation += 1
-        self._questions.put(question)
+        try:
+            self._questions.put_nowait(question)
+        except queue.Full:  # свежий вопрос важнее старых в очереди: самый старый вытесняется
+            try:
+                self._questions.get_nowait()
+            except queue.Empty:
+                pass
+            try:
+                self._questions.put_nowait(question)
+            except queue.Full:
+                pass  # очередь разобрали быстрее, чем успели положить: вопрос потерян, не падаем
 
     def stop(self) -> None:
         self._closed.set()
-        self._questions.put(None)
+        try:  # очередь может быть полной (поток умер): сначала очищаем, потом кладём None — иначе stop() повиснет
+            while True:
+                self._questions.get_nowait()
+        except queue.Empty:
+            pass
+        try:
+            self._questions.put_nowait(None)
+        except queue.Full:
+            pass
         with self._lock:
             self._generation += 1  # обрывает текущий ответ
 

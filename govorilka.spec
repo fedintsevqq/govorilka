@@ -76,6 +76,10 @@ a = Analysis(
         "govorilka.selftest",
         "av",
         "onnxruntime",
+        "onnx_asr",  # импорты внутри функций: модели грузятся только когда нужна запись
+        "huggingface_hub",  # скачивание моделей из models.py
+        "requests",  # голоса Piper из tts.py
+        "certifi", "truststore",  # сертификаты из net.py: без них на Mac TLS не заработает
         "soxr",
         "pymorphy3",  # словарь русского языка: данные лежат в архиве govorilka/data/morph.tar.gz
         "dawg_python",

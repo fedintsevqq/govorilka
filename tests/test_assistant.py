@@ -307,3 +307,26 @@ def test_build_messages_survives_garbage_context():
     assert messages[1]["role"] == "user"
     messages = assistant.build_messages("вопрос", [None, "реплика"], "")
     assert "реплика" in messages[1]["content"]
+
+
+def test_assistant_queue_bounded_and_stop_never_hangs_when_worker_dead():
+    # поток умер на подключении: вопросы не копятся без предела, а stop() не висит на полной очереди
+    def dead_connect(_cancelled):
+        raise assistant.AssistantError("нет ключа")
+
+    helper = assistant.CallAssistant(dead_connect, "", lambda _kind, _text: None)
+    helper.start()
+    helper._worker.join(timeout=5)  # поток умер от ошибки подключения
+    for i in range(50):
+        helper.feed("Собеседник 1", f"Вопрос номер {i}?", from_other=True)
+    assert helper._questions.qsize() <= 8
+
+    stopped = threading.Event()
+
+    def do_stop():
+        helper.stop()
+        stopped.set()
+
+    t = threading.Thread(target=do_stop, daemon=True)
+    t.start()
+    assert stopped.wait(timeout=5)
