@@ -2970,7 +2970,6 @@ def test_summary_speech_starts_stops_and_reports_errors(backend, qapp, monkeypat
     assert not backend.summarySpeaking
 
 
-@pytest.mark.skip(reason="DIAGNOSTIC bisect: saveAs temporarily reverted")
 def test_save_as_pdf_and_obsidian_filters_route_to_the_right_writers(backend, qapp, tmp_path, monkeypatch):
     # волна 3 (Q6): фильтр PDF → Qt-рендер из markdown контроллера; Obsidian → save_as(obsidian=True)
     from govorilka.qt import pdf_export as pdf_module

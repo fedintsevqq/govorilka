@@ -734,7 +734,7 @@ ApplicationWindow {
         title: "Сохранить транскрипт"
         fileMode: FileDialog.SaveFile
         defaultSuffix: "md"
-        nameFilters: ["Markdown (*.md)", "Текст (*.txt)", "Word (*.docx)"]
+        nameFilters: ["Markdown (*.md)", "Markdown для Obsidian и Notion (*.md)", "Текст (*.txt)", "Word (*.docx)", "PDF (*.pdf)"]
         // расширение приводит программа к выбранному формату: «Word» без точки в имени — файл будет .docx
         onAccepted: backend.saveAs(selectedFile, selectedNameFilter)
     }
