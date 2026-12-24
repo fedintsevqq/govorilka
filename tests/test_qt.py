@@ -3065,3 +3065,11 @@ def test_save_as_pdf_without_text_reports_error_and_writes_nothing(backend, qapp
     backend.saveAs(str(target), "PDF (*.pdf)")
     assert any("Пока нечего сохранять" in text and kind == "error" for text, kind in toasts)
     assert not target.exists()
+
+
+def test_save_as_zip_filter_forces_zip_suffix(backend, tmp_path, monkeypatch):
+    # волна 3 (Q5): фильтр «Пакет созвона» ведёт в .zip, собирает контроллер по расширению
+    seen = []
+    monkeypatch.setattr(backend.controller, "save_as", lambda path: seen.append(path) or "Сохранено")
+    backend.saveAs(str(tmp_path / "пакет"), "Пакет созвона (*.zip)")
+    assert seen == [tmp_path / "пакет.zip"]

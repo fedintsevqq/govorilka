@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import io
 import re
 import zipfile
 from pathlib import Path
@@ -75,19 +76,26 @@ def _document(markdown: str) -> str:
     return DOCUMENT.format(body=body)
 
 
+def document_bytes(markdown: str) -> bytes:
+    """Готовый .docx байтами (для пакета созвона): те же части, что пишет write(), но в памяти."""
+    if not isinstance(markdown, str):  # не текст — пустой документ, а не AttributeError
+        markdown = ""
+    markdown = markdown.encode("utf-8", "replace").decode("utf-8")  # lone surrogate из JSON провайдера ронял сборку XML
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("[Content_Types].xml", CONTENT_TYPES)
+        archive.writestr("_rels/.rels", ROOT_RELS)
+        archive.writestr("word/document.xml", _document(markdown))
+    return buffer.getvalue()
+
+
 def write(path: Path, markdown: str) -> None:
     """Пишет .docx через временный файл: читатель не увидит половину документа."""
     try:
         path = Path(path)  # путь строкой от вызывающего — нормализуем
     except (TypeError, ValueError) as exc:
         raise ValueError("Не указан файл для сохранения документа") from exc
-    if not isinstance(markdown, str):  # не текст — пустой документ, а не AttributeError
-        markdown = ""
-    markdown = markdown.encode("utf-8", "replace").decode("utf-8")  # lone surrogate из JSON провайдера ронял сборку XML
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(path.name + ".part")
-    with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr("[Content_Types].xml", CONTENT_TYPES)
-        archive.writestr("_rels/.rels", ROOT_RELS)
-        archive.writestr("word/document.xml", _document(markdown))
+    temp.write_bytes(document_bytes(markdown))
     temp.replace(path)

@@ -1083,3 +1083,42 @@ def test_markdown_for_export_guards_empty_transcript(app):
     c, _ = app
     with pytest.raises(ValueError, match="Пока нечего сохранять"):
         c.markdown_for_export()
+
+
+def test_save_as_package_zip_includes_sidecar_video(app, tmp_path):
+    # волна 3 (Q5): пакет созвона — видео подхватывается по sidecar рядом с файлом транскрипта
+    import zipfile
+
+    from govorilka.screenrec import RecordingInfo, write_sidecar
+    from govorilka.transcript import Utterance
+
+    c, _ = app
+    c.transcript = Transcript(datetime(2026, 12, 19, 12, 30), "Планёрка")
+    c.transcript.add(Utterance("Я", 1.0, "Начинаем.", 2.0, "mic", "Я"))
+    md = tmp_path / "2026-12-19_12-30.md"
+    md.write_text("# Планёрка\n", encoding="utf-8")
+    mp4 = tmp_path / "2026-12-19_12-30.mp4"
+    mp4.write_bytes(b"\x00\x00\x00\x18ftypmp42fake")
+    write_sidecar(md, RecordingInfo(path=mp4, width=64, height=48, fps=5, frames_written=10,
+                                    frames_dropped=0, started_at=0.0))
+    c.last_file = md
+    target = tmp_path / "пакет.zip"
+    assert c.save_as(target).startswith("Сохранено")
+    with zipfile.ZipFile(target) as archive:
+        names = archive.namelist()
+    assert mp4.name in names and any(name.endswith(".docx") for name in names) and any(name.endswith(".md") for name in names)
+
+
+def test_save_as_package_without_sidecar_video_has_no_mp4(app, tmp_path):
+    # волна 3 (Q5): без sidecar/видео пакет собирается из транскрипта и Word — без падений
+    import zipfile
+
+    from govorilka.transcript import Utterance
+
+    c, _ = app
+    c.transcript = Transcript(datetime(2026, 12, 19, 12, 30), "Планёрка")
+    c.transcript.add(Utterance("Я", 1.0, "Начинаем.", 2.0, "mic", "Я"))
+    target = tmp_path / "пакет.zip"
+    assert c.save_as(target).startswith("Сохранено")
+    with zipfile.ZipFile(target) as archive:
+        assert all(not name.endswith(".mp4") for name in archive.namelist())

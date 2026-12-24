@@ -8,8 +8,11 @@
 from __future__ import annotations
 
 import re
+import zipfile
 from datetime import datetime
+from pathlib import Path
 
+from govorilka import docx_export
 from govorilka.transcript import SOURCE_MARK, SOURCE_NOTE, format_line, format_offset
 
 _SERVICE_SOURCES = (SOURCE_MARK, SOURCE_NOTE)  # служебные строки (паузы, отметки): без говорящего и ссылок
@@ -98,3 +101,40 @@ def obsidian_markdown(transcript: object) -> str:
     except (AttributeError, TypeError, ValueError):
         return ""
     return "\n".join(lines)
+
+
+def _existing_video(video_path: object) -> Path | None:
+    """Видео для пакета: только существующий файл; мусор и отсутствие — пакет просто без видео."""
+    try:
+        path = Path(video_path)  # type: ignore[arg-type]  # путь может прийти чем угодно от вызывающего
+    except (TypeError, ValueError):
+        return None
+    return path if path.is_file() else None
+
+
+def write_package(target: Path, transcript: object, video_path: object = None) -> None:
+    """Пакет созвона (.zip) для отправки людям: транскрипт с итогами (.md), Word (.docx) и видео, если есть.
+
+    Видео пишется потоком с диска без пережатия (оно уже сжато, а весить может гигабайты).
+    Разговора нет — русская ValueError; файл собирается через временный: читатель не увидит половину пакета.
+    """
+    try:
+        target = Path(target)  # путь строкой от вызывающего — нормализуем
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Не указан файл для сохранения пакета") from exc
+    try:
+        markdown = transcript.to_markdown()  # type: ignore[attr-defined]  # разговор приходит duck-typed
+        stem = Path(transcript.default_filename()).stem  # type: ignore[attr-defined]
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise ValueError("Пока нечего собирать в пакет") from exc
+    if not isinstance(markdown, str):
+        raise ValueError("Пока нечего собирать в пакет")
+    video = _existing_video(video_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temp = target.with_name(target.name + ".part")
+    with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(f"{stem}.md", markdown)
+        archive.writestr(f"{stem}.docx", docx_export.document_bytes(markdown))
+        if video is not None:
+            archive.write(video, arcname=video.name, compress_type=zipfile.ZIP_STORED)
+    temp.replace(target)

@@ -25,7 +25,7 @@ from govorilka.audio import AudioError
 from govorilka.audio_base import PermissionDeniedError
 from urllib.parse import quote
 
-from govorilka import ai, assistant, desktop_apps, docx_export, export, features, glossary, hwpreset, models, search, secrets_store, summary, textclean, tts, updates, version, words
+from govorilka import ai, assistant, desktop_apps, docx_export, export, features, glossary, hwpreset, models, search, screenrec, secrets_store, summary, textclean, tts, updates, version, words
 from govorilka.claude_bridge import ClaudeNotFoundError, build_prompt, open_in_claude
 from govorilka.dictation import Dictation, SpeechGate
 from govorilka.config import FROZEN, DATA_DIR, SOURCE_MIC, SOURCE_SYSTEM, SPEAKER_FILE, SPEAKER_OTHERS, Settings, load_settings, save_settings
@@ -999,6 +999,9 @@ class Controller:
         if target.suffix.lower() == ".docx":  # Word: zip с XML внутри, обычной записью текста тут не обойтись
             docx_export.write(target, self.transcript.to_markdown())
             return f"Сохранено: {target}"
+        if target.suffix.lower() == ".zip":  # пакет созвона: транскрипт + Word + видео по sidecar (волна 3, Q5)
+            export.write_package(target, self.transcript, self._package_video())
+            return f"Сохранено: {target}"
         if target.suffix.lower() == ".txt":
             text = self.transcript.to_plain_text()
         elif obsidian:  # волна 3 (Q6): Markdown для Obsidian/Notion — frontmatter и [[wikilinks]]
@@ -1007,6 +1010,16 @@ class Controller:
             text = self.transcript.to_markdown()
         write_atomic(target, text)
         return f"Сохранено: {target}"
+
+    def _package_video(self) -> Path | None:
+        """Видео текущего созвона для пакета: по sidecar рядом с файлом транскрипта, как в окне видео."""
+        if not self.last_file:
+            return None
+        try:
+            info = screenrec.read_sidecar(self.last_file)
+        except Exception:  # noqa: BLE001 — sidecar мусором: пакет просто без видео
+            return None
+        return info.path if info is not None and info.path.is_file() else None
 
     def markdown_for_export(self) -> str:
         """Markdown для PDF: рендерит Qt-слой (QPdfWriter). Пустой разговор — та же ошибка, что у save_as."""

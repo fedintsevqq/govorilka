@@ -70,3 +70,57 @@ def test_obsidian_survives_garbage():
     broken = _meeting()
     broken.title = 123  # тема мусором — «Созвон», а не падение
     assert 'title: "Созвон"' in export.obsidian_markdown(broken)
+
+
+# ---------- волна 3 (Q5): пакет созвона (.zip) ----------
+
+
+def _package_video(tmp_path):
+    video = tmp_path / "2026-12-19_12-30.mp4"
+    video.write_bytes(b"\x00\x00\x00\x18ftypmp42fake-video")
+    return video
+
+
+def test_package_contains_markdown_docx_and_video(tmp_path):
+    import io
+    import zipfile
+    from xml.etree import ElementTree
+
+    transcript = _meeting()
+    video = _package_video(tmp_path)
+    target = tmp_path / "пакет.zip"
+    export.write_package(target, transcript, video)
+    stem = transcript.default_filename()[:-3]  # без .md
+    with zipfile.ZipFile(target) as archive:
+        names = archive.namelist()
+        assert f"{stem}.md" in names and f"{stem}.docx" in names and video.name in names
+        markdown = archive.read(f"{stem}.md").decode("utf-8")
+        assert "## Итоги" in markdown and "Бюджет утверждён." in markdown  # итоги внутри пакета — в .md
+        docx_root = ElementTree.fromstring(zipfile.ZipFile(io.BytesIO(archive.read(f"{stem}.docx"))).read("word/document.xml"))
+        assert "Планёрка" in "".join(docx_root.itertext())
+        assert archive.read(video.name) == video.read_bytes()
+        assert archive.getinfo(video.name).compress_type == zipfile.ZIP_STORED  # видео уже сжато — без пережатия
+
+
+def test_package_without_video_and_with_missing_video(tmp_path):
+    import zipfile
+
+    transcript = _meeting()
+    for label, video in (("none", None), ("missing", tmp_path / "нет-такого.mp4"), ("garbage", 123)):
+        target = tmp_path / f"пакет-{label}.zip"
+        export.write_package(target, transcript, video)  # нет видео — пакет просто без него, не падение
+        with zipfile.ZipFile(target) as archive:
+            assert all(not name.endswith(".mp4") for name in archive.namelist())
+            assert len(archive.namelist()) == 2
+
+
+def test_package_survives_garbage():
+    import pytest
+
+    transcript = _meeting()
+    with pytest.raises(ValueError):
+        export.write_package(None, transcript)  # цели нет — русская ошибка, а не TypeError
+    with pytest.raises(ValueError):
+        export.write_package("куда-то.zip", None)  # разговора нет — собирать нечего
+    with pytest.raises(ValueError):
+        export.write_package("куда-то.zip", object())

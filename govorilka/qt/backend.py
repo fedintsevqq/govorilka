@@ -2179,6 +2179,8 @@ class Backend(QObject):
                 suffix, obsidian, pdf = ".pdf", False, True
             elif "docx" in chosen:
                 suffix, obsidian, pdf = ".docx", False, False
+            elif "*.zip" in chosen:  # пакет созвона: собирает контроллер по расширению
+                suffix, obsidian, pdf = ".zip", False, False
             elif "*.txt" in chosen:
                 suffix, obsidian, pdf = ".txt", False, False
             elif "obsidian" in chosen or "notion" in chosen:  # Markdown для баз знаний: тот же .md, другая начинка
