@@ -239,3 +239,13 @@ def test_translate_engine_direction_and_cloud_warned_defaults(tmp_path):
     loaded = load_settings(path)
     assert loaded.translate_engine == "cloud" and loaded.translate_direction == "en-ru"
     assert loaded.translate_cloud_warned is True
+
+
+def test_noise_suppression_off_by_default_and_garbage_falls_back(tmp_path):
+    # волна 1: шумоподавление по умолчанию выключено (качество проверяет ручной smoke), мусор — в умолчание
+    assert Settings().noise_suppression is False
+    path = tmp_path / "s.json"
+    path.write_text('{"noise_suppression": "да"}', encoding="utf-8")
+    assert load_settings(path).noise_suppression is False
+    path.write_text('{"noise_suppression": true}', encoding="utf-8")
+    assert load_settings(path).noise_suppression is True

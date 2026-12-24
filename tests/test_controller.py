@@ -73,6 +73,7 @@ class FakeSession:
         self.paused = False
         self.marks = 0
         self.screen_calls = []
+        self.noise_calls = []  # волна 1: вызовы set_noise_suppression (живой тумблер шумоподавления)
         self.stopped = threading.Event()
         FakeSession.created.append(self)
 
@@ -88,6 +89,9 @@ class FakeSession:
 
     def set_screen_enabled(self, enabled):
         self.screen_calls.append(enabled)
+
+    def set_noise_suppression(self, enabled):
+        self.noise_calls.append(enabled)
 
     def pause(self):
         self.paused = True
@@ -1038,3 +1042,21 @@ def test_recording_passes_cloud_factory_only_for_cloud_engine(app):
     assert callable(FakeSession.created[-1].translator_factory)
     c.stop_recording()
     assert wait_for(lambda: c.state == AppState.IDLE)
+
+
+def test_noise_suppression_toggle_applies_live_only_when_changed_during_recording(app):
+    # волна 1: шумоподавление переключается на лету (как экран); без изменения настройки сессию не дёргаем
+    from dataclasses import replace
+
+    c, _listener = app
+    assert c.start_recording()
+    assert wait_for(lambda: c.state == AppState.RECORDING)
+    session = FakeSession.created[-1]
+    c.update_settings(replace(c.settings, participants="Аня"))  # шумодав не менялся — сессию не дёргаем
+    assert session.noise_calls == []
+    c.update_settings(replace(c.settings, noise_suppression=True))
+    c.update_settings(replace(c.settings, noise_suppression=True))  # без изменения — повторно не зовём
+    c.update_settings(replace(c.settings, noise_suppression=False))
+    assert session.noise_calls == [True, False]
+    c.stop_recording()
+    assert wait_for(lambda: c.state == AppState.IDLE and not c.busy)

@@ -614,3 +614,39 @@ def test_session_local_en_ru_without_bundle_notifies_not_crashes(tmp_path):
     assert _wait_for(lambda: any("Живой перевод недоступен" in n for n in notices))
     assert all(u.translation == "" for u in session.transcript.utterances)
     session.stop()
+
+
+def test_session_noise_suppression_prepare_and_live_toggle(tmp_path):
+    # волна 1: prepare конвейера чистит звук при включённом шумодаве и не трогает при выключенном;
+    # переключение на лету без перезапуска записи; мусор тумблер не двигает
+    import numpy as np
+
+    from govorilka.audio_base import AudioChunk
+    from govorilka.session import Session
+
+    engines = SimpleNamespace(recognizer=object(), vad=SimpleNamespace(detector=lambda: object()),
+                              speakers=SimpleNamespace(embed=None))
+    settings = SimpleNamespace(capture_mic=True, capture_system=False, participant_names=(),
+                               transcripts_path=tmp_path, echo_filter=False, record_screen=False,
+                               translate_enabled=False)
+    session = Session(settings, engines, "тест", lambda e: None, lambda *a: None)
+    session._add_source("mic", "Я", "default_mic", session._t0, False)
+    pipeline = session._sources[-1].pipeline
+    prepare = pipeline._prepare
+    assert prepare is not None
+    rng = np.random.default_rng(7)
+    noise = (0.1 * rng.standard_normal(1600)).astype(np.float32)
+    chunk = AudioChunk(noise, 100.0)
+    assert prepare(chunk).samples is chunk.samples  # выключен — звук как есть
+    session.set_noise_suppression(True)
+    cleaned = chunk
+    for index in range(20):  # прогреваем оценку шума
+        cleaned = prepare(AudioChunk(noise, 100.0 + index))
+    rms = lambda data: float(np.sqrt(np.mean(np.square(data))))  # noqa: E731
+    assert rms(cleaned.samples) < rms(noise) * 0.7
+    session.set_noise_suppression("да")  # мусор — не переключение
+    assert session._noise_on.is_set()
+    session.set_noise_suppression(False)
+    assert not session._noise_on.is_set()
+    assert prepare(chunk).samples is chunk.samples
+    pipeline.stop()

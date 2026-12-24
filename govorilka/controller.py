@@ -1264,6 +1264,14 @@ class Controller:
                     self._stop_assistant()
                     if settings.assistant_enabled and self.session is not None:
                         self._start_assistant()
+            if before.noise_suppression != settings.noise_suppression and self.session is not None:
+                # волна 1: шумоподавление переключается на лету, запись звука и текста продолжается
+                apply_noise = getattr(self.session, "set_noise_suppression", None)
+                if callable(apply_noise):
+                    try:
+                        apply_noise(settings.noise_suppression)
+                    except Exception:  # noqa: BLE001 — переключение шумодава не должно ронять запись разговора
+                        log.exception("Не применил переключение шумоподавления на лету")
             if before.record_screen != settings.record_screen and self.session is not None:
                 # M1 шаг 6 (AC-13.2): чип/трей/настройки едины; выключение видео — сразу, включение — со следующей записи
                 apply_screen = getattr(self.session, "set_screen_enabled", None)

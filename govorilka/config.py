@@ -137,6 +137,7 @@ class Settings:
     capture_mic: bool = True
     capture_system: bool = True
     echo_filter: bool = True  # убирать из микрофона звук колонок
+    noise_suppression: bool = False  # шумоподавление перед распознаванием: улица, клавиатура, кафе (волна 1)
     record_screen: bool = False  # писать экран в .mp4 рядом с транскриптом; синхронизация — в .video.json
     record_fps: int = 30  # частота кадров видео: 5/15/30; мусор отсекается при загрузке, дальше — sanitize_fps
     record_resolution: str = "native"  # native/1080/720: потолок разрешения видео (M1 шаг 2)

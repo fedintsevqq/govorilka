@@ -17,10 +17,13 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
+import numpy as np
+
 from govorilka.aec import EchoCanceller, ReferenceTee
 from govorilka.audio import AudioChunk, AudioError, AudioSystem, Capture
 from govorilka.audio_base import PermissionDeniedError
 from govorilka.config import DATA_DIR, MODELS_DIR, SAMPLE_RATE, SOURCE_MARK, SOURCE_MIC, SOURCE_NOTE, SOURCE_SYSTEM, SPEAKER_ME, SPEAKER_OTHERS, Settings
+from govorilka.denoise import NoiseSuppressor
 from govorilka.echo import is_echo
 from govorilka.engines import Engines
 from govorilka.names import assign_participants, suggest_names
@@ -160,6 +163,10 @@ class Session:
         self._screen_hub = _ScreenAudioHub()
         self._recorder: ScreenRecorder | None = None
         self.video_info: RecordingInfo | None = None  # итог записи экрана после остановки; None — экрана не было
+        self._denoisers = {SOURCE_MIC: NoiseSuppressor(), SOURCE_SYSTEM: NoiseSuppressor()}  # волна 1: фон у источников разный
+        self._noise_on = threading.Event()  # шумоподавление: снимок настройки, дальше — set_noise_suppression на лету
+        if bool(getattr(settings, "noise_suppression", False)):
+            self._noise_on.set()
         self._translator = translator
         self._translator_factory = translator_factory if callable(translator_factory) else None
         self._on_translation = on_translation if callable(on_translation) else (lambda _u: None)
@@ -237,11 +244,27 @@ class Session:
             on_relabel=self._relabel,
         )
         canceller = self._canceller
-        prepare = None
-        if canceller is not None and name == SOURCE_MIC:
-            def prepare(chunk: AudioChunk) -> AudioChunk:
-                cleaned, start = canceller.process(chunk.samples, chunk.t)
-                return AudioChunk(cleaned, start)
+        denoiser = self._denoisers.get(name)  # источник вне словаря — без шумодава, как раньше
+
+        def prepare(chunk: AudioChunk) -> AudioChunk:
+            # волна 1: эхоподавление (микрофон) → шумоподавление (оба источника) → нарезка на фразы.
+            # prepare стоит всегда: шумодав включается на лету посреди записи, конвейер не пересоздаём.
+            samples, start = chunk.samples, chunk.t
+            if canceller is not None and name == SOURCE_MIC:
+                samples, start = canceller.process(samples, start)
+            if denoiser is not None and self._noise_on.is_set():
+                try:
+                    filtered = denoiser.process(samples)
+                except Exception:  # noqa: BLE001 — шумодав не должен ронять звук: дальше пишем как есть
+                    log.exception("Шумоподавление отключено (%s): ошибка обработки звука", name)
+                    self._noise_on.clear()
+                else:
+                    if isinstance(filtered, np.ndarray) and filtered.ndim == 1:
+                        samples = filtered
+            if samples is chunk.samples and start == chunk.t:
+                return chunk
+            return AudioChunk(samples, start)
+
         pipeline = SourcePipeline(processor, detector, t0, self._on_level, prepare)
         pipeline.start()
         # M1 шаг 1: отвод в микс видео — прямо над очередью конвейера, под ReferenceTee эхоподавления;
@@ -729,6 +752,20 @@ class Session:
                          "с транскриптом, звук и транскрипт продолжаются")
         else:
             self._notify("Видео остановлено: закончилось место на диске. Звук и транскрипт продолжаются")
+
+    def set_noise_suppression(self, enabled: object) -> None:
+        """Шумоподавление на лету (волна 1): тумблер в настройках во время записи — без перезапуска.
+
+        Только настоящие True/False переключают (мусор — молча мимо, как у экрана).
+        При включении оценка шума начинается заново от текущего звука: первые фразы
+        чистятся слабее, дальше шумодав «услышит» фон.
+        """
+        if enabled is True:
+            for denoiser in self._denoisers.values():
+                denoiser.reset()
+            self._noise_on.set()
+        elif enabled is False:
+            self._noise_on.clear()
 
     def set_screen_enabled(self, enabled: object) -> None:
         """Переключение записи экрана на лету (M1 шаг 6, AC-13.2; решает OQ-1).
