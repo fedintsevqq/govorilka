@@ -81,7 +81,7 @@ jobs:
           do
             echo "::error title=Tests (UI) crash::${line}"
           done || true
-          tail -n 5 pytest-ui.txt 2>/dev/null | while IFS= read -r line
+          tail -n 25 pytest-ui.txt 2>/dev/null | while IFS= read -r line
           do
             echo "::error title=Tests (UI) tail::${line}"
           done || true

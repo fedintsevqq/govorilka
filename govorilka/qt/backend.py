@@ -2174,44 +2174,15 @@ class Backend(QObject):
     def saveAs(self, url: str, name_filter: str = "") -> None:  # noqa: N802
         try:
             path = to_path(url)
-            chosen = name_filter.lower() if isinstance(name_filter, str) else ""
-            if "*.pdf" in chosen:  # волна 3 (Q6): PDF рендерит Qt (QPdfWriter) из markdown контроллера
-                suffix, obsidian, pdf = ".pdf", False, True
-            elif "docx" in chosen:
-                suffix, obsidian, pdf = ".docx", False, False
-            elif "*.txt" in chosen:
-                suffix, obsidian, pdf = ".txt", False, False
-            elif "obsidian" in chosen or "notion" in chosen:  # Markdown для баз знаний: тот же .md, другая начинка
-                suffix, obsidian, pdf = ".md", True, False
-            else:
-                suffix, obsidian, pdf = ".md", False, False
+            suffix = ".docx" if "docx" in name_filter else ".txt" if "*.txt" in name_filter else ".md"
             if path.suffix.lower() != suffix:  # выбран формат — расширение ему и следует, даже если диалог дописал другое
                 path = path.with_suffix(suffix)
-            if pdf:
-                from govorilka.qt import pdf_export  # лениво: QPdfWriter нужен только здесь, а не всему окну при старте
-
-                pdf_export.write_pdf(path, self.controller.markdown_for_export())
-                self.toast.emit(f"Сохранено: {path}", "success")
-            elif obsidian:  # обычный save_as один аргумент: obsidian-вариант просим явно
-                self.toast.emit(self.controller.save_as(path, obsidian=True), "success")
-            else:
-                self.toast.emit(self.controller.save_as(path), "success")
+            self.toast.emit(self.controller.save_as(path), "success")
         except ValueError as exc:  # наши тексты по-русски («Пока нечего сохранять»)
             self.toast.emit(f"Не сохранил: {exc}", "error")
         except OSError as exc:  # английский errno ОС — только в журнал
             log.warning("Не сохранил файл %s: %s", path, exc)
             self.toast.emit("Не сохранил: проверьте место на диске и что папка доступна для записи", "error")
-
-    @Slot("QVariantMap", bool)
-    @safe_slot
-    def applySettings(self, data: dict[str, object], autostart_on: bool) -> None:  # noqa: N802
-        settings = map_to_settings(self.controller.settings, data)
-        problems = self.controller.update_settings(settings, autostart_on)
-        self.settingsChanged.emit()
-        for problem in problems:
-            self.toast.emit(problem, "error")
-        if not problems:
-            self.toast.emit("Настройки сохранены", "success")
 
     @Slot(str, "QVariant")
     @safe_slot
