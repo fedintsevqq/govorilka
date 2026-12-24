@@ -49,7 +49,7 @@ from govorilka import models as model_files  # имя models занято сво
 from govorilka import summary, tts
 from govorilka import caldav, icalfeed, meetings
 from govorilka.eventcal import CalEvent, CalendarStore, parse_fields
-from govorilka.qt import autopaste, capture_guard, mac_overlay, pdf_export
+from govorilka.qt import autopaste, capture_guard, mac_overlay
 from govorilka.qt.foreground import allow_foreground_handoff, bring_to_front
 from govorilka.qt.models import TranscriptModel
 from govorilka.screen_backends import ScreenTarget
@@ -2188,6 +2188,8 @@ class Backend(QObject):
             if path.suffix.lower() != suffix:  # выбран формат — расширение ему и следует, даже если диалог дописал другое
                 path = path.with_suffix(suffix)
             if pdf:
+                from govorilka.qt import pdf_export  # лениво: QPdfWriter нужен только здесь, а не всему окну при старте
+
                 pdf_export.write_pdf(path, self.controller.markdown_for_export())
                 self.toast.emit(f"Сохранено: {path}", "success")
             elif obsidian:  # обычный save_as один аргумент: obsidian-вариант просим явно
