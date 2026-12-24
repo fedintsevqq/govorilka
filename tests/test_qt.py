@@ -1,5 +1,6 @@
 """Интерфейс на Qt без экрана: иконки, модель ленты, мост к контроллеру, загрузка окон QML, трей."""
 
+import os
 import sys
 import threading
 from datetime import datetime
@@ -2795,6 +2796,12 @@ def _video_beside_transcript(tmp_path, offset_s=1.5):
     return md
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32" and os.environ.get("QT_QPA_PLATFORM", "").startswith("offscreen"),
+    reason="WMF-бэкенд QtMultimedia в offscreen на Windows детерминированно роняет процесс "
+    "(access violation при загрузке видео в QML-плеер; см. дампы CI) — тесты живут на linux/macOS "
+    "и на Windows с настоящим дисплеем",
+)
 def test_video_panel_hidden_without_video_and_shown_with_it(backend, qapp, tmp_path):
     # M2 шаг 2 (AC-14.3/14.1): без sidecar панели просмотра нет; с видео — панель и источник плеера
     from govorilka.qt.app import create_engine
@@ -2813,6 +2820,12 @@ def test_video_panel_hidden_without_video_and_shown_with_it(backend, qapp, tmp_p
     _settle_video_engine(engine, qapp)
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32" and os.environ.get("QT_QPA_PLATFORM", "").startswith("offscreen"),
+    reason="WMF-бэкенд QtMultimedia в offscreen на Windows детерминированно роняет процесс "
+    "(access violation при загрузке видео в QML-плеер; см. дампы CI) — тесты живут на linux/macOS "
+    "и на Windows с настоящим дисплеем",
+)
 def test_video_current_row_highlight_follows_position(backend, qapp, tmp_path):
     # M2 шаг 2 (AC-14.2): позиция видео подсвечивает текущую реплику в ленте
     from govorilka.qt.app import create_engine
@@ -2905,6 +2918,12 @@ def test_thumb_provider_caches_and_needs_video(backend, tmp_path):
     assert len(provider._cache) == 1
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32" and os.environ.get("QT_QPA_PLATFORM", "").startswith("offscreen"),
+    reason="WMF-бэкенд QtMultimedia в offscreen на Windows детерминированно роняет процесс "
+    "(access violation при загрузке видео в QML-плеер; см. дампы CI) — тесты живут на linux/macOS "
+    "и на Windows с настоящим дисплеем",
+)
 def test_thumb_image_loads_in_feed_with_video(backend, qapp, tmp_path):
     # M2 шаг 3 (AC-15.1/15.2): у реплики с видео в ленте появляется превью кадра её момента
     from govorilka.qt.app import create_engine
