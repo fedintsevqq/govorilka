@@ -3183,3 +3183,32 @@ def test_ask_memory_answers_with_sources(backend, qapp, tmp_path):
     assert backend.memoryAnswer["answer"].startswith("Бюджет утвердили")
     assert backend.memoryAnswer["sources"][0]["speaker"] == "Борис"
     assert backend.metaObject().indexOfMethod("askMemory(QString)") >= 0
+
+
+def test_vox_command_flow(backend, qapp, tmp_path):
+    # волна 2 (Q5): кнопка «Вокс» слушает, распознанная фраза уходит команде, ответ — в voxAnswer
+    calls = []
+
+    def fake_start():
+        calls.append("start")
+
+    def fake_stop(cancelled=False):
+        calls.append("stop")
+
+    def fake_vox(text, on_status, cancelled=lambda: False):
+        calls.append(("vox", text))
+        return "Записываю."
+
+    backend.controller.start_dictation = fake_start  # type: ignore[method-assign]
+    backend.controller.stop_dictation = fake_stop  # type: ignore[method-assign]
+    backend.controller.vox_command = fake_vox  # type: ignore[method-assign]
+
+    backend.toggleVox()
+    assert calls == ["start"]
+    assert backend.voxState == "listening"
+
+    backend._on_dictation_text("вокс, начни запись")
+    assert pump(qapp, lambda: backend.voxState == "")
+    assert ("vox", "вокс, начни запись") in calls
+    assert backend.voxAnswer == "Записываю."
+    assert backend.metaObject().indexOfMethod("toggleVox()") >= 0

@@ -344,6 +344,8 @@ class Backend(QObject):
     _memory_in = Signal(int, object, str)  # волна 4 (Q4): поколение вопроса памяти, ответ, ошибка
     memoryAnswerChanged = Signal()  # noqa: N815
     memoryAskingChanged = Signal()  # noqa: N815
+    _vox_in = Signal(int, str)  # волна 2 (Q5): поколение команды Vox, голосовой ответ
+    voxChanged = Signal()  # noqa: N815
     feedFilterChanged = Signal()  # noqa: N815 — волна 3 (Q4): смысловой фильтр ленты
     summaryChanged = Signal()  # noqa: N815
     summarySpeakingChanged = Signal()  # noqa: N815 — волна 3: озвучка итогов стартовала/закончилась
@@ -487,6 +489,11 @@ class Backend(QObject):
         self._memory_generation = 0  # волна 4 (Q4): поколение вопроса памяти — ответы не по порядку не показываем
         self._memory_answer: dict = {"answer": "", "sources": []}
         self._memory_asking = False
+        self._vox_generation = 0  # волна 2 (Q5): поколение команды Vox — ответы не по порядку не показываем
+        self._vox_listening = False  # захват диктовки идёт ради команды, а не текста в буфер
+        self._vox_expect = False  # нажали «выключить» и ждём распознанную фразу (фаза "" придёт раньше текста)
+        self._vox_working = False
+        self._vox_answer = ""
         self._feed_filter = ""  # волна 3 (Q4): пусто — вся лента, иначе один смысловой сорт реплик
         feed_timer = QTimer(self)
         feed_timer.setInterval(3_600_000)  # чужие календари живут своей жизнью — сверяемся раз в час
@@ -524,6 +531,7 @@ class Backend(QObject):
             (self._caldav_resync_in, self._on_caldav_resync),
             (self._search_in, self._on_search_done),
             (self._memory_in, self._on_memory_done),
+            (self._vox_in, self._on_vox_done),
             (self._model_progress_in, self._on_model_progress),
             (self._model_done_in, self._on_model_done),
             (self._translation_in, self._on_translation),
@@ -2171,6 +2179,88 @@ class Backend(QObject):
         self._memory_answer = {"answer": "", "sources": []}
         self.memoryAnswerChanged.emit()
 
+    # ---------- голосовой ассистент Vox (волна 2, Q5) ----------
+
+    def _vox_state(self) -> str:
+        return "working" if self._vox_working else "listening" if self._vox_listening else ""
+
+    voxState = Property(str, _vox_state, notify=voxChanged)  # noqa: N815
+    voxAnswer = Property(str, lambda self: self._vox_answer, notify=voxChanged)  # noqa: N815
+
+    @Slot()
+    @safe_slot
+    def toggleVox(self) -> None:  # noqa: N802
+        """Кнопка «Вокс»: нажать — слушать команду, нажать ещё раз — выполнить сказанное.
+
+        Захват тот же, что у диктовки (start_dictation/stop_dictation); распознанный текст
+        приходит обычным путём, но уходит не в буфер обмена, а команде контроллера.
+        """
+        if self._vox_working:
+            self.toast.emit("Вокс ещё выполняет предыдущую команду", "notice")
+            return
+        if self._vox_listening:
+            self._vox_expect = True  # фаза "" придёт раньше текста — не сбрасывать ожидание
+            self.controller.stop_dictation()
+            return
+        self._vox_answer = ""
+        self._vox_listening = True
+        self.controller.start_dictation()
+        self.voxChanged.emit()
+        QTimer.singleShot(1500, self._vox_still_absent)
+
+    def _vox_still_absent(self) -> None:
+        """Захват не стартовал (Говорилка занята) — фаза диктовки так и осталась пустой."""
+        if self._vox_listening and not self._vox_expect and not self._dictation_phase:
+            self._vox_listening = False
+            self._vox_answer = "Не могу сейчас слушать: Говорилка занята другой работой."
+            self.voxChanged.emit()
+
+    def _run_vox(self, text: str) -> None:
+        self._vox_generation += 1
+        generation = self._vox_generation
+        self._vox_working = True
+        self.voxChanged.emit()
+
+        def work() -> None:
+            try:
+                answer = self.controller.vox_command(text, lambda _status: None)
+            except Exception:  # noqa: BLE001 — команда не удалась, человек должен услышать причину
+                log.exception("Команда Vox не выполнилась")
+                answer = "Команда не выполнилась: подробности в журнале govorilka.log"
+            self._vox_in.emit(generation, answer if isinstance(answer, str) else "")
+
+        threading.Thread(target=work, name="vox-command", daemon=True).start()
+
+    def _on_vox_done(self, generation: int, answer: str) -> None:
+        if generation != self._vox_generation:
+            return  # ответ на команду, которую человек уже сменил, — не показываем
+        self._vox_working = False
+        self._vox_answer = answer
+        self.voxChanged.emit()
+        self._speak_vox(answer)
+
+    def _speak_vox(self, text: str) -> None:
+        """Ответ Vox — голосом, если голос Piper уже скачан (качать ради ответа молча не будем)."""
+        if not text.strip():
+            return
+        voice = self.controller.settings.assistant_voice_id or "dmitri"
+        try:
+            folder = tts.voice_dir(voice)
+            name = tts.VOICES[voice]["name"]
+            if not (folder / f"{name}.onnx").exists() or not (folder / f"{name}.onnx.json").exists():
+                return
+        except Exception:  # noqa: BLE001 — нет голоса, ответ всё равно увидит окно
+            return
+        tts.speak_async(text, voice, on_error=lambda _error: None)
+
+    @Slot()
+    @safe_slot
+    def clearVox(self) -> None:  # noqa: N802
+        """Скрыть карточку ответа Vox (запоздалый ответ старое не вернёт)."""
+        self._vox_generation += 1
+        self._vox_answer = ""
+        self.voxChanged.emit()
+
     @Slot(str, str, int, str)
     @safe_slot
     def runSearch(self, query: str, speaker: str = "", days: int = 0, kind: str = "") -> None:  # noqa: N802
@@ -2703,6 +2793,10 @@ class Backend(QObject):
             self._dictation_level = 0.0
             self.dictationLevelChanged.emit()
         self.dictationChanged.emit()
+        if phase == "" and self._vox_listening and not self._vox_expect:
+            # захват закончился без текста (отпустили до речи): слушать больше нечего
+            self._vox_listening = False
+            self.voxChanged.emit()
 
     def _dictation_notice(self, text: str, ms: int = 3500) -> None:
         """Короткая подпись в плашке диктовки: окно Говорилки в этот момент обычно спрятано, тост не увидят."""
@@ -2717,6 +2811,15 @@ class Backend(QObject):
         QTimer.singleShot(ms, clear)
 
     def _on_dictation_text(self, text: str) -> None:
+        if self._vox_listening or self._vox_expect:  # волна 2 (Q5): фраза — команда, а не текст в буфер
+            self._vox_listening = False
+            self._vox_expect = False
+            if not text.strip():
+                self._vox_answer = "Не расслышал команду."
+                self.voxChanged.emit()
+                return
+            self._run_vox(text)
+            return
         if not text.strip():
             self._dictation_notice("Не расслышал. Говорите, пока держите клавиши", 2500)
             return

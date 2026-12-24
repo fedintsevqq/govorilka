@@ -282,6 +282,14 @@ ApplicationWindow {
                     }
                 }
             }
+            IconButton {
+                iconName: "mic"
+                iconColor: backend.voxState !== "" ? Theme.accent : Theme.textSecondary
+                tip: backend.voxState === "listening" ? "Вокс слушает: скажите команду и нажмите ещё раз, чтобы выполнить"
+                     : backend.voxState === "working" ? "Вокс выполняет команду…"
+                     : "Вокс — голосовой ассистент: «начни запись», «сделай итоги», «что мы решили про…»"
+                onClicked: backend.toggleVox()
+            }
             IconButton { iconName: "open"; tip: "Расшифровать аудио или видео"; onClicked: openDialog.open(); enabled: window.idle }
             IconButton { iconName: "folder"; tip: "Папка с транскриптами"; onClicked: backend.openFolder() }
             IconButton { iconName: "settings"; tip: "Настройки"; onClicked: settingsWindow.open() }
@@ -334,6 +342,38 @@ ApplicationWindow {
                 onClicked: backend.installError !== "" ? backend.downloadUpdate() : backend.installUpdate()
             }
             IconButton { iconName: "close"; size: 30; visible: !backend.installing; tip: "Напомнить позже: плашка скроется до следующего запуска"; onClicked: backend.dismissUpdate() }
+        }
+    }
+
+    // ---------- карточка ответа Vox (волна 2, Q5) ----------
+    Rectangle {
+        visible: (backend.voxAnswer || "") !== ""
+        anchors { top: updateBar.shown ? updateBar.bottom : topBar.bottom; left: parent.left; right: parent.right; leftMargin: 16; rightMargin: 16; topMargin: 10 }
+        z: 5
+        implicitHeight: voxRow.implicitHeight + 16
+        radius: Theme.radiusCore
+        color: Theme.core
+        border.color: Theme.accent
+
+        RowLayout {
+            id: voxRow
+            anchors.fill: parent
+            anchors.margins: 8
+            anchors.leftMargin: 14
+            anchors.rightMargin: 6
+            spacing: 10
+
+            Icon { name: "sparkle"; size: 17; color: Theme.accent; Layout.alignment: Qt.AlignTop }
+            Text {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                maximumLineCount: 6
+                elide: Text.ElideRight
+                text: backend.voxAnswer || ""
+                font.pixelSize: Theme.fontBody
+                color: Theme.text
+            }
+            IconButton { iconName: "close"; size: 30; tip: "Скрыть ответ"; onClicked: backend.clearVox() }
         }
     }
 

@@ -25,7 +25,7 @@ from govorilka.audio import AudioError
 from govorilka.audio_base import PermissionDeniedError
 from urllib.parse import quote
 
-from govorilka import ai, assistant, desktop_apps, docx_export, export, features, glossary, hwpreset, memory, models, search, screenrec, secrets_store, summary, textclean, tts, updates, version, words
+from govorilka import ai, assistant, desktop_apps, docx_export, export, features, glossary, hwpreset, memory, models, search, screenrec, secrets_store, summary, textclean, tts, updates, version, vox, words
 from govorilka.claude_bridge import ClaudeNotFoundError, build_prompt, open_in_claude
 from govorilka.dictation import Dictation, SpeechGate
 from govorilka.config import FROZEN, DATA_DIR, SOURCE_MIC, SOURCE_SYSTEM, SPEAKER_FILE, SPEAKER_OTHERS, Settings, load_settings, save_settings
@@ -1191,6 +1191,46 @@ class Controller:
         finally:
             done.set()
             server.stop()
+
+    def vox_command(self, text: object, on_status: Callable[[str], None],
+                    cancelled: Callable[[], bool] = lambda: False) -> str:
+        """Голосовая команда Vox (волна 2, Q5): фраза — в действие, человеку — короткий голосовой ответ.
+
+        Разбор фразы — vox.parse; исполнение переиспользует те же методы, что кнопки и горячие клавиши:
+        запись, пауза, отметка, итоги и память созвонов. Длинные ответы (итоги, память) показываются
+        в окне; голосом их читает бэкенд.
+        """
+        cmd = vox.parse(text)
+        if cmd.action == "record_start":
+            if self.state in (AppState.RECORDING, AppState.PAUSED):
+                return "Запись уже идёт."
+            return "Записываю." if self.start_recording() else "Сейчас не могу начать запись."
+        if cmd.action == "record_stop":
+            if self.state not in (AppState.RECORDING, AppState.PAUSED):
+                return "Запись не идёт."
+            self.stop_recording()
+            return "Запись остановлена, сохраняю."
+        if cmd.action == "pause":
+            if self.state not in (AppState.RECORDING, AppState.PAUSED):
+                return "Запись не идёт — пауза не нужна."
+            self.toggle_pause()
+            return "Пауза." if self.state == AppState.PAUSED else "Запись продолжается."
+        if cmd.action == "mark":
+            return "Отметил ★." if self.add_mark() else "Отметка ставится во время записи."
+        if cmd.action == "summary":
+            try:
+                self.make_summary(on_status, cancelled)
+            except summary.SummaryError as exc:
+                return str(exc)
+            return "Итоги готовы."
+        if cmd.action == "memory":
+            try:
+                return self.memory_ask(cmd.arg, on_status, cancelled).answer
+            except summary.SummaryError as exc:
+                return str(exc)
+        if cmd.action == "help":
+            return vox.HELP
+        return vox.UNKNOWN
 
     def glossary_pairs(self) -> list[tuple[str, str]]:
         """Пары личного словаря для окна настроек: (вариант, написание)."""
