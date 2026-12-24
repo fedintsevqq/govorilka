@@ -393,6 +393,13 @@ ApplicationWindow {
                         color: window.live ? Theme.text : Theme.textTertiary
                         Behavior on color { ColorAnimation { duration: Theme.base } }
                     }
+                    Text {   // волна 0 шаг 3: задержка «сказал → текст»; пока неизвестна — не показываем
+                        Layout.alignment: Qt.AlignHCenter
+                        visible: window.live && backend.recognitionLatency >= 0
+                        text: "текст через ~" + backend.recognitionLatency.toFixed(1).replace(".", ",") + " с"
+                        font.pixelSize: 13
+                        color: Theme.textTertiary
+                    }
                     Text {
                         Layout.fillWidth: true
                         horizontalAlignment: Text.AlignHCenter

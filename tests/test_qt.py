@@ -2900,3 +2900,10 @@ def test_thumb_image_loads_in_feed_with_video(backend, qapp, tmp_path):
         return any(i.property("thumbReady") for i in bodies_all(root) if i.objectName() == "speechRow")
 
     assert pump(qapp, thumb_ready, timeout=5.0)
+
+
+def test_backend_recognition_latency_relay(backend, qapp):
+    # волна 0 шаг 3: задержка «сказал → текст» доходит от контроллера (любой поток) до свойства окна
+    assert backend.recognitionLatency == -1.0  # пока неизвестно — подпись в UI скрыта
+    backend.controller.listener.on_recognition_latency(1.25)
+    assert pump(qapp, lambda: backend.recognitionLatency == 1.25)

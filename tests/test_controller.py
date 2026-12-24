@@ -18,6 +18,7 @@ from govorilka.transcript import Transcript
 class Recorder(Listener):
     def __init__(self):
         self.states, self.errors, self.statuses, self.finished, self.permissions = [], [], [], [], []
+        self.latencies = []
         self.disk_answers, self.disk_frees = [False], []
 
     def on_disk_low(self, free_bytes):
@@ -38,6 +39,9 @@ class Recorder(Listener):
 
     def on_permission(self, error):
         self.permissions.append(error)
+
+    def on_recognition_latency(self, seconds):
+        self.latencies.append(seconds)
 
 
 class FakeHotkeys:
@@ -937,3 +941,52 @@ def test_video_recovery_at_app_start_restores_crashed_part(app, tmp_path):
         raise AssertionError(f"files={files} threads={threads} {probe_report}")
     assert final.exists()
     assert not part.exists()
+
+
+# ---------- волна 0, шаг 3: задержка «сказал → текст» ----------
+
+
+def test_recognition_delay_math_and_garbage():
+    from govorilka.controller import recognition_delay_s
+
+    assert recognition_delay_s(10.5, 9.5) == 1.0
+    assert recognition_delay_s(10.0, 10.0) == 0.0
+    assert recognition_delay_s(10.0, 10.4) == 0.0  # мелкое расхождение меток — ноль, а не минус
+    assert recognition_delay_s(10.0, 20.0) == -1.0  # метки разошлись сильно — не верим
+    assert recognition_delay_s(10000.0, 0.0) == -1.0  # абсурд — неизвестно
+    assert recognition_delay_s(None, 1.0) == -1.0
+    assert recognition_delay_s("x", 1.0) == -1.0
+    assert recognition_delay_s(True, 0.0) == -1.0  # bool — не число здесь
+    assert recognition_delay_s(float("nan"), 1.0) == -1.0
+    assert recognition_delay_s(float("inf"), 1.0) == -1.0
+    assert recognition_delay_s([], {}) == -1.0
+
+
+def test_final_speech_reports_recognition_latency(app):
+    from types import SimpleNamespace
+
+    from govorilka.pipeline import TextEvent
+
+    c, events = app
+    final = TextEvent("mic", "Я", "final", "привет", 9.0, 9.5)
+    c._on_session_text(final)  # сессии ещё нет — молчим и не падаем
+    assert events.latencies == []
+    c.session = SimpleNamespace(elapsed=lambda: 10.5)
+    c._on_session_text(final)
+    assert c.recognition_latency_s == 1.0 and events.latencies == [1.0]
+    c._on_session_text(TextEvent("system", "Собеседник", "partial", "при", 10.0, 10.2))
+    assert events.latencies == [1.0]  # незаконченные фразы не считаем
+    c._on_session_text(TextEvent("note", "", "final", "Отметка", 10.5, 10.5))
+    assert events.latencies == [1.0]  # служебные строки — не речь
+    c.session = SimpleNamespace(elapsed=lambda: float("nan"))
+    c._on_session_text(final)
+    assert events.latencies == [1.0] and c.recognition_latency_s == 1.0  # мусор — прежнее значение цело
+
+
+def test_recording_start_resets_recognition_latency(app):
+    c, events = app
+    c.recognition_latency_s = 2.5  # остаток прошлой записи
+    assert c.start_recording("Планёрка")
+    assert c.recognition_latency_s == -1.0 and events.latencies == [-1.0]
+    c.stop_recording()
+    assert wait_for(lambda: c.state == AppState.IDLE)

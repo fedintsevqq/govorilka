@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Callable
 import shutil
 import subprocess
@@ -27,7 +28,7 @@ from urllib.parse import quote
 from govorilka import ai, assistant, desktop_apps, docx_export, features, glossary, hwpreset, models, search, secrets_store, summary, textclean, tts, updates, version, words
 from govorilka.claude_bridge import ClaudeNotFoundError, build_prompt, open_in_claude
 from govorilka.dictation import Dictation, SpeechGate
-from govorilka.config import FROZEN, DATA_DIR, SOURCE_SYSTEM, SPEAKER_FILE, SPEAKER_OTHERS, Settings, load_settings, save_settings
+from govorilka.config import FROZEN, DATA_DIR, SOURCE_MIC, SOURCE_SYSTEM, SPEAKER_FILE, SPEAKER_OTHERS, Settings, load_settings, save_settings
 from govorilka.engines import Engines, load_engines
 from govorilka.filejob import CANCELLED, FileJob
 from govorilka.hotkeys import (
@@ -54,6 +55,24 @@ _SCREEN_UNSET = object()  # источник экрана не выбирали:
 AUTO_CHECK_DELAY_S = 8.0  # даём окну и моделям спокойно запуститься
 AUTO_CHECK_EVERY_S = 24 * 3600
 RECORDING_FREE_MIN = 500 * 1024 * 1024  # запас места под запись: текст пишется весь созвон, место должно быть заранее
+RECOGNITION_DELAY_MAX_S = 300.0  # волна 0 шаг 3: дольше пяти минут «задержка» — уже не задержка, а неправда
+
+
+def recognition_delay_s(elapsed: object, end: object) -> float:
+    """Задержка «сказал → текст» (волна 0 шаг 3): сколько прошло от конца фразы до её появления.
+
+    Оба значения — секунды от начала записи (настенный таймлайн pipeline; пауза его не сдвигает:
+    во время паузы звука нет, и метки фраз после неё остаются честными).
+    -1.0 — «неизвестно»: мусорный тип, NaN/inf, метки сильно разошлись или задержка абсурдна.
+    Мелкое расхождение меток (текст пришёл формально раньше конца фразы) — 0.0, а не минус.
+    """
+    for value in (elapsed, end):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            return -1.0
+    delay = float(elapsed) - float(end)
+    if delay > RECOGNITION_DELAY_MAX_S or delay < -1.0:
+        return -1.0
+    return max(delay, 0.0)
 
 
 def _disk_room_error(folder: Path) -> str | None:
@@ -87,6 +106,7 @@ class Listener:
     def on_status(self, text: str) -> None: ...
     def on_text(self, event: TextEvent) -> None: ...
     def on_translation(self, utterance: Utterance) -> None: ...  # LT-1: реплика получила живой перевод — обновить ленту
+    def on_recognition_latency(self, seconds: float) -> None: ...  # волна 0 шаг 3: задержка «сказал → текст»; < 0 — неизвестно
     def on_level(self, source: str, level: float) -> None: ...
     def on_transcript(self, transcript: Transcript, path: Path) -> None: ...
     def on_file_progress(self, value: float) -> None: ...
@@ -159,6 +179,7 @@ class Controller:
         self._reachable = ai.reachable
         self._dictation_run: _DictationRun | None = None
         self._hw_preset_light: str | None = None  # волна 0 шаг 2: лёгкая модель, выбранная пресетом при старте (для подсказки)
+        self.recognition_latency_s = -1.0  # волна 0 шаг 3: последняя честная задержка «сказал → текст»; -1 — ещё неизвестно
         self._assistant: assistant.CallAssistant | None = None
         self._dictation_lock = threading.Lock()
         self.hotkeys = hotkeys or HotkeyWatcher(
@@ -536,6 +557,8 @@ class Controller:
             }.get(self.state, "Сейчас занято: дождитесь конца текущей работы")
             self.listener.on_status(reason)
             return False
+        self.recognition_latency_s = -1.0  # волна 0 шаг 3: задержка прошлой записи к новой не относится
+        self.listener.on_recognition_latency(-1.0)
         self._set_state(AppState.STARTING)
         self._maybe_cleanup_videos()  # M1 шаг 7: на старте записи тоже проверяем срок видео (фоном)
         threading.Thread(target=self._start_worker, args=(title,), name="start-recording", daemon=True).start()
@@ -631,6 +654,14 @@ class Controller:
 
     def _on_session_text(self, event: TextEvent) -> None:
         self.listener.on_text(event)
+        if event.kind == "final" and event.source in (SOURCE_MIC, SOURCE_SYSTEM):
+            # волна 0 шаг 3: это и есть момент «сказал → текст» — для незаконченных фраз
+            # и служебных строк задержка нечестна, мусорные метки прежнее значение не стирают
+            session = self.session
+            delay = recognition_delay_s(session.elapsed() if session is not None else None, event.end)
+            if delay >= 0.0:
+                self.recognition_latency_s = delay
+                self.listener.on_recognition_latency(delay)
         helper = self._assistant
         if helper is None:
             return

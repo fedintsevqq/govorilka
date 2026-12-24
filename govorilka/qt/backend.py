@@ -346,6 +346,7 @@ class Backend(QObject):
     _model_progress_in = Signal(float)
     _model_done_in = Signal(str, str)
     _translation_in = Signal(object)  # LT-1 шаг 5: реплика получила перевод (фоновый поток сессии)
+    _recognition_latency_in = Signal(float)  # волна 0 шаг 3: задержка «сказал → текст» (фоновый поток сессии)
     _translation_model_progress_in = Signal(float)
     _translation_model_done_in = Signal(str)  # ошибка текстом; "" — бандл установлен
     translationModelChanged = Signal()  # noqa: N815 — состояние модели перевода для карточки в настройках
@@ -363,6 +364,7 @@ class Backend(QObject):
     stateChanged = Signal()  # noqa: N815
     statusChanged = Signal()  # noqa: N815
     elapsedChanged = Signal()  # noqa: N815
+    recognitionLatencyChanged = Signal()  # noqa: N815 — волна 0 шаг 3: подпись «текст через ~N с» под таймером
     levelsChanged = Signal()  # noqa: N815
     progressChanged = Signal()  # noqa: N815
     settingsChanged = Signal()  # noqa: N815
@@ -396,6 +398,7 @@ class Backend(QObject):
         self._live_text = ""
         self._status = "Готово. Нажмите запись или откройте аудио/видео."
         self._elapsed = "00:00"
+        self._recognition_latency = -1.0  # волна 0 шаг 3: -1 — задержка ещё неизвестна, подпись скрыта
         self._levels = {SOURCE_MIC: 0.0, SOURCE_SYSTEM: 0.0}
         self._shown_levels = {SOURCE_MIC: 0.0, SOURCE_SYSTEM: 0.0}
         self._progress = 0.0
@@ -511,6 +514,7 @@ class Backend(QObject):
             (self._model_progress_in, self._on_model_progress),
             (self._model_done_in, self._on_model_done),
             (self._translation_in, self._on_translation),
+            (self._recognition_latency_in, self._on_recognition_latency),
             (self._translation_model_progress_in, self._on_translation_model_progress),
             (self._translation_model_done_in, self._on_translation_model_done),
             (self._dictation_text_in, self._on_dictation_text),
@@ -626,6 +630,11 @@ class Backend(QObject):
         return self._elapsed
 
     elapsed = Property(str, _get_elapsed, notify=elapsedChanged)
+
+    def _get_recognition_latency(self) -> float:
+        return self._recognition_latency
+
+    recognitionLatency = Property(float, _get_recognition_latency, notify=recognitionLatencyChanged)  # noqa: N815
 
     micLevel = Property(float, lambda self: self._shown_levels[SOURCE_MIC], notify=levelsChanged)  # noqa: N815
     systemLevel = Property(float, lambda self: self._shown_levels[SOURCE_SYSTEM], notify=levelsChanged)  # noqa: N815
@@ -2750,6 +2759,12 @@ class Backend(QObject):
         """LT-1 шаг 5: фоновый перевод дошёл — лента покажет вторую строку (или снимет «перевожу…»)."""
         self._schedule_refresh()
 
+    def _on_recognition_latency(self, seconds: float) -> None:
+        """Волна 0 шаг 3: контроллер измерил задержку «сказал → текст» — обновить подпись под таймером."""
+        if seconds != self._recognition_latency:
+            self._recognition_latency = seconds
+            self.recognitionLatencyChanged.emit()
+
     @Slot(int)
     @safe_slot
     def retryTranslation(self, row: int) -> None:  # noqa: N802
@@ -2956,6 +2971,9 @@ class _Relay(Listener):
 
     def on_translation(self, utterance: Utterance) -> None:
         self._b._translation_in.emit(utterance)
+
+    def on_recognition_latency(self, seconds: float) -> None:
+        self._b._recognition_latency_in.emit(seconds)
 
     def on_level(self, source: str, level: float) -> None:
         self._b._level_in.emit(source, level)

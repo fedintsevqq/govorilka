@@ -62,6 +62,13 @@ Window {
                 font.features: { "tnum": 1 }
                 color: Theme.textSecondary
             }
+            Text {   // волна 0 шаг 3: задержка «сказал → текст»; пока неизвестна — не показываем
+                anchors.verticalCenter: parent.verticalCenter
+                visible: backend.recognitionLatency >= 0
+                text: "текст через ~" + backend.recognitionLatency.toFixed(1).replace(".", ",") + " с"
+                font.pixelSize: 13
+                color: Theme.textSecondary
+            }
             Text {   // живая транскрипция: последняя недосказанная фраза — видно и на плашке
                 anchors.verticalCenter: parent.verticalCenter
                 visible: backend.liveText !== ""
