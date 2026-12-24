@@ -42,7 +42,8 @@ WATCHER_JOIN_S = 5.0
 WINDOW_NAMES_RETRY_S = 10.0  # список участников открывают не сразу: вторая попытка прочитать окно через десять секунд
 TRANSLATION_LAG_S = 10.0  # очередь живого перевода отстала больше — показываем признак отставания (FR-T3)
 TRANSLATION_DRAIN_S = 2.0  # на остановке дожимаем переводы не дольше этого, остаток — failed (AC-T3.2)
-TRANSLATION_BUNDLE = "translation-ru-en"  # папка локальной модели перевода в MODELS_DIR (каталог — шаг 4 плана LT-1)
+TRANSLATION_BUNDLE = "translation-ru-en"  # папка локальной модели перевода RU→EN в MODELS_DIR (каталог — шаг 4 плана LT-1)
+TRANSLATION_BUNDLES = {"ru-en": TRANSLATION_BUNDLE, "en-ru": "translation-en-ru"}  # LT-2: EN→RU локально пока без бандла
 _SCREEN_PRESET_HINTED: dict[str, bool] = {"done": False}  # авто-пресет качества видео уже объяснили человеку (M1 шаг 2)
 
 
@@ -126,7 +127,8 @@ class Session:
         on_notice: Callable[[str], None] = lambda _: None,
         screen_source: object = None,  # источник кадров для записи экрана; None — Qt-источник при старте
         disk_low_dialog: object = None,  # диалог «мало места» (M1 шаг 7, FR-9): True — пишем дальше; None — нет диалога
-        translator: object = None,  # движок живого перевода (LT-1); None — локальная модель при первом переводе
+        translator: object = None,  # движок живого перевода (LT-1); None — фабрика или локальная модель при первом переводе
+        translator_factory: Callable[[], object] | None = None,  # LT-2: фабрика движка от контроллера (облако); None — локально
         on_translation: Callable[[Utterance], None] = lambda _: None,  # реплика получила перевод: обновить ленту
     ) -> None:
         # настройки мусором: нет ни одного источника — тот же понятный отказ, а не AttributeError
@@ -159,8 +161,11 @@ class Session:
         self._recorder: ScreenRecorder | None = None
         self.video_info: RecordingInfo | None = None  # итог записи экрана после остановки; None — экрана не было
         self._translator = translator
+        self._translator_factory = translator_factory if callable(translator_factory) else None
         self._on_translation = on_translation if callable(on_translation) else (lambda _u: None)
         self._translate_on = bool(getattr(settings, "translate_enabled", False))
+        _direction = getattr(settings, "translate_direction", "ru-en")  # снимок на старте записи, как _translate_on
+        self._translate_direction = _direction if _direction in ("ru-en", "en-ru") else "ru-en"
         self._translation_queue: queue.Queue = queue.Queue()
         self._translation_thread: threading.Thread | None = None
         self._translation_stop = threading.Event()
@@ -512,7 +517,7 @@ class Session:
     # ---------- живой перевод реплик (LT-1) ----------
 
     def _ensure_translator(self) -> bool:
-        """Движок перевода: внедрённый (тесты) или локальная модель из MODELS_DIR.
+        """Движок перевода: внедрённый (тесты), фабрика контроллера (облако, LT-2) или локальная модель.
 
         Недоступен — одно уведомление и перевод выключен до следующей сессии:
         запись разговора из-за перевода не страдает никогда.
@@ -524,15 +529,19 @@ class Session:
         from govorilka.translate import LocalTranslator, TranslateError
 
         try:
-            self._translator = LocalTranslator(MODELS_DIR / TRANSLATION_BUNDLE)
+            if self._translator_factory is not None:
+                self._translator = self._translator_factory()  # облако: нет ключа — TranslateError по-русски (AC-T1.2)
+            else:
+                bundle = TRANSLATION_BUNDLES.get(self._translate_direction, TRANSLATION_BUNDLE)
+                self._translator = LocalTranslator(MODELS_DIR / bundle)
         except TranslateError as exc:
             self._notify(f"Живой перевод недоступен: {exc}")
             self._translate_on = False
             self._translator = None
             return False
-        except Exception:  # noqa: BLE001 — любая беда с моделью: только уведомление
-            log.exception("Модель перевода не загрузилась")
-            self._notify("Живой перевод недоступен: не загрузилась модель перевода")
+        except Exception:  # noqa: BLE001 — любая беда с движком: только уведомление
+            log.exception("Движок перевода не подготовился")
+            self._notify("Живой перевод недоступен: не удалось подготовить движок перевода")
             self._translate_on = False
             return False
         return True
@@ -578,7 +587,8 @@ class Session:
                 continue
             updated: Utterance | None = None
             with self._lock:
-                updated = self.transcript.set_translation(utterance, result)
+                # LT-2: язык перевода — от движка (локальный/фейк по умолчанию EN), нужен подписи в файле и ленте
+                updated = self.transcript.set_translation(utterance, result, getattr(self._translator, "lang", ""))
                 if updated is not None:
                     self._translation_failed.pop(id(utterance), None)
                     self.saver.save()

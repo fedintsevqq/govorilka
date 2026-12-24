@@ -144,6 +144,8 @@ def install_bundle(archive: object, dest_dir: object, sha256: object) -> Path:
 class LocalTranslator:
     """Локальная MT-модель из каталога моделей: ONNX + SentencePiece, полностью офлайн."""
 
+    lang = "en"  # LT-2: локальная модель — только RU→EN; язык перевода нужен реплике для подписи и файла
+
     def __init__(self, bundle_dir: object, pairs: object = None) -> None:
         try:
             directory = Path(bundle_dir)  # type: ignore[arg-type]
@@ -205,10 +207,11 @@ class LocalTranslator:
 class FakeTranslator:
     """Переводчик для тестов и отладки: словарь фраз, опционально — всегда ошибка."""
 
-    def __init__(self, mapping: object = None, pairs: object = None, fail: bool = False) -> None:
+    def __init__(self, mapping: object = None, pairs: object = None, fail: bool = False, lang: object = "en") -> None:
         self._mapping = mapping if isinstance(mapping, dict) else {}
         self._pairs = pairs
         self._fail = bool(fail)
+        self.lang = lang if lang in ("ru", "en") else "en"  # LT-2: язык «перевода» фейка; мусор — английский, как LT-1
 
     def translate(self, text: object) -> str:
         if not isinstance(text, str) or not text.strip():
@@ -218,3 +221,69 @@ class FakeTranslator:
         mapped = self._mapping.get(text, text)
         pairs = self._pairs if self._pairs is not None else default_pairs()
         return fix_terms(text, mapped if isinstance(mapped, str) else "", pairs)
+
+
+# ---------- облачный движок (LT-2) ----------
+
+CLOUD_MAX_TOKENS = 1024  # реплика — десятки слов; с запасом на редкие длинные ответы провайдера
+_TRANSLATE_SYSTEMS = {
+    "ru-en": "You are a professional translator RU→EN. Translate the user's Russian text into English. "
+             "Reply with the translation only: no explanations, no quotation marks. "
+             "Keep proper names, numbers and dates unchanged.",
+    "en-ru": "You are a professional translator EN→RU. Translate the user's English text into Russian. "
+             "Reply with the translation only: no explanations, no quotation marks. "
+             "Keep proper names, numbers and dates unchanged.",
+}
+_QUOTE_PAIRS = (("«", "»"), ('"', '"'), ("'", "'"))
+
+
+def _unquote(text: str) -> str:
+    """Облако обернуло весь ответ в кавычки — снимаем одну внешнюю пару, остальное не трогаем."""
+    text = text.strip()
+    for opening, closing in _QUOTE_PAIRS:
+        if len(text) >= 2 and text.startswith(opening) and text.endswith(closing) and closing not in text[1:-1]:
+            return text[1:-1].strip()
+    return text
+
+
+class CloudTranslator:
+    """Облачный перевод по ключу пользователя (LT-2): тот же провайдер, что у подсказок (API_PRESETS).
+
+    Текст реплик уходит провайдеру — движок включается только явным выбором человека в настройках
+    (translate_engine=cloud, предупреждение FR-T7 показывает окно настроек). Интерфейс как у
+    LocalTranslator; `chat` подменяется в тестах, в бою — ApiChat по ChatEndpoint.
+    """
+
+    def __init__(self, endpoint: object = None, direction: object = "ru-en", pairs: object = None, chat: object = None) -> None:
+        self._direction = direction if isinstance(direction, str) and direction in _TRANSLATE_SYSTEMS else "ru-en"
+        self.lang = "ru" if self._direction == "en-ru" else "en"  # язык перевода — для подписи в файле и ленте
+        self._endpoint = endpoint
+        self._pairs = pairs
+        self._chat = chat if callable(chat) else None
+
+    def _chat_call(self):  # noqa: ANN202 — callable провайдера или фейка, общий тип тут не нужен
+        if self._chat is not None:
+            return self._chat
+        from govorilka import assistant
+
+        if not isinstance(self._endpoint, assistant.ChatEndpoint):
+            raise TranslateError("Облачный перевод не настроен: укажите провайдера в настройках, раздел «Подсказки в звонке»")
+        return assistant.ApiChat(self._endpoint).chat
+
+    def translate(self, text: object) -> str:
+        if not isinstance(text, str) or not text.strip():
+            return ""
+        from govorilka.assistant import AssistantError
+
+        try:
+            reply = self._chat_call()(_TRANSLATE_SYSTEMS[self._direction], text, CLOUD_MAX_TOKENS)
+        except TranslateError:
+            raise
+        except AssistantError as exc:  # провайдер отказал по-человечески — тем же текстом человеку
+            raise TranslateError(str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001 — сеть недоступна: переводчику — русская ошибка, не падение воркера
+            raise TranslateError("Облачный перевод не удался: проверьте интернет и ключ API") from exc
+        if not isinstance(reply, str) or not reply.strip():
+            raise TranslateError("Облачный перевод вернул пустой ответ: попробуйте повторить")
+        pairs = self._pairs if self._pairs is not None else default_pairs()
+        return fix_terms(text, _unquote(reply), pairs)

@@ -223,3 +223,19 @@ def test_record_keep_days_defaults_to_a_year_and_validates():
     assert config.sanitize_keep_days(30) == 30 and config.sanitize_keep_days(0) == 0
     assert config.sanitize_keep_days("мусор") == 365 and config.sanitize_keep_days(7) == 365
     assert config.sanitize_keep_days(True) == 365
+
+
+def test_translate_engine_direction_and_cloud_warned_defaults(tmp_path):
+    # LT-2 шаг 2: движок/направление — списки CHOICES, предупреждение об облаке — bool с умолчанием False
+    assert Settings().translate_engine == "local"
+    assert Settings().translate_direction == "ru-en"
+    assert Settings().translate_cloud_warned is False
+    path = tmp_path / "s.json"
+    path.write_text('{"translate_engine": "mars", "translate_direction": 42, "translate_cloud_warned": "да"}', encoding="utf-8")
+    loaded = load_settings(path)
+    assert loaded.translate_engine == "local" and loaded.translate_direction == "ru-en"
+    assert loaded.translate_cloud_warned is False
+    path.write_text('{"translate_engine": "cloud", "translate_direction": "en-ru", "translate_cloud_warned": true}', encoding="utf-8")
+    loaded = load_settings(path)
+    assert loaded.translate_engine == "cloud" and loaded.translate_direction == "en-ru"
+    assert loaded.translate_cloud_warned is True

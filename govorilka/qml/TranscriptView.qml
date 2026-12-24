@@ -216,6 +216,7 @@ Item {
             required property real start  // M2 шаг 3: секунда начала строки — момент превью кадра
             required property string translation        // LT-1 шаг 5: живой перевод реплики, пусто — нет
             required property string translationState   // "", pending, ready, failed
+            required property string translationLang    // LT-2 шаг 3: "ru" — подпись RU:, иначе EN:
             sourceComponent: kind === "mark" ? markRow : kind === "note" ? noteRow : speechRow
             // растворение только у живых строк: при загрузке длинного файла строки не мигают разом
             readonly property bool animate: !Theme.reduceMotion && ListView.view !== null && ListView.view.count < 40
@@ -568,7 +569,7 @@ Item {
                 x: 60
                 y: body.y + body.implicitHeight + 4
                 width: body.width
-                text: "EN: " + (speech.parent.translation || "")
+                text: (speech.parent.translationLang === "ru" ? "RU: " : "EN: ") + (speech.parent.translation || "")  // LT-2: подпись по языку перевода
                 wrapMode: Text.Wrap
                 font.pixelSize: Theme.fontBody - 1
                 font.italic: true

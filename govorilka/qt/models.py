@@ -36,6 +36,7 @@ class Row:
     marks: tuple = ()  # сомнительные слова: {"start", "end", "score", "reason"} для подсветки в ленте
     translation: str = ""  # живой перевод реплики (LT-1 шаг 5): вторая строка карточки
     translation_state: str = ""  # "" / "pending" (переводим…) / "ready" / "failed" (плашка с повтором)
+    translation_lang: str = ""  # LT-2 шаг 3: язык перевода («ru» — подпись RU:, иначе EN:)
     start: float = -1.0  # M2 шаг 1: секунда начала строки от нуля транскрипта; <0 — неизвестно (видео ищет кадр по ней)
 
 
@@ -51,11 +52,12 @@ ROLES = {
     Qt.ItemDataRole.UserRole + 9: b"translation",
     Qt.ItemDataRole.UserRole + 10: b"translationState",
     Qt.ItemDataRole.UserRole + 11: b"start",  # M2 шаг 1: секунда начала строки для видео
+    Qt.ItemDataRole.UserRole + 12: b"translationLang",  # LT-2 шаг 3: язык перевода реплики
 }
 _FIELDS = {role: name.decode() for role, name in ROLES.items()}
 _ATTR = {"kind": "kind", "time": "time", "speaker": "speaker", "text": "text", "colorIndex": "color", "first": "first",
         "voiceId": "voice_id", "marks": "marks", "translation": "translation",
-        "translationState": "translation_state", "start": "start"}
+        "translationState": "translation_state", "start": "start", "translationLang": "translation_lang"}
 
 
 class SpeakerColors:
@@ -124,7 +126,8 @@ def build_rows(
             else:
                 state = ""
             rows.append(Row("speech", format_offset(u.start), u.speaker, u.text, colors.index(voice, u.source), first, u, voice,
-                            _mark_dicts(u.marks), u.translation, state, start=_start_or(u.start)))
+                            _mark_dicts(u.marks), u.translation, state, start=_start_or(u.start),
+                            translation_lang=getattr(u, "translation_lang", "") or ""))
             previous_speaker = voice
     partials = [e for e in partials if isinstance(e, TextEvent)]  # черновики не от конвейера пропускаем целиком
     for event in sorted(partials, key=lambda e: e.start):

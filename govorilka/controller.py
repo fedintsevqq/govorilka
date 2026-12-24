@@ -46,6 +46,7 @@ from govorilka.recognizer import RecognizerError
 from govorilka.session import Session
 from govorilka.screenrec import recover_incomplete_videos
 from govorilka.transcript import Transcript, Utterance, organize_transcripts, prune_old_videos, write_atomic
+from govorilka.translate import CloudTranslator, TranslateError
 from govorilka.voices import VoiceBook
 
 log = logging.getLogger(__name__)
@@ -575,12 +576,16 @@ class Controller:
             if self._closing:  # пока грузились модели, программу закрыли: устройства уже не открываем
                 self._set_state(AppState.IDLE)
                 return
+            # LT-2: облачный движок перевода сессия получит лениво через фабрику при первом переводе;
+            # локальный — штатный путь самой сессии (None)
+            translator_factory = self._cloud_translator if self.settings.translate_engine == "cloud" else None
             session = Session(
                 self.settings,
                 engines,
                 title,
                 on_text=self._on_session_text,
                 on_translation=self._on_session_translation,
+                translator_factory=translator_factory,
                 on_level=self.listener.on_level,
                 on_notice=self.listener.on_status,
                 screen_source=self._take_screen_source(),
@@ -726,6 +731,19 @@ class Controller:
         if not key:
             raise assistant.AssistantError("Введите ключ API в настройках, раздел «Подсказки в звонке»")
         return assistant.ChatEndpoint(url, model, key)
+
+    def _cloud_translator(self) -> CloudTranslator:
+        """Облачный движок живого перевода (LT-2): провайдер и ключ — те же, что у подсказок.
+
+        Нет ключа/адреса — TranslateError с человеческим текстом: сессия покажет одно уведомление
+        и запись пойдёт без перевода (AC-T1.2), в сеть фабрика сама не ходит.
+        """
+        try:
+            endpoint = self.assistant_endpoint()
+        except assistant.AssistantError as exc:
+            raise TranslateError(str(exc)) from exc
+        direction = self.settings.translate_direction if self.settings.translate_direction in ("ru-en", "en-ru") else "ru-en"
+        return CloudTranslator(endpoint, direction)
 
     def assistant_answer_last(self) -> bool:
         helper = self._assistant

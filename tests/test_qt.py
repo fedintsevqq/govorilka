@@ -2907,3 +2907,26 @@ def test_backend_recognition_latency_relay(backend, qapp):
     assert backend.recognitionLatency == -1.0  # пока неизвестно — подпись в UI скрыта
     backend.controller.listener.on_recognition_latency(1.25)
     assert pump(qapp, lambda: backend.recognitionLatency == 1.25)
+
+
+def test_rows_carry_translation_language():
+    # LT-2 шаг 3: строка ленты знает язык перевода (подпись RU:/EN:); у LT-1 реплик пусто — подпись EN
+    rus = Utterance("Аня", 1, "the budget", 2, "system", translation="бюджет принят", translation_lang="ru")
+    eng = Utterance("Я", 3, "бюджет принят", 4, "mic", translation="The budget was approved")
+    rows = build_rows([rus, eng], [], SpeakerColors())
+    by_text = {r.text: r for r in rows}
+    assert by_text["the budget"].translation_lang == "ru"
+    assert by_text["бюджет принят"].translation_lang == ""
+
+
+def test_backend_settings_carry_translation_engine_and_direction(backend, qapp):
+    # LT-2 шаг 2/3: движок и направление перевода едут generic-механизмами настроек; мусор CHOICES отсекают
+    assert backend.settings["translate_engine"] == "local"
+    assert backend.settings["translate_direction"] == "ru-en"
+    assert backend.settings["translate_cloud_warned"] is False
+    backend.setOption("translate_engine", "cloud")
+    backend.setOption("translate_direction", "en-ru")
+    assert backend.settings["translate_engine"] == "cloud"
+    assert backend.settings["translate_direction"] == "en-ru"
+    backend.setOption("translate_engine", "mars")
+    assert backend.settings["translate_engine"] == "cloud"  # мусор прежнее значение не стирает

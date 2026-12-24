@@ -41,14 +41,17 @@ class Utterance:
     voice_id: str = ""  # стабильный ярлык голоса («Собеседник 2»); speaker — то, что показываем (может быть именем)
     marks: tuple[Mark, ...] = ()  # сомнительные слова — где распознавание могло напутать
     translation: str = ""  # живой перевод реплики (LT-1): пусто — перевода нет
+    translation_lang: str = ""  # LT-2: язык перевода («en»/«ru»); пусто — перевод LT-1, язык английский
 
     def __post_init__(self) -> None:
         # поля мусором: числа и строки приведены к безопасным — сравнение end < start не должно падать
         object.__setattr__(self, "start", _seconds_or(self.start, 0.0))
         object.__setattr__(self, "end", _seconds_or(self.end, -1.0))
-        for field in ("speaker", "text", "source", "voice_id", "translation"):
+        for field in ("speaker", "text", "source", "voice_id", "translation", "translation_lang"):
             if not isinstance(getattr(self, field), str):
                 object.__setattr__(self, field, "")
+        if self.translation_lang not in ("en", "ru"):
+            object.__setattr__(self, "translation_lang", "")  # мусорный язык — как отсутствие: писатель берёт EN
         if not isinstance(self.marks, tuple):
             object.__setattr__(self, "marks", tuple(self.marks) if isinstance(self.marks, list) else ())
         if self.end < self.start:
@@ -163,11 +166,11 @@ class Transcript:
         with self._lock:
             for index, item in enumerate(self._items):
                 if item is old or item == old:
-                    self._items[index] = replace(item, text=text, marks=(), translation="")  # метки и перевод привязаны к старому тексту
+                    self._items[index] = replace(item, text=text, marks=(), translation="", translation_lang="")  # метки и перевод привязаны к старому тексту
                     return True
         return False
 
-    def set_translation(self, utterance: Utterance, translation: str) -> Utterance | None:
+    def set_translation(self, utterance: Utterance, translation: str, lang: object = "") -> Utterance | None:
         """Привязывает живой перевод к уже добавленной реплике (поток перевода в сессии).
 
         Возвращает обновлённую реплику или None (реплики нет — её убрали как эхо или правкой).
@@ -179,7 +182,8 @@ class Transcript:
         with self._lock:
             for index, item in enumerate(self._items):
                 if item is utterance or item == utterance:
-                    updated = replace(item, translation=translation)
+                    # LT-2: язык перевода от движка; мусор — пусто (подпись тогда EN, как в LT-1)
+                    updated = replace(item, translation=translation, translation_lang=lang if lang in ("en", "ru") else "")
                     self._items[index] = updated
                     return updated
         return None
@@ -383,9 +387,10 @@ def format_line(u: Utterance, markdown: bool) -> str:
         return f"_{stamp} {text}_" if markdown else f"{stamp} {text}"
     speaker = _one_line(u.speaker) or "—"  # без говорящего строка не читалась поиском; имя с переводом строки разорвало бы строку файла на две
     line = f"**{stamp} {speaker}:** {text}" if markdown else f"{stamp} {speaker}: {text}"
-    english = _one_line(u.translation)  # живой перевод (LT-1): второй строкой; у служебных строк выше его нет
-    if english:
-        line += f"\n> EN: {english}" if markdown else f"\nEN: {english}"
+    translated = _one_line(u.translation)  # живой перевод второй строкой; у служебных строк выше его нет
+    if translated:
+        tag = "RU" if u.translation_lang == "ru" else "EN"  # LT-2: язык перевода реплики (LT-1 — всегда EN)
+        line += f"\n> {tag}: {translated}" if markdown else f"\n{tag}: {translated}"
     return line
 
 

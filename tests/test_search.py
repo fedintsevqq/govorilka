@@ -314,3 +314,26 @@ def test_search_reads_meeting_folders_and_flat_layout(tmp_path):
     found = search.search(tmp_path, "бюджет")
     assert len(found) == 2
     assert found[0].title == "Финансы" and found[1].title == "Старый"  # новые созвоны первыми, как раньше
+
+
+def test_search_finds_russian_translation_and_attaches_it(tmp_path):
+    # LT-2 шаг 3: строка > RU: — часть реплики, как > EN:: находится по-русски, дублей нет
+    from datetime import datetime
+
+    from govorilka import search
+    from govorilka.transcript import Transcript, Utterance
+
+    t = Transcript(datetime(2026, 12, 19, 10, 0), "Созвон")
+    t.add(Utterance("Собеседник", 5.0, "the budget was approved", 7.0, "system", translation="бюджет принят", translation_lang="ru"))
+    written = t.to_markdown()
+    assert "> RU: бюджет принят" in written  # писатель LT-2 шага 2 уже так пишет; здесь — ридер поиска
+    (tmp_path / "2026-12-19_10-00.md").write_text(written, encoding="utf-8")
+
+    found = search.search(tmp_path, "бюджет")
+    assert len(found) == 1
+    assert found[0].speaker == "Собеседник" and found[0].stamp == "00:05"
+    assert found[0].translation == "бюджет принят"
+    assert search.search(tmp_path, "бюджет", speaker="Я") == []  # фильтр по говорящему работает и для RU совпадения
+    # вариант без пробела (>RU:) читается так же
+    (tmp_path / "2026-12-19_10-00.md").write_text(written.replace("> RU:", ">RU:"), encoding="utf-8")
+    assert search.search(tmp_path, "бюджет")[0].translation == "бюджет принят"

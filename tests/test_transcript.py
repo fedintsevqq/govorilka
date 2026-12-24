@@ -540,3 +540,46 @@ def test_prune_old_videos_never_and_garbage_keep_days(tmp_path):
     assert (tmp_path / "2025-01-01_10-00.mp4").exists()
     assert prune_old_videos(tmp_path, "мусор", today=date(2026, 12, 19)) == 1
     assert not (tmp_path / "2025-01-01_10-00.mp4").exists()
+
+
+# ---------- LT-2 шаг 2: язык перевода ----------
+
+
+def test_translation_lang_field_and_garbage():
+    # LT-2: язык перевода реплики — «en»/«ru»; мусор и отсутствие — пусто (писатель берёт EN, как в LT-1)
+    from govorilka.transcript import Utterance
+
+    u = Utterance("Собеседник", 1.0, "the budget", 2.0, "system", translation="бюджет принят", translation_lang="ru")
+    assert u.translation_lang == "ru"
+    for junk in (123, "xx", "EN", None, ["ru"]):
+        assert Utterance("Я", 1.0, "текст", 2.0, "mic", translation="текст", translation_lang=junk).translation_lang == ""
+    assert Utterance("Я", 1.0, "текст").translation_lang == ""
+
+
+def test_markdown_and_plain_include_ru_translation_line():
+    # LT-2: русский перевод в файле — > RU: (md) и RU: (plain); EN-строк при этом нет
+    from datetime import datetime
+
+    from govorilka.transcript import Transcript, Utterance
+
+    t = Transcript(datetime(2026, 12, 19, 10, 0), "Созвон")
+    t.add(Utterance("Собеседник", 1.0, "the budget was approved", 2.0, "system", translation="бюджет принят", translation_lang="ru"))
+    md = t.to_markdown()
+    assert "> RU: бюджет принят" in md and "> EN:" not in md
+    assert "RU: бюджет принят" in t.to_plain_text()
+
+
+def test_set_translation_stores_lang_and_edit_clears_both():
+    # LT-2: set_translation принимает язык; правка текста сбрасывает и перевод, и его язык
+    from datetime import datetime
+
+    from govorilka.transcript import Transcript, Utterance
+
+    t = Transcript(datetime(2026, 12, 19, 10, 0))
+    t.add(Utterance("Собеседник", 1.0, "the budget", 2.0, "system"))
+    updated = t.set_translation(t.utterances[0], "бюджет принят", "ru")
+    assert updated is not None and updated.translation_lang == "ru"
+    assert t.edit_utterance(t.utterances[0], "the budget is approved")
+    assert t.utterances[0].translation == "" and t.utterances[0].translation_lang == ""
+    updated = t.set_translation(t.utterances[0], "the budget", "xx")  # мусорный язык не пишем
+    assert updated is not None and updated.translation_lang == ""

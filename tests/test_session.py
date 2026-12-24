@@ -286,17 +286,18 @@ class _GatedTranslator:
         return "EN: " + text
 
 
-def _translate_session(tmp_path, translator, enabled=True):
+def _translate_session(tmp_path, translator, enabled=True, factory=None, direction="ru-en"):
     from types import SimpleNamespace
 
     from govorilka.session import Session
 
     settings = SimpleNamespace(capture_mic=True, capture_system=False, participant_names=(),
                                transcripts_path=tmp_path, echo_filter=False, record_screen=False,
-                               translate_enabled=enabled)
+                               translate_enabled=enabled, translate_direction=direction)
     notices, translated = [], []
     session = Session(settings, object(), "тест", lambda e: None, lambda *a: None,
-                      on_notice=notices.append, translator=translator, on_translation=translated.append)
+                      on_notice=notices.append, translator=translator, translator_factory=factory,
+                      on_translation=translated.append)
     return session, notices, translated
 
 
@@ -564,3 +565,52 @@ def test_session_survives_encoder_failure_and_saves_transcript(tmp_path, monkeyp
     saved = session.saver.save()
     assert saved is not None and saved.exists()
     assert "тест" in saved.read_text(encoding="utf-8").lower()
+
+
+# ---------- LT-2 шаг 2: облачный движок через фабрику ----------
+
+
+def test_session_cloud_factory_failure_notifies_once_and_recording_lives(tmp_path):
+    # LT-2 шаг 2 (AC-T1.2): облако без ключа — одно понятное уведомление, запись идёт без перевода
+    import time
+
+    from govorilka.pipeline import TextEvent
+    from govorilka.translate import TranslateError
+
+    def bad_factory():
+        raise TranslateError("Введите ключ API в настройках, раздел «Подсказки в звонке»")
+
+    session, notices, _ = _translate_session(tmp_path, None, factory=bad_factory)
+    session._handle_text(TextEvent("mic", "Я", "final", "бюджет принят", 1.0, 2.0))
+    session._handle_text(TextEvent("mic", "Я", "final", "ещё фраза", 3.0, 4.0))
+    time.sleep(0.3)
+    assert sum("Живой перевод недоступен" in n for n in notices) == 1
+    assert any("ключ" in n for n in notices)
+    assert all(u.translation == "" for u in session.transcript.utterances)
+    session.stop()
+
+
+def test_session_cloud_en_ru_translation_carries_ru_lang(tmp_path):
+    # LT-2 шаг 2: EN→RU через облако — перевод ложится с языком «ru» (подпись RU: в файле и ленте)
+    from govorilka.pipeline import TextEvent
+    from govorilka.translate import FakeTranslator
+
+    def factory():
+        return FakeTranslator({"The budget was approved": "бюджет принят"}, lang="ru")  # tidy() поднял первую букву
+
+    session, _, _ = _translate_session(tmp_path, None, factory=factory, direction="en-ru")
+    session._handle_text(TextEvent("system", "Собеседник", "final", "the budget was approved", 1.0, 2.0))
+    assert _wait_for(lambda: session.transcript.utterances[0].translation == "бюджет принят")
+    assert session.transcript.utterances[0].translation_lang == "ru"
+    session.stop()
+
+
+def test_session_local_en_ru_without_bundle_notifies_not_crashes(tmp_path):
+    # LT-2 шаг 2: локальной EN→RU модели пока нет — тот же понятный отказ, что у отсутствующей RU→EN
+    from govorilka.pipeline import TextEvent
+
+    session, notices, _ = _translate_session(tmp_path, None, direction="en-ru")
+    session._handle_text(TextEvent("system", "Собеседник", "final", "the budget was approved", 1.0, 2.0))
+    assert _wait_for(lambda: any("Живой перевод недоступен" in n for n in notices))
+    assert all(u.translation == "" for u in session.transcript.utterances)
+    session.stop()

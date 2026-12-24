@@ -126,3 +126,97 @@ def test_install_bundle_rejects_traversal(tmp_path):
     with pytest.raises(TranslateError):
         install_bundle(archive, tmp_path / "dest", sha)
     assert not (tmp_path / "evil.txt").exists()
+
+
+# ---------- LT-2 шаг 1: облачный движок перевода ----------
+
+
+class _RecordingChat:
+    """Фейковый чат провайдера: запоминает запрос, отвечает заготовленным текстом (или падает)."""
+
+    def __init__(self, reply="the budget was approved", error=None):
+        self.reply, self.error, self.calls = reply, error, []
+
+    def __call__(self, system, user, max_tokens=0):
+        self.calls.append((system, user, max_tokens))
+        if self.error is not None:
+            raise self.error
+        return self.reply
+
+
+def _cloud(chat=None, **kwargs):
+    from govorilka.translate import CloudTranslator
+
+    return CloudTranslator(chat=chat if chat is not None else _RecordingChat(), **kwargs)
+
+
+def test_cloud_translator_ru_en_prompt_and_result():
+    chat = _RecordingChat()
+    translator = _cloud(chat)
+    assert translator.translate("бюджет принят") == "the budget was approved"
+    assert translator.lang == "en"  # язык перевода — для хранения в реплике
+    system, user, _max_tokens = chat.calls[0]
+    assert "into English" in system and user == "бюджет принят"  # промпт — по направлению, текст — как есть
+
+
+def test_cloud_translator_en_ru_direction_and_lang():
+    chat = _RecordingChat(reply="бюджет принят")
+    translator = _cloud(chat, direction="en-ru")
+    assert translator.translate("the budget was approved") == "бюджет принят"
+    assert translator.lang == "ru"
+    assert "into Russian" in chat.calls[0][0]
+
+
+def test_cloud_translator_unknown_direction_falls_back_to_ru_en():
+    chat = _RecordingChat()
+    translator = _cloud(chat, direction="xx")
+    assert translator.lang == "en"
+    translator.translate("бюджет принят")
+    assert "into English" in chat.calls[0][0]
+
+
+def test_cloud_translator_unwraps_wrapping_quotes():
+    assert _cloud(_RecordingChat(reply='"the budget was approved"')).translate("бюджет принят") == "the budget was approved"
+    assert _cloud(_RecordingChat(reply="«the budget was approved»")).translate("бюджет принят") == "the budget was approved"
+    assert _cloud(_RecordingChat(reply="  the budget was approved  ")).translate("бюджет принят") == "the budget was approved"
+
+
+def test_cloud_translator_empty_reply_is_a_russian_error():
+    with pytest.raises(TranslateError, match="пустой"):
+        _cloud(_RecordingChat(reply="   ")).translate("бюджет принят")
+
+
+def test_cloud_translator_provider_error_becomes_translate_error():
+    from govorilka.assistant import AssistantError
+
+    with pytest.raises(TranslateError, match="ключ"):
+        _cloud(_RecordingChat(error=AssistantError("Введите ключ API в настройках"))).translate("бюджет принят")
+
+
+def test_cloud_translator_without_chat_or_endpoint_says_not_configured():
+    from govorilka.translate import CloudTranslator
+
+    with pytest.raises(TranslateError, match="не настроен"):
+        CloudTranslator().translate("бюджет принят")
+    with pytest.raises(TranslateError, match="не настроен"):
+        CloudTranslator(endpoint="мусор").translate("бюджет принят")
+
+
+def test_cloud_translator_guards_garbage_and_skips_network():
+    chat = _RecordingChat()
+    translator = _cloud(chat)
+    assert translator.translate(123) == "" and translator.translate("") == "" and translator.translate(None) == ""
+    assert chat.calls == []  # мусор на входе в сеть не уходит
+
+
+def test_cloud_translator_applies_glossary_fix_like_local():
+    chat = _RecordingChat(reply="we talked about кубернетес")
+    translator = _cloud(chat, pairs=[("кубернетес", "Kubernetes")])
+    assert translator.translate("мы про кубернетес") == "we talked about Kubernetes"
+
+
+def test_translators_expose_their_language():
+    assert LocalTranslator.lang == "en"  # локальная модель — только RU→EN (LT-1)
+    assert FakeTranslator().lang == "en"
+    assert FakeTranslator(lang="ru").lang == "ru"
+    assert FakeTranslator(lang="xx").lang == "en"  # мусор — английский по умолчанию, как в LT-1

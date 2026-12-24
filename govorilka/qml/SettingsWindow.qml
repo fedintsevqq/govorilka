@@ -88,6 +88,36 @@ Window {
         backend.watchKeys("settings", true)
     }
     function setValue(name, value) { draft[name] = value; draftChanged() }
+    // LT-2 (FR-T7): облачный перевод — только после предупреждения, один раз; дальше движок просто переключается
+    function pickCloudEngine() {
+        if (draft.translate_cloud_warned === true) setValue("translate_engine", "cloud")
+        else cloudWarning.open()
+    }
+
+    Popup {   // предупреждение перед первым облачным переводом: текст реплик уйдёт провайдеру
+        id: cloudWarning
+        modal: true
+        anchors.centerIn: parent
+        width: Math.min(430, win.width - 48)
+        padding: 18
+        background: Rectangle { radius: 16; color: Theme.coreRaised; border.color: Theme.shellLine }
+        contentItem: ColumnLayout {
+            spacing: 12
+            Text {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: "Облачный перевод отправляет текст ваших реплик провайдеру нейросети — тому же, что для подсказок в звонке. На этом компьютере текст не останется: перевод придёт из интернета и мгновенно появится в ленте.\n\nПродолжить с облачным движком?"
+                font.pixelSize: 14
+                color: Theme.text
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                PillButton { text: "Отмена"; implicitHeight: 36; onClicked: cloudWarning.close() }
+                PillButton { text: "Продолжить"; implicitHeight: 36; onClicked: { cloudWarning.close(); win.setValue("translate_cloud_warned", true); win.setValue("translate_engine", "cloud") } }
+            }
+        }
+    }
 
     // Напоминание о записи: время «10:00» и дни недели. Неверное время отбрасываем — поле возвращается к прежнему
     function normalizedTime(value) {
@@ -590,10 +620,38 @@ Window {
                     PillButton { text: "Спрашивать"; tip: "Снова показывать выбор экрана перед каждой записью"; implicitHeight: 36; onClicked: win.setValue("record_screen_always_main", false) }
                 }
                 ToggleRow { title: "Различать голоса"; hint: "«Собеседник 1», «Собеседник 2»… у каждого свой цвет. После созвона подписи уточняются по всем фразам сразу. Список участников Говорилка читает из окна Zoom или Телемоста сама. Нажмите на имя в ленте, чтобы подписать человека."; checked: win.draft.split_speakers === true; onToggled: (v) => win.setValue("split_speakers", v) }
-                ToggleRow { title: "Живой перевод RU→EN"; hint: "Каждая реплика сразу получает английский перевод второй строкой в ленте и в файле транскрипта. Перевод целиком на этом компьютере, без интернета."; checked: win.draft.translate_enabled === true; onToggled: (v) => win.setValue("translate_enabled", v) }
-                Rectangle {   // LT-1 шаг 4: локальная модель перевода скачивается из каталога
-                    Layout.fillWidth: true
+                ToggleRow { title: "Живой перевод"; hint: "Каждая реплика получает перевод второй строкой в ленте и в файле транскрипта. Движок и направление выбираются ниже; облачный перевод отправляет текст реплик провайдеру."; checked: win.draft.translate_enabled === true; onToggled: (v) => win.setValue("translate_enabled", v) }
+                RowLayout {   // LT-2: движок перевода — модель на компьютере или облако по ключу (OQ-P2)
                     visible: win.draft.translate_enabled === true
+                    spacing: 8
+                    ChipToggle { exclusive: true; text: "На компьютере"; iconName: "power"; checked: win.draft.translate_engine !== "cloud"; onClicked: win.setValue("translate_engine", "local"); tip: "Модель перевода целиком на этом компьютере, без интернета" }
+                    ChipToggle { exclusive: true; text: "Облачный (по ключу)"; iconName: "sparkle"; checked: win.draft.translate_engine === "cloud"; onClicked: win.pickCloudEngine(); tip: "Нейросеть провайдера по вашему ключу API: текст реплик уходит ей напрямую" }
+                }
+                RowLayout {   // LT-2: направление перевода (на EN→RU локальной модели пока нет — подсказка ниже)
+                    visible: win.draft.translate_enabled === true
+                    spacing: 8
+                    ChipToggle { exclusive: true; text: "RU → EN"; checked: win.draft.translate_direction !== "en-ru"; onClicked: win.setValue("translate_direction", "ru-en") }
+                    ChipToggle { exclusive: true; text: "EN → RU"; checked: win.draft.translate_direction === "en-ru"; onClicked: win.setValue("translate_direction", "en-ru") }
+                }
+                Text {   // LT-2: облачному движку нужен ключ — тот же, что у подсказок (FR-T7 рядом с выбором)
+                    visible: win.draft.translate_enabled === true && win.draft.translate_engine === "cloud"
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: "Нужен ключ API — тот же, что для подсказок: раздел «Подсказки в звонке» ниже. Текст ваших реплик будет отправляться провайдеру."
+                    font.pixelSize: 13
+                    color: Theme.textSecondary
+                }
+                Text {   // LT-2: локальный EN→RU — модели ещё нет, говорим сразу, а не после записи
+                    visible: win.draft.translate_enabled === true && win.draft.translate_engine !== "cloud" && win.draft.translate_direction === "en-ru"
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: "Локальной модели EN→RU пока нет: для этого направления выберите облачный движок выше."
+                    font.pixelSize: 13
+                    color: Theme.textSecondary
+                }
+                Rectangle {   // LT-1 шаг 4: локальная модель перевода скачивается из каталога (LT-2: только для локального RU→EN)
+                    Layout.fillWidth: true
+                    visible: win.draft.translate_enabled === true && win.draft.translate_engine !== "cloud" && win.draft.translate_direction !== "en-ru"
                     implicitHeight: 72
                     radius: 12
                     color: Theme.coreRaised

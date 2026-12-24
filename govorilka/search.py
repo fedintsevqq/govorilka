@@ -14,6 +14,7 @@ from pathlib import Path
 
 # Строки транскрипта в Markdown (см. transcript.format_line)
 # имя говорящего может содержать двоеточие («Марина: менеджер») — поэтому группы не жадные до конца строки
+_TRANSLATION_PREFIXES = ("> EN:", ">EN:", "> RU:", ">RU:")  # LT-1/LT-2: строки перевода под репликой
 _UTTERANCE = re.compile(r"^\*\*\[(\d{1,2}:\d{2}(?::\d{2})?)\]\s+(.+?):\*\*\s*(.*)$")
 _MARK = re.compile(r"^\*\*\[(\d{1,2}:\d{2}(?::\d{2})?)\]\s+★\s*(.*?)\*\*$")
 _NOTE = re.compile(r"^_\[(\d{1,2}:\d{2}(?::\d{2})?)\]\s+(.*?)_$")
@@ -47,7 +48,7 @@ class Match:
     speaker: str
     text: str  # строка без Markdown-разметки
     line: int  # номер строки в файле (с единицы)
-    translation: str = ""  # английский перевод реплики (строка > EN: в файле), пусто — перевода нет
+    translation: str = ""  # перевод реплики (строка > EN:/> RU: в файле), пусто — перевода нет
 
 
 def norm(word: str) -> str:
@@ -157,15 +158,15 @@ def _search_file(path: Path, text: str, query: str, budget: int,
     found: list[Match] = []
     lines = text.splitlines()
     for number, line in enumerate(lines, 1):
-        if line.lstrip().startswith(("> EN:", ">EN:")):
+        if line.lstrip().startswith(_TRANSLATION_PREFIXES):
             continue  # строка перевода — часть реплики строкой выше, а не отдельная находка
         translation = ""
         if number < len(lines):
             nxt = lines[number].lstrip()
-            if nxt.startswith("> EN:"):
-                translation = nxt[5:].strip()
-            elif nxt.startswith(">EN:"):
-                translation = nxt[4:].strip()
+            for prefix in _TRANSLATION_PREFIXES:  # LT-2: перевод бывает английским (EN:) и русским (RU:)
+                if nxt.startswith(prefix):
+                    translation = nxt[len(prefix):].strip()
+                    break
         if not line_matches(query, line + " " + translation):
             continue
         stamp = speaker = ""

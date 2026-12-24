@@ -106,6 +106,8 @@ CHOICES = {
     "hotkey_action": ("menu", "record"),
     "ai_open_in": ("auto", "browser"),
     "assistant_source": ("local", "api"),
+    "translate_engine": ("local", "cloud"),  # LT-2: живой перевод локально или облаком по ключу
+    "translate_direction": ("ru-en", "en-ru"),  # LT-2: направление живого перевода
     "record_resolution": ("native", "1080", "720"),  # потолок разрешения видео (M1 шаг 2)
     "record_keep_days": (0, 30, 90, 365),  # срок хранения видео в днях; 0 — никогда не удалять (M1 шаг 7)
 }
@@ -141,7 +143,10 @@ class Settings:
     record_screen_always_main: bool = False  # пикер не показываем: всегда главный экран (M1 шаг 4, AC-1.4)
     record_keep_days: int = 365  # видео старше этого срока автоудаляется при запуске/старте записи (M1 шаг 7)
     video_cleanup_on: str = ""  # день последней автоочистки видео (ISO): не чаще раза в сутки (AC-8.2)
-    translate_enabled: bool = False  # живой перевод реплик RU→EN второй строкой в ленте (LT-1)
+    translate_enabled: bool = False  # живой перевод реплик второй строкой в ленте (LT-1/LT-2)
+    translate_engine: str = "local"  # движок живого перевода: local — модель на компьютере, cloud — провайдер по ключу (LT-2)
+    translate_direction: str = "ru-en"  # направление живого перевода: ru-en или en-ru (LT-2)
+    translate_cloud_warned: bool = False  # предупреждение «текст реплик уйдёт провайдеру» уже показывали (LT-2, FR-T7)
     split_speakers: bool = True  # различать собеседников по голосу: «Собеседник 1», «Собеседник 2»
     participants: str = ""  # имена участников созвона через запятую: реплики подписываются сразу
     hotkey_enabled: bool = True  # старт и стоп записи по комбинации клавиш, когда окно свёрнуто

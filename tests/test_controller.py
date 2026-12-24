@@ -64,7 +64,8 @@ class FakeSession:
     gate = threading.Event()  # пока не открыт, запись «ещё стартует»
 
     def __init__(self, settings, engines, title, on_text, on_level, on_notice, on_translation=None,
-                 screen_source=None, disk_low_dialog=None):
+                 screen_source=None, disk_low_dialog=None, translator_factory=None):
+        self.translator_factory = translator_factory  # LT-2 шаг 2: фабрика движка перевода от контроллера
         self.screen_source = screen_source
         self.disk_low_dialog = disk_low_dialog
         self.transcript = Transcript(datetime(2026, 1, 1), title)
@@ -989,5 +990,51 @@ def test_recording_start_resets_recognition_latency(app):
     assert c.start_recording("Планёрка")
     assert c.recognition_latency_s == -1.0 and events.latencies == [-1.0]
     assert wait_for(lambda: c.state == AppState.RECORDING)  # стартовый поток успел открыть сессию
+    c.stop_recording()
+    assert wait_for(lambda: c.state == AppState.IDLE)
+
+
+# ---------- LT-2 шаг 2: облачный движок перевода ----------
+
+
+def test_cloud_translator_uses_assistant_endpoint_and_direction(app, monkeypatch):
+    # LT-2: облачный переводчик берёт адрес/модель/ключ из того же места, что подсказки (assistant_endpoint)
+    from dataclasses import replace
+
+    from govorilka.assistant import ChatEndpoint
+    from govorilka.translate import CloudTranslator
+
+    c, _events = app
+    monkeypatch.setattr(c, "assistant_endpoint", lambda: ChatEndpoint("https://example.com/v1", "модель", "ключ"))
+    translator = c._cloud_translator()
+    assert isinstance(translator, CloudTranslator) and translator.lang == "en"
+    c.settings = replace(c.settings, translate_direction="en-ru")
+    assert c._cloud_translator().lang == "ru"
+
+
+def test_cloud_translator_without_key_is_a_clean_russian_error(app, monkeypatch):
+    # AC-T1.2: облако включено, ключа нет — понятная ошибка фабрики, никакого похода в сеть
+    from govorilka.translate import TranslateError
+
+    c, _events = app
+    monkeypatch.setattr(controller_module.secrets_store, "get_secret", lambda name: "")
+    with pytest.raises(TranslateError, match="ключ"):
+        c._cloud_translator()
+
+
+def test_recording_passes_cloud_factory_only_for_cloud_engine(app):
+    # LT-2 шаг 2: локальный движок — штатный путь сессии (фабрики нет); облачный — фабрика контроллера
+    from dataclasses import replace
+
+    c, _events = app
+    assert c.start_recording("Планёрка")
+    assert wait_for(lambda: c.state == AppState.RECORDING)
+    assert FakeSession.created[-1].translator_factory is None
+    c.stop_recording()
+    assert wait_for(lambda: c.state == AppState.IDLE and not c.busy)
+    c.settings = replace(c.settings, translate_engine="cloud")
+    assert c.start_recording("Планёрка")
+    assert wait_for(lambda: c.state == AppState.RECORDING)
+    assert callable(FakeSession.created[-1].translator_factory)
     c.stop_recording()
     assert wait_for(lambda: c.state == AppState.IDLE)
