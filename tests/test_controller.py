@@ -583,6 +583,11 @@ def test_preload_failure_does_not_harm_start(app, monkeypatch):
 
 def _stub_hardware(monkeypatch, cores, ram):
     monkeypatch.setattr(controller_module.hwpreset, "probe_hardware", lambda: (cores, ram))
+    # и «моделей на диске нет»: с настоящими скачанными моделями (release-окружение)
+    # фоновый поток предзагрузки дёргал бы load_engines уже в следующем тесте — потоки
+    # через модульную заглушку тесты друг другу портят вызовы. Нужна предзагрузка —
+    # тест ставит _stub_downloaded(True) поверх.
+    _stub_downloaded(monkeypatch, False)
 
 
 def test_first_start_on_weak_machine_picks_light_int8_model(app, monkeypatch):
@@ -592,6 +597,7 @@ def test_first_start_on_weak_machine_picks_light_int8_model(app, monkeypatch):
     assert c.settings.model == "gigaam-v3-e2e-rnnt@int8"
     assert c.settings.hw_preset_done is True  # решение одноразовое: второй старт его не переделывает
     assert c._hw_preset_light == "gigaam-v3-e2e-rnnt@int8"  # из этого startup_notices покажет подсказку
+    assert wait_for(lambda: not _preload_thread_alive())  # поток не должен уезжать в следующий тест
 
 
 def test_first_start_on_strong_machine_keeps_full_model(app, monkeypatch):
@@ -601,6 +607,7 @@ def test_first_start_on_strong_machine_keeps_full_model(app, monkeypatch):
     assert c.settings.model == "gigaam-v3-e2e-rnnt"
     assert c.settings.hw_preset_done is True
     assert c._hw_preset_light is None
+    assert wait_for(lambda: not _preload_thread_alive())
 
 
 def test_hw_preset_applies_only_once(app, monkeypatch):
@@ -612,6 +619,7 @@ def test_hw_preset_applies_only_once(app, monkeypatch):
     c.start()
     assert c.settings.model == "gigaam-v3-e2e-rnnt"  # выбор пользователя не перебиваем
     assert c._hw_preset_light is None
+    assert wait_for(lambda: not _preload_thread_alive())
 
 
 def test_unknown_hardware_keeps_model_and_marks_preset_done(app, monkeypatch):
@@ -621,6 +629,7 @@ def test_unknown_hardware_keeps_model_and_marks_preset_done(app, monkeypatch):
     assert c.settings.model == "gigaam-v3-e2e-rnnt"
     assert c.settings.hw_preset_done is True
     assert c._hw_preset_light is None
+    assert wait_for(lambda: not _preload_thread_alive())
 
 
 def test_preload_after_preset_loads_the_light_model(app, monkeypatch):
@@ -633,6 +642,7 @@ def test_preload_after_preset_loads_the_light_model(app, monkeypatch):
                         lambda model_name, on_status, previous=None: loaded.append(model_name) or object())
     c.start()
     assert wait_for(lambda: c.engines is not None)
+    assert wait_for(lambda: not _preload_thread_alive())
     assert loaded == ["gigaam-v3-e2e-rnnt@int8"]
 
 
