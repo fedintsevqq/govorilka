@@ -266,49 +266,89 @@ def test_duration_is_used_when_dtend_is_absent():
     assert events["dur-3"].end.startswith("2026-12-21T13:00")  # мусорный срок — прежний запасной час
 
 
+def _last_weekday(year, month):
+    import calendar
+
+    day = datetime(year, month, calendar.monthrange(year, month)[1], 12)
+    while day.weekday() >= 5:  # суббота/воскресенье → назад к пятнице
+        day -= timedelta(days=1)
+    return day
+
+
 def test_bysetpos_picks_last_weekday_of_the_month():
-    # «последнее рабочее утро месяца»: BYDAY по всем будням + BYSETPOS=-1 — только один день в месяц
+    # «последнее рабочее утро месяца»: BYDAY по всем будням + BYSETPOS=-1 — только один день в месяц.
+    # Даты — от сегодня: окно показа повторов движется с календарём, захардкоженное умирает по сроку
+    today = datetime.now().date()
+    expected = []
+    year, month = today.year, today.month
+    for _ in range(3):
+        expected.append(_last_weekday(year, month))
+        month += 1
+        if month > 12:
+            month, year = 1, year + 1
+    first = expected[0]
     ics = _feed(
         "BEGIN:VEVENT\nUID:sp-1\nSUMMARY:Последний будний\n"
-        "DTSTART:20261231T120000\nDTEND:20261231T130000\n"
+        f"DTSTART:{_stamp(first)}\nDTEND:{_stamp(first.replace(hour=13))}\n"
         "RRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1;COUNT=3\nEND:VEVENT\n"
     )
     events = icalfeed.parse_ics(ics, calendar="https://cal.example/f.ics")
-    assert [event.start[:10] for event in events] == ["2026-12-31", "2027-01-29", "2027-02-26"]
+    assert [event.start[:10] for event in events] == [day.date().isoformat() for day in expected]
 
 
 def test_bysetpos_yearly_applies_to_the_whole_year_set():
     # второй понедельник года: BYSETPOS работает по набору всего года, а не по месяцам
-    # (по месяцам вышло бы по второму понедельнику каждого месяца — двенадцать встреч)
+    # (по месяцам вышло бы по второму понедельнику каждого месяца — двенадцать встреч).
+    # Якорь — январь следующего года: окно повторов (now+366д) всегда отпускает ровно одну встречу
+    year = datetime.now().year + 1
+    first_monday = datetime(year, 1, 1, 12) + timedelta(days=(7 - datetime(year, 1, 1).weekday()) % 7)
+    second_monday = first_monday + timedelta(weeks=1)
     ics = _feed(
         "BEGIN:VEVENT\nUID:sp-2\nSUMMARY:Второй понедельник года\n"
-        "DTSTART:20270111T120000\nDTEND:20270111T130000\n"
+        f"DTSTART:{_stamp(second_monday)}\nDTEND:{_stamp(second_monday.replace(hour=13))}\n"
         "RRULE:FREQ=YEARLY;BYDAY=MO;BYSETPOS=2;COUNT=12\nEND:VEVENT\n"
     )
     events = icalfeed.parse_ics(ics, calendar="https://cal.example/f.ics")
-    assert [event.start[:10] for event in events] == ["2027-01-11"]  # следующий — уже за окном показа
+    assert [event.start[:10] for event in events] == [second_monday.date().isoformat()]  # следующий — уже за окном показа
 
 
 def test_dtstart_is_not_duplicated_when_rule_starts_earlier_in_the_month():
-    # правило даёт дни раньше DTSTART в том же месяце: первый экземпляр раньше дублировался
+    # правило даёт дни раньше DTSTART в том же месяце: первый экземпляр раньше дублировался.
+    # Старт — последний будний день текущего месяца; считаем три будня от него, минуя выходные
+    today = datetime.now().date()
+    start = _last_weekday(today.year, today.month)
+    expected = [start]
+    cursor = start
+    while len(expected) < 3:
+        cursor += timedelta(days=1)
+        if cursor.weekday() < 5:
+            expected.append(cursor)
     ics = _feed(
         "BEGIN:VEVENT\nUID:dup-start\nSUMMARY:Все будни\n"
-        "DTSTART:20261231T120000\nDTEND:20261231T130000\n"
+        f"DTSTART:{_stamp(start)}\nDTEND:{_stamp(start.replace(hour=13))}\n"
         "RRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;COUNT=3\nEND:VEVENT\n"
     )
     events = icalfeed.parse_ics(ics, calendar="https://cal.example/f.ics")
-    assert [event.start[:10] for event in events] == ["2026-12-31", "2027-01-01", "2027-01-04"]
+    assert [event.start[:10] for event in events] == [day.date().isoformat() for day in expected]
     assert len({event.uid for event in events}) == 3
 
 
 def test_rdate_adds_extra_occurrences():
+    # Даты от сегодня: окно показа (now−31д … now+366д) движется, захардкоженное «далёкое» RDATE
+    # со временем попадает в окно — тест падал, едва до него докатывался календарь
+    tomorrow = datetime.now().date() + timedelta(days=1)
+    start = datetime(tomorrow.year, tomorrow.month, min(tomorrow.day, 28), 12)
+    monthly_second = start.replace(year=start.year + (start.month == 12), month=start.month % 12 + 1)
+    near = start + timedelta(days=10)   # RDATE внутри окна — между экземплярами правила
+    far = start + timedelta(days=400)   # RDATE за горизонтом окна — мимо
     ics = _feed(
         "BEGIN:VEVENT\nUID:rd-1\nSUMMARY:С запасом\n"
-        "DTSTART:20261225T120000\nDTEND:20261225T130000\n"
-        "RRULE:FREQ=MONTHLY;COUNT=2\nRDATE:20270110T120000,20271225T120000\nEND:VEVENT\n"
+        f"DTSTART:{_stamp(start)}\nDTEND:{_stamp(start.replace(hour=13))}\n"
+        f"RRULE:FREQ=MONTHLY;COUNT=2\nRDATE:{_stamp(near)},{_stamp(far)}\nEND:VEVENT\n"
     )
     events = icalfeed.parse_ics(ics, calendar="https://cal.example/f.ics")
-    assert [event.start[:10] for event in events] == ["2026-12-25", "2027-01-10", "2027-01-25"]  # далёкое за окном — мимо
+    expected = [start.date().isoformat(), near.date().isoformat(), monthly_second.date().isoformat()]
+    assert [event.start[:10] for event in events] == expected
 
 
 def test_cancelled_recurring_event_shows_nothing():
