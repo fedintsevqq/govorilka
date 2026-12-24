@@ -313,17 +313,8 @@ def search(folder: Path | str, query: str, limit: int = MAX_RESULTS, speaker: st
             return when is not None and when >= deadline
         return True
 
-    # M1 шаг 3: читаем обе раскладки — плоскую (старые записи) и папки созвонов; порядок — по времени файла
-    candidates = [path for path in (*root.glob("*.md"), *root.glob("*/*.md")) if path.is_file()]
-
-    def _newest(path: Path) -> tuple[float, str]:
-        try:
-            return path.stat().st_mtime, str(path)
-        except OSError:
-            return 0.0, str(path)
-
     out: list[Match] = []
-    for path in sorted(candidates, key=_newest, reverse=True):  # новые созвоны выше
+    for path in _candidate_files(root):  # новые созвоны выше
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
@@ -332,6 +323,92 @@ def search(folder: Path | str, query: str, limit: int = MAX_RESULTS, speaker: st
         if len(out) >= limit:
             break
     return out[:limit]
+
+
+def _candidate_files(root: Path) -> list[Path]:
+    """Файлы расшифровок в обеих раскладках (плоская и папки созвонов), новые по времени файла — выше."""
+    candidates = [path for path in (*root.glob("*.md"), *root.glob("*/*.md")) if path.is_file()]
+
+    def _newest(path: Path) -> tuple[float, str]:
+        try:
+            return path.stat().st_mtime, str(path)
+        except OSError:
+            return 0.0, str(path)
+
+    return sorted(candidates, key=_newest, reverse=True)
+
+
+# Служебные слова вопроса памяти («что мы решили про бюджет в марте?»): тему несут остальные.
+_STOPWORDS = frozenset({
+    "что", "мы", "в", "во", "про", "о", "об", "на", "и", "это", "как", "когда", "где", "кто",
+    "почему", "зачем", "какой", "какая", "какие", "до", "из", "у", "по", "для", "с", "к", "от",
+    "он", "она", "они", "я", "ты", "вы", "был", "была", "было", "были", "будет", "быть", "там", "тут",
+})
+
+
+def ranked(folder: Path | str, query: str, limit: int = 30) -> list[Match]:
+    """Реплики архива по релевантности вопросу: чем больше содержательных слов вопроса в строке, тем выше.
+
+    В отличие от search() не требует всех слов сразу: естественный вопрос («что мы решили про бюджет
+    в марте?») так не находится никогда. Служебные слова вопроса отбрасываются; при равенстве
+    совпадений выше более свежие созвоны. Мусор на входе — пустой список, а не исключение.
+    """
+    if not isinstance(query, str):
+        return []
+    wanted = [word for word in words(query) if word not in _STOPWORDS]
+    if not wanted:
+        return []
+    try:
+        limit = int(limit)
+    except (TypeError, ValueError):
+        limit = 30  # лимит мусором — обычный, а не TypeError на сравнении
+    if limit <= 0:
+        return []
+    try:
+        root = Path(folder) if folder else None
+    except (TypeError, ValueError):
+        return []
+    if root is None or not root.is_dir():
+        return []
+    scored: list[tuple[int, float, int, Match]] = []
+    for path in _candidate_files(root):
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+            mtime = path.stat().st_mtime
+        except OSError:
+            continue
+        heading = _HEADING.search(text)
+        date = _DATE.search(text)
+        title = (heading.group(1).strip() if heading else "") or "Созвон"
+        when = date.group(1).strip() if date else ""
+        lines = text.splitlines()
+        for number, line in enumerate(lines, 1):
+            if line.lstrip().startswith(_TRANSLATION_PREFIXES):
+                continue  # строка перевода учтена в реплике строкой выше
+            translation = ""
+            if number < len(lines):
+                nxt = lines[number].lstrip()
+                for prefix in _TRANSLATION_PREFIXES:
+                    if nxt.startswith(prefix):
+                        translation = nxt[len(prefix):].strip()
+                        break
+            found = words(line + " " + translation)
+            hits = sum(1 for word in wanted if any(_forms_match(word, one) for one in found))
+            if not hits:
+                continue
+            stamp = speaker = ""
+            body = line
+            if match := _UTTERANCE.match(line):
+                stamp, speaker, body = match.group(1), match.group(2).strip(), match.group(3)
+            elif match := _MARK.match(line):
+                stamp, body = match.group(1), match.group(2)
+            elif match := _NOTE.match(line):
+                stamp, body = match.group(1), match.group(2)
+            item = Match(file=path, title=title, when=when, stamp=stamp, speaker=speaker,
+                         text=_plain(body), line=number, translation=translation, tags=classify(body))
+            scored.append((-hits, -mtime, number, item))
+    scored.sort(key=lambda entry: entry[:3])
+    return [item for _hits, _mtime, _number, item in scored[:limit]]
 
 
 def _speaker_hit(wanted: str, speaker: str) -> bool:

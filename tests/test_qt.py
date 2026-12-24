@@ -3162,3 +3162,24 @@ def test_feed_filter_shows_only_matching_replies(backend):
     assert len(backend._model.rows) == 2
     assert backend.metaObject().indexOfMethod("setFeedFilter(QString)") >= 0
     assert backend.metaObject().indexOfMethod("runSearch(QString,QString,int,QString)") >= 0
+
+
+def test_ask_memory_answers_with_sources(backend, qapp, tmp_path):
+    # волна 4 (Q4): вопрос памяти — ответ и источники приходят в memoryAnswer
+    from govorilka.memory import MemoryAnswer
+    from govorilka.search import Match
+
+    call = tmp_path / "2026-03-10_10-00.md"
+    call.write_text("# Созвон\nДата: 10.03.2026 10:00\n**[1:00] Борис:** бюджет утвердили\n", encoding="utf-8")
+
+    def fake_ask(question, on_status, cancelled=lambda: False):
+        assert question == "что решили про бюджет?"
+        return MemoryAnswer("Бюджет утвердили [10.03.2026 10:00 · 1:00].",
+                            (Match(call, "Созвон", "10.03.2026 10:00", "1:00", "Борис", "бюджет утвердили", 3),))
+
+    backend.controller.memory_ask = fake_ask  # type: ignore[method-assign]
+    backend.askMemory("что решили про бюджет?")
+    assert pump(qapp, lambda: not backend.memoryAsking)
+    assert backend.memoryAnswer["answer"].startswith("Бюджет утвердили")
+    assert backend.memoryAnswer["sources"][0]["speaker"] == "Борис"
+    assert backend.metaObject().indexOfMethod("askMemory(QString)") >= 0

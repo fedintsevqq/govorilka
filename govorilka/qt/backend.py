@@ -341,6 +341,9 @@ class Backend(QObject):
     _search_in = Signal(int, "QVariantList", str)  # поколение запроса, результаты, ошибка ("" — хорошо)
     searchResultsChanged = Signal()  # noqa: N815
     searchingChanged = Signal()  # noqa: N815
+    _memory_in = Signal(int, object, str)  # волна 4 (Q4): поколение вопроса памяти, ответ, ошибка
+    memoryAnswerChanged = Signal()  # noqa: N815
+    memoryAskingChanged = Signal()  # noqa: N815
     feedFilterChanged = Signal()  # noqa: N815 — волна 3 (Q4): смысловой фильтр ленты
     summaryChanged = Signal()  # noqa: N815
     summarySpeakingChanged = Signal()  # noqa: N815 — волна 3: озвучка итогов стартовала/закончилась
@@ -481,6 +484,9 @@ class Backend(QObject):
         self._search_generation = 0  # поколение поиска: ответы устаревших запросов выбрасываем
         self._search_results: list[dict[str, str]] = []
         self._searching = False
+        self._memory_generation = 0  # волна 4 (Q4): поколение вопроса памяти — ответы не по порядку не показываем
+        self._memory_answer: dict = {"answer": "", "sources": []}
+        self._memory_asking = False
         self._feed_filter = ""  # волна 3 (Q4): пусто — вся лента, иначе один смысловой сорт реплик
         feed_timer = QTimer(self)
         feed_timer.setInterval(3_600_000)  # чужие календари живут своей жизнью — сверяемся раз в час
@@ -517,6 +523,7 @@ class Backend(QObject):
             (self._caldav_note_in, self._on_caldav_note),
             (self._caldav_resync_in, self._on_caldav_resync),
             (self._search_in, self._on_search_done),
+            (self._memory_in, self._on_memory_done),
             (self._model_progress_in, self._on_model_progress),
             (self._model_done_in, self._on_model_done),
             (self._translation_in, self._on_translation),
@@ -2101,6 +2108,68 @@ class Backend(QObject):
         return self._search_results
 
     searching = Property(bool, lambda self: self._searching, notify=searchingChanged)  # noqa: N815
+
+    @Property("QVariantMap", notify=memoryAnswerChanged)
+    def memoryAnswer(self) -> dict:  # noqa: N802
+        return self._memory_answer
+
+    memoryAsking = Property(bool, lambda self: self._memory_asking, notify=memoryAskingChanged)  # noqa: N815
+
+    @Slot(str)
+    @safe_slot
+    def askMemory(self, question: str) -> None:  # noqa: N802
+        """Вопрос по памяти прошлых созвонов (волна 4, Q4) — в фоне: выдержки архива читает и модель отвечает.
+
+        Ответ приходит в memoryAnswer ({answer, sources}); устаревшие ответы выбрасываем по поколению,
+        как в обычном поиске. Ошибки модели — тостом, а не тишиной.
+        """
+        self._memory_generation += 1
+        generation = self._memory_generation
+        self._memory_asking = True
+        self.memoryAskingChanged.emit()
+
+        def work() -> None:
+            try:
+                result = self.controller.memory_ask(
+                    question.strip() if isinstance(question, str) else "", lambda _text: None)
+                payload = {
+                    "answer": result.answer,
+                    "sources": [
+                        {"file": str(match.file), "title": match.title, "when": match.when,
+                         "stamp": match.stamp, "speaker": match.speaker, "text": match.text}
+                        for match in result.sources
+                    ],
+                }
+                self._memory_in.emit(generation, payload, "")
+            except summary.SummaryError as exc:
+                self._memory_in.emit(generation, {"answer": "", "sources": []}, str(exc))
+            except Exception:  # noqa: BLE001 — человек должен узнать, что память не ответила
+                log.exception("Память созвонов не ответила")
+                self._memory_in.emit(generation, {"answer": "", "sources": []},
+                                     "Память не смогла ответить: подробности в журнале govorilka.log")
+
+        threading.Thread(target=work, name="memory-ask", daemon=True).start()
+
+    def _on_memory_done(self, generation: int, payload: object, error: str) -> None:
+        if generation != self._memory_generation:
+            return  # ответ на вопрос, который человек уже сменил, — не показываем
+        self._memory_asking = False
+        self.memoryAskingChanged.emit()
+        if error:
+            self.toast.emit(error, "error")
+            return
+        self._memory_answer = payload if isinstance(payload, dict) else {"answer": "", "sources": []}  # type: ignore[assignment]
+        self.memoryAnswerChanged.emit()
+
+    @Slot()
+    @safe_slot
+    def clearMemory(self) -> None:  # noqa: N802
+        """Сбросить ответ памяти (поле поиска очистили) — и запоздалый ответ не вернёт старое."""
+        self._memory_generation += 1
+        self._memory_asking = False
+        self.memoryAskingChanged.emit()
+        self._memory_answer = {"answer": "", "sources": []}
+        self.memoryAnswerChanged.emit()
 
     @Slot(str, str, int, str)
     @safe_slot

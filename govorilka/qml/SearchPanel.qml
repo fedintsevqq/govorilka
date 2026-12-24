@@ -20,6 +20,7 @@ Item {
     function reset() {
         root.query = ""
         backend.clearSearchResults()
+        backend.clearMemory()
         root.searched = false
     }
 
@@ -114,6 +115,69 @@ Item {
             ChipToggle { exclusive: true; text: "Сроки"; checked: root.kind === "deadline"; onClicked: (root.kind = "deadline", root.query.trim() !== "" ? root.runSearch() : undefined) }
             ChipToggle { exclusive: true; text: "Суммы"; checked: root.kind === "money"; onClicked: (root.kind = "money", root.query.trim() !== "" ? root.runSearch() : undefined) }
             Item { Layout.fillWidth: true }
+        }
+
+        RowLayout {   // волна 4 (Q4): вопрос памяти — ответ модели со ссылками на реплики
+            Layout.fillWidth: true
+            spacing: 10
+            PillButton {
+                text: "Спросить память"
+                iconName: "sparkle"
+                implicitHeight: 36
+                enabled: root.query.trim() !== "" && !backend.memoryAsking
+                tip: "Ответит модель по выдержкам из прошлых созвонов и укажет источники"
+                onClicked: backend.askMemory(field.text.trim())
+            }
+            Text {
+                visible: backend.memoryAsking
+                text: "Спрашиваю память…"
+                font.pixelSize: Theme.fontMeta
+                color: Theme.textTertiary
+            }
+            Item { Layout.fillWidth: true }
+        }
+
+        Rectangle {   // карточка ответа памяти: текст модели и реплики-источники (клик открывает файл)
+            visible: (backend.memoryAnswer.answer || "") !== ""
+            Layout.fillWidth: true
+            implicitHeight: memCol.implicitHeight + 20
+            radius: Theme.radiusCore
+            color: Theme.core
+            border.color: Theme.accent
+
+            ColumnLayout {
+                id: memCol
+                anchors.fill: parent
+                anchors.margins: 10
+                anchors.leftMargin: 14
+                anchors.rightMargin: 14
+                spacing: 6
+
+                Text {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: backend.memoryAnswer.answer || ""
+                    font.pixelSize: Theme.fontBody
+                    color: Theme.text
+                }
+                Repeater {
+                    model: backend.memoryAnswer.sources || []
+                    delegate: Text {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: (modelData.when ? modelData.when + " · " : "") + (modelData.stamp || "") + "  " +
+                              (modelData.speaker ? modelData.speaker + ": " : "") + modelData.text
+                        font.pixelSize: Theme.fontMeta
+                        color: Theme.accent
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: backend.openCallFile(parent.modelData.file)
+                        }
+                    }
+                }
+            }
         }
 
         Text {

@@ -385,3 +385,22 @@ def test_search_filters_by_kind_before_limit(tmp_path: Path):
     assert len(search(tmp_path, "отпуск", kind="deadline")) == 0
     assert len(search(tmp_path, "отпуск", kind="мусор")) == 3  # мусорный фильтр — без фильтра
     assert search(tmp_path, "отпуск", kind="money")[0].tags == ("money",)
+
+
+def test_ranked_finds_lines_for_a_natural_question(tmp_path: Path):
+    from govorilka.search import ranked
+
+    (tmp_path / "2026-03-10_10-00.md").write_text(
+        "# Созвон\nДата: 10.03.2026 10:00\n"
+        "**[0:05] Аня:** обсудили отпуск и выходные\n"
+        "**[1:00] Борис:** бюджет на март утвердили в объёме сто тысяч\n"
+        "**[2:00] Борис:** ещё раз про бюджет: смету покажем в пятницу\n",
+        encoding="utf-8",
+    )
+    found = ranked(tmp_path, "что мы решили про бюджет в марте?")
+    assert [m.text for m in found][0] == "бюджет на март утвердили в объёме сто тысяч"  # два слова вопроса — выше
+    assert "отпуск" not in " ".join(m.text for m in found)
+    assert found[0].tags == ("decision",)  # «март» без числа и «сто тысяч» прописью тегами не считаются
+    assert ranked(tmp_path, "что мы в про") == []  # одни служебные слова — искать нечего
+    assert ranked(tmp_path, None) == [] and ranked(None, "бюджет") == []
+    assert ranked(tmp_path, "бюджет", limit=0) == []

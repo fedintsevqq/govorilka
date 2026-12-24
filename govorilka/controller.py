@@ -25,7 +25,7 @@ from govorilka.audio import AudioError
 from govorilka.audio_base import PermissionDeniedError
 from urllib.parse import quote
 
-from govorilka import ai, assistant, desktop_apps, docx_export, export, features, glossary, hwpreset, models, search, screenrec, secrets_store, summary, textclean, tts, updates, version, words
+from govorilka import ai, assistant, desktop_apps, docx_export, export, features, glossary, hwpreset, memory, models, search, screenrec, secrets_store, summary, textclean, tts, updates, version, words
 from govorilka.claude_bridge import ClaudeNotFoundError, build_prompt, open_in_claude
 from govorilka.dictation import Dictation, SpeechGate
 from govorilka.config import FROZEN, DATA_DIR, SOURCE_MIC, SOURCE_SYSTEM, SPEAKER_FILE, SPEAKER_OTHERS, Settings, load_settings, save_settings
@@ -1143,6 +1143,54 @@ class Controller:
         Фильтры: участник, период и смысловой сорт реплики (kind: decision/deadline/money — волна 3, Q4).
         """
         return search.search(self.settings.transcripts_path, query, speaker=speaker, days=days, kind=kind)
+
+    def memory_ask(self, question: str, on_status: Callable[[str], None],
+                   cancelled: Callable[[], bool] = lambda: False) -> memory.MemoryAnswer:
+        """Вопрос по памяти прошлых созвонов (волна 4, Q4): выдержки архива — в модель, ответ — человеку.
+
+        Способ ответа тот же, что у итогов: облако по ключу, если включено в настройках, иначе модель
+        на этом компьютере. SummaryError — с понятным текстом, как у make_summary.
+        """
+        folder = self.settings.transcripts_path
+        if self.settings.summary_cloud:
+            try:
+                endpoint = self.assistant_endpoint()
+            except assistant.AssistantError as exc:
+                raise summary.SummaryError(f"{exc} — или выключите облачные итоги в настройках, раздел «Итоги»") from exc
+            on_status("Спрашиваю нейросеть…")
+            try:
+                return memory.ask(question, folder, assistant.ApiChat(endpoint, cancelled).chat)
+            except assistant.AssistantError as exc:
+                if cancelled():
+                    raise summary.SummaryError("Отменено") from None
+                raise summary.SummaryError(str(exc)) from exc
+        model = self.summary_model()
+        verdict, note = summary.fit(model, summary.total_ram_gb())
+        if verdict == "no":
+            raise summary.SummaryError(note + ". Выберите модель полегче в настройках, раздел «Итоги»")
+        engine = summary.ensure_engine(on_status, cancelled)
+        weights = summary.ensure_model(model, on_status, cancelled)
+        self.unload_models()  # модели распознавания сейчас не нужны: отдаём их гигабайт модели итогов
+        on_status(f"Загружаю {model.title}…")
+        server = summary.start_server(engine, weights, cancelled)
+        done = threading.Event()
+
+        def stop_on_cancel() -> None:  # «Отменить» обрывает и долгий ответ модели, как в итогах
+            while not done.wait(0.3):
+                if cancelled():
+                    server.stop()
+                    return
+
+        threading.Thread(target=stop_on_cancel, name="memory-cancel", daemon=True).start()
+        try:
+            return memory.ask(question, folder, server.chat)
+        except summary.SummaryError:
+            if cancelled():
+                raise summary.SummaryError("Отменено") from None
+            raise
+        finally:
+            done.set()
+            server.stop()
 
     def glossary_pairs(self) -> list[tuple[str, str]]:
         """Пары личного словаря для окна настроек: (вариант, написание)."""
