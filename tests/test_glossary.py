@@ -2,8 +2,22 @@
 
 from datetime import datetime
 
+import pytest
+
 from govorilka import glossary
 from govorilka.transcript import Transcript, Utterance
+
+
+@pytest.fixture(autouse=True)
+def _isolated_personal_dictionary(tmp_path, monkeypatch):
+    """Личный словарь и счётчик правок — во временные файлы: тесты не читают и не пишут настоящий словарь человека.
+
+    Тесты ниже патчат пути сами под свои tmp_path; фикстура нужна тем, кто этого не делает
+    (suggest/correct): без неё они видели бы пары из личного glossary.txt на машине разработчика.
+    """
+    monkeypatch.setattr(glossary, "PERSONAL_FILE", tmp_path / "glossary.txt")
+    monkeypatch.setattr(glossary, "FIXES_FILE", tmp_path / "word_fixes.json")
+    glossary._invalidate()  # кэш таблицы мог остаться от чужого файла с тем же mtime
 
 
 # ─── встроенный словарь ───

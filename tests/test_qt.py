@@ -36,9 +36,15 @@ class NoHotkeys:
 
 @pytest.fixture
 def backend(qapp, tmp_path, monkeypatch):
+    from govorilka import glossary
     from govorilka.qt import backend as backend_module
 
     monkeypatch.setattr(backend_module, "DATA_DIR", tmp_path)  # календарь и журнал — только во временном каталоге
+    # словарь написаний и счётчик правок слов — туда же: fixWord/editSpeech учат словарь на диск,
+    # без изоляции тесты загрязняли настоящий личный словарь (suggest в соседних тестах видел чужие пары)
+    monkeypatch.setattr(glossary, "PERSONAL_FILE", tmp_path / "glossary.txt")
+    monkeypatch.setattr(glossary, "FIXES_FILE", tmp_path / "word_fixes.json")
+    glossary._invalidate()
     settings = Settings(transcripts_dir=str(tmp_path))
     created = Backend(lambda listener: Controller(listener, settings, hotkeys=NoHotkeys()))
     yield created
@@ -2797,10 +2803,10 @@ def _video_beside_transcript(tmp_path, offset_s=1.5):
 
 
 @pytest.mark.skipif(
-    sys.platform in ("win32", "darwin") and os.environ.get("QT_QPA_PLATFORM", "").startswith("offscreen"),
-    reason="QtMultimedia в offscreen на CI-раннерах детерминированно роняет процесс при загрузке "
-    "видео в QML-плеер: WMF/access violation на Windows, AVFoundation/segfault на macOS (см. дампы CI) "
-    "— тесты живут на linux и на Windows/macOS с настоящим дисплеем",
+    sys.platform == "win32" and os.environ.get("QT_QPA_PLATFORM", "").startswith("offscreen"),
+    reason="WMF-бэкенд QtMultimedia в offscreen на Windows детерминированно роняет процесс "
+    "(access violation при загрузке видео в QML-плеер; см. дампы CI) — тесты живут на linux/macOS "
+    "и на Windows с настоящим дисплеем",
 )
 def test_video_panel_hidden_without_video_and_shown_with_it(backend, qapp, tmp_path):
     # M2 шаг 2 (AC-14.3/14.1): без sidecar панели просмотра нет; с видео — панель и источник плеера
@@ -2821,10 +2827,10 @@ def test_video_panel_hidden_without_video_and_shown_with_it(backend, qapp, tmp_p
 
 
 @pytest.mark.skipif(
-    sys.platform in ("win32", "darwin") and os.environ.get("QT_QPA_PLATFORM", "").startswith("offscreen"),
-    reason="QtMultimedia в offscreen на CI-раннерах детерминированно роняет процесс при загрузке "
-    "видео в QML-плеер: WMF/access violation на Windows, AVFoundation/segfault на macOS (см. дампы CI) "
-    "— тесты живут на linux и на Windows/macOS с настоящим дисплеем",
+    sys.platform == "win32" and os.environ.get("QT_QPA_PLATFORM", "").startswith("offscreen"),
+    reason="WMF-бэкенд QtMultimedia в offscreen на Windows детерминированно роняет процесс "
+    "(access violation при загрузке видео в QML-плеер; см. дампы CI) — тесты живут на linux/macOS "
+    "и на Windows с настоящим дисплеем",
 )
 def test_video_current_row_highlight_follows_position(backend, qapp, tmp_path):
     # M2 шаг 2 (AC-14.2): позиция видео подсвечивает текущую реплику в ленте
@@ -2919,10 +2925,10 @@ def test_thumb_provider_caches_and_needs_video(backend, tmp_path):
 
 
 @pytest.mark.skipif(
-    sys.platform in ("win32", "darwin") and os.environ.get("QT_QPA_PLATFORM", "").startswith("offscreen"),
-    reason="QtMultimedia в offscreen на CI-раннерах детерминированно роняет процесс при загрузке "
-    "видео в QML-плеер: WMF/access violation на Windows, AVFoundation/segfault на macOS (см. дампы CI) "
-    "— тесты живут на linux и на Windows/macOS с настоящим дисплеем",
+    sys.platform == "win32" and os.environ.get("QT_QPA_PLATFORM", "").startswith("offscreen"),
+    reason="WMF-бэкенд QtMultimedia в offscreen на Windows детерминированно роняет процесс "
+    "(access violation при загрузке видео в QML-плеер; см. дампы CI) — тесты живут на linux/macOS "
+    "и на Windows с настоящим дисплеем",
 )
 def test_thumb_image_loads_in_feed_with_video(backend, qapp, tmp_path):
     # M2 шаг 3 (AC-15.1/15.2): у реплики с видео в ленте появляется превью кадра её момента
