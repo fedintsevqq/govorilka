@@ -2882,6 +2882,11 @@ def _recorded_video(tmp_path):
     return md, mp4
 
 
+@pytest.mark.skipif(
+    sys.platform == "darwin" and os.environ.get("QT_QPA_PLATFORM", "").startswith("offscreen"),
+    reason="нативный видеостек PyAV в процессе Qt-тестов на macOS CI-раннерах детерминированно роняет процесс "
+    "в ближайшем pump после этих тестов (см. дампы CI) — тесты живут на linux и на macOS с настоящим дисплеем",
+)
 def test_thumb_provider_extracts_frame_at_moment(backend, tmp_path):
     # M2 шаг 3 (FR-15/AC-15.1): кадр на момент реплики из настоящего видео; мусор — пустой кадр
     from PySide6.QtCore import QSize
@@ -2905,6 +2910,11 @@ def test_thumb_provider_extracts_frame_at_moment(backend, tmp_path):
     assert provider.requestImage("-5", QSize(), QSize()).isNull()
 
 
+@pytest.mark.skipif(
+    sys.platform == "darwin" and os.environ.get("QT_QPA_PLATFORM", "").startswith("offscreen"),
+    reason="нативный видеостек PyAV в процессе Qt-тестов на macOS CI-раннерах детерминированно роняет процесс "
+    "в ближайшем pump после этих тестов (см. дампы CI) — тесты живут на linux и на macOS с настоящим дисплеем",
+)
 def test_thumb_provider_caches_and_needs_video(backend, tmp_path):
     # M2 шаг 3 (AC-15.2): повторный запрос того же момента — из кэша; без видео кадров нет
     from PySide6.QtCore import QSize
