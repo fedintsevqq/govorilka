@@ -108,6 +108,7 @@ CHOICES = {
     "assistant_source": ("local", "api"),
     "translate_engine": ("local", "cloud"),  # LT-2: живой перевод локально или облаком по ключу
     "translate_direction": ("ru-en", "en-ru"),  # LT-2: направление живого перевода
+    "summary_length": ("short", "standard", "detailed"),  # волна 3: длина итогов
     "record_resolution": ("native", "1080", "720"),  # потолок разрешения видео (M1 шаг 2)
     "record_keep_days": (0, 30, 90, 365),  # срок хранения видео в днях; 0 — никогда не удалять (M1 шаг 7)
 }
@@ -162,6 +163,7 @@ class Settings:
     assistant_voice_id: str = "dmitri"  # голос: dmitri (мужской) или irina (женский)
     summary_model: str = ""  # локальная модель итогов: пусто — по памяти компьютера (см. govorilka/summary.py)
     summary_template: str = ""  # шаблон итогов: "", standup, one_on_one, client (см. govorilka/summary.py)
+    summary_length: str = "standard"  # длина итогов: short / standard / detailed (волна 3, Q6)
     summary_cloud: bool = False  # считать итоги нейросетью по ключу API: быстрее и точнее, но разговор уходит провайдеру
     # подсказки в звонке (govorilka/assistant.py): отдельная функция, выключена по умолчанию
     assistant_enabled: bool = False

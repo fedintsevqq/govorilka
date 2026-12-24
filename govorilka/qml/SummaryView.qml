@@ -79,6 +79,19 @@ Item {
         }
         RowLayout {
             Layout.fillWidth: true
+            Layout.leftMargin: 24
+            Layout.topMargin: 8
+            spacing: 8
+            RowLayout {   // волна 3 (Q6): длина итогов — параметр следующей сборки («Сделать заново» подхватит)
+                spacing: 8
+                Text { text: "Длина:"; font.pixelSize: 12; color: Theme.textTertiary }
+                ChipToggle { exclusive: true; text: "Коротко"; checked: backend.settings.summary_length === "short"; onClicked: backend.setOption("summary_length", "short") }
+                ChipToggle { exclusive: true; text: "Обычно"; checked: backend.settings.summary_length !== "short" && backend.settings.summary_length !== "detailed"; onClicked: backend.setOption("summary_length", "standard") }
+                ChipToggle { exclusive: true; text: "Подробно"; checked: backend.settings.summary_length === "detailed"; onClicked: backend.setOption("summary_length", "detailed") }
+            }
+        }
+        RowLayout {
+            Layout.fillWidth: true
             Layout.margins: 12
             spacing: 8
             PillButton { text: "Копировать"; iconName: "copy"; onClicked: backend.copySummary() }
@@ -90,6 +103,7 @@ Item {
                 onClicked: backend.copyActions()
             }
             PillButton { text: "Сделать заново"; iconName: "sparkle"; tip: "Посчитать итоги ещё раз (например, после того как подписали людей)"; onClicked: backend.makeSummary() }
+            PillButton { text: backend.summarySpeaking ? "Стоп" : "Слушать"; iconName: backend.summarySpeaking ? "pause" : "play"; tip: "Озвучить итоги голосом (волна 3)"; onClicked: backend.toggleSummarySpeech() }
             Item { Layout.fillWidth: true }
             Text { text: "Модель: " + root.model.title; font.pixelSize: 12; color: Theme.textTertiary }
         }
@@ -169,6 +183,14 @@ Item {
             text: root.model.note
             font.pixelSize: 12
             color: root.model.fit === "no" ? Theme.danger : Theme.pause
+        }
+        RowLayout {   // волна 3 (Q6): длина итогов — параметр следующей сборки («Сделать заново» подхватит)
+            anchors.horizontalCenter: parent.horizontalCenter
+            spacing: 8
+            Text { text: "Длина:"; font.pixelSize: 12; color: Theme.textTertiary }
+            ChipToggle { exclusive: true; text: "Коротко"; checked: backend.settings.summary_length === "short"; onClicked: backend.setOption("summary_length", "short") }
+            ChipToggle { exclusive: true; text: "Обычно"; checked: backend.settings.summary_length !== "short" && backend.settings.summary_length !== "detailed"; onClicked: backend.setOption("summary_length", "standard") }
+            ChipToggle { exclusive: true; text: "Подробно"; checked: backend.settings.summary_length === "detailed"; onClicked: backend.setOption("summary_length", "detailed") }
         }
         Row {
             anchors.horizontalCenter: parent.horizontalCenter

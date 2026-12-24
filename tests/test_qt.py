@@ -2930,3 +2930,41 @@ def test_backend_settings_carry_translation_engine_and_direction(backend, qapp):
     assert backend.settings["translate_direction"] == "en-ru"
     backend.setOption("translate_engine", "mars")
     assert backend.settings["translate_engine"] == "cloud"  # мусор прежнее значение не стирает
+
+
+def test_summary_speech_starts_stops_and_reports_errors(backend, qapp, monkeypatch):
+    # волна 3 (Q6): озвучка итогов — слушать/стоп; текст без разметки, стоп ставит отмену синтезу
+    import threading
+
+    from govorilka.qt import backend as backend_module
+
+    spoken, release = [], threading.Event()
+
+    def fake_speak(text, key="dmitri", on_status=None, cancelled=lambda: False):
+        spoken.append((text, key, cancelled))
+        release.wait(5)
+
+    monkeypatch.setattr(backend_module.tts, "speak", fake_speak)
+    toasts = []
+    backend.toast.connect(lambda text, kind: toasts.append((text, kind)))
+    backend.toggleSummarySpeech()  # итогов нет — честный notice, речи нет
+    assert toasts == [("Озвучивать пока нечего: сначала составьте итоги", "notice")] and not backend.summarySpeaking
+    transcript = Transcript(datetime.now())
+    transcript.summary = "### Кратко\nОбсудили **релиз**."
+    backend._transcript = transcript
+    backend.toggleSummarySpeech()
+    assert pump(qapp, lambda: backend.summarySpeaking)
+    assert spoken[0][0] == "Кратко Обсудили релиз."  # разметка снята
+    backend.toggleSummarySpeech()  # стоп: отмена выставлена
+    assert spoken[0][2]()
+    release.set()
+    assert pump(qapp, lambda: not backend.summarySpeaking)
+    assert [item for item in toasts if item[1] == "error"] == []
+
+    def boom(*args, **kwargs):
+        raise backend_module.tts.TtsError("голос не загрузился")
+
+    monkeypatch.setattr(backend_module.tts, "speak", boom)
+    backend.toggleSummarySpeech()
+    assert pump(qapp, lambda: any(kind == "error" for _text, kind in toasts))
+    assert not backend.summarySpeaking

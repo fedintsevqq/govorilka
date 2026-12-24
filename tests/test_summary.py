@@ -800,3 +800,65 @@ def test_llama_server_ctor_rejects_garbage_paths(tmp_path, monkeypatch):
         summary.LlamaServer(123, 456)
     with pytest.raises(summary.SummaryError):
         summary.LlamaServer(tmp_path / "нет-движка", tmp_path / "нет-модели")
+
+
+# ---------- волна 3 (Q6): длина итогов ----------
+
+
+def test_length_instruction_variants_and_garbage():
+    # коротко/подробно — инструкции промпту; обычная длина и мусор — без инструкции
+    assert summary.length_instruction("standard") == ""
+    assert "очень коротко" in summary.length_instruction("short")
+    assert "подробно" in summary.length_instruction("detailed")
+    for junk in (None, 123, [], "марсианская"):
+        assert summary.length_instruction(junk) == ""
+
+
+def test_summarize_short_length_goes_to_the_prompt():
+    server = FakeServer()
+    summary.summarize(server, "[00:01] Я: Привет", length="short")
+    assert "очень коротко" in server.prompts[0]
+
+
+def test_summarize_default_length_adds_nothing():
+    server = FakeServer()
+    summary.summarize(server, "[00:01] Я: Привет")
+    assert "очень коротко" not in server.prompts[0] and "подробно" not in server.prompts[0]
+
+
+def test_long_summary_length_instruction_only_in_final_prompt():
+    # волна 3: в пошаговом чтении инструкция длины заметкам не мешает; она — в финальной сборке
+    server = FakeServer()
+    long_text = "\n".join(f"[{i:02d}:00] Я: строка номер {i} с обсуждением релиза и сроков" for i in range(2000))
+    assert len(summary.split_transcript(long_text)) > 1
+    summary.summarize(server, long_text, length="detailed")
+    assert len(server.prompts) > 2
+    assert all("подробно" not in prompt for prompt in server.prompts[:-1])  # заметки по частям — без длины
+    assert "подробно" in server.prompts[-1]
+
+
+def test_cloud_summary_honours_short_length_setting(tmp_path, monkeypatch):
+    # волна 3 (Q6): настройка длины итогов уходит в промпт и облачного пути
+    from govorilka import assistant
+    from govorilka.config import Settings
+    from govorilka.controller import Controller
+
+    sent = []
+
+    def fake_stream(endpoint, messages, on_delta, cancelled=lambda: False, max_tokens=0):
+        sent.append(messages)
+        return "### Кратко\nОбсудили релиз."
+
+    monkeypatch.setattr(assistant, "stream_chat", fake_stream)
+    controller = Controller(
+        _CloudListener(), Settings(transcripts_dir=str(tmp_path), summary_cloud=True, summary_length="short"),
+        hotkeys=_CloudHotkeys(),
+    )
+    monkeypatch.setattr(
+        controller, "assistant_endpoint", lambda: assistant.ChatEndpoint("https://api.openai.com/v1", "gpt-test", "key")
+    )
+    controller.transcript = Transcript(datetime(2026, 12, 19, 12, 0), "Планёрка")
+    controller.transcript.add(Utterance("Я", 1, "Обсудим релиз", 2, "mic"))
+    controller.last_file = tmp_path / "2026-12-19_12-00.md"
+    controller.make_summary(lambda _s: None)
+    assert "очень коротко" in sent[0][1]["content"]

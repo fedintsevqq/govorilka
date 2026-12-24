@@ -1065,7 +1065,7 @@ class Controller:
         on_status("Спрашиваю нейросеть…")
         try:
             return summary.summarize(assistant.ApiChat(endpoint, cancelled), text, on_status, cancelled,
-                                     template=self.settings.summary_template)
+                                     template=self.settings.summary_template, length=self.settings.summary_length)
         except assistant.AssistantError as exc:
             if cancelled():
                 raise summary.SummaryError("Отменено") from None
@@ -1092,7 +1092,8 @@ class Controller:
 
         threading.Thread(target=stop_on_cancel, name="summary-cancel", daemon=True).start()
         try:
-            return summary.summarize(server, text, on_status, cancelled, template=self.settings.summary_template)
+            return summary.summarize(server, text, on_status, cancelled, template=self.settings.summary_template,
+                                     length=self.settings.summary_length)
         except summary.SummaryError:
             if cancelled():
                 raise summary.SummaryError("Отменено") from None

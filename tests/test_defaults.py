@@ -249,3 +249,13 @@ def test_noise_suppression_off_by_default_and_garbage_falls_back(tmp_path):
     assert load_settings(path).noise_suppression is False
     path.write_text('{"noise_suppression": true}', encoding="utf-8")
     assert load_settings(path).noise_suppression is True
+
+
+def test_summary_length_defaults_to_standard_and_garbage_falls_back(tmp_path):
+    # волна 3 (Q6): длина итогов — список CHOICES, умолчание обычная
+    assert Settings().summary_length == "standard"
+    path = tmp_path / "s.json"
+    path.write_text('{"summary_length": "марсианская"}', encoding="utf-8")
+    assert load_settings(path).summary_length == "standard"
+    path.write_text('{"summary_length": "detailed"}', encoding="utf-8")
+    assert load_settings(path).summary_length == "detailed"

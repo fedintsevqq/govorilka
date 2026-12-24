@@ -88,3 +88,17 @@ def test_voice_dir_survives_garbage_key():
         tts.voice_dir([])
     with pytest.raises(tts.TtsError, match="Неизвестный голос"):
         tts.voice_dir(123)
+
+
+def test_spoken_text_strips_markdown_and_survives_garbage():
+    # волна 3 (Q6): итоги читаем голосом — разметку не произносим, слова остаются
+    from govorilka.tts import spoken_text
+
+    md = "### Кратко\nОбсудили **релиз** и `сроки`.\n\n### Задачи\n- Я — выпустить релиз до пятницы\n- [подробнее](https://example.com)"
+    text = spoken_text(md)
+    assert "**" not in text and "###" not in text and "`" not in text
+    assert "Обсудили релиз и сроки." in text
+    assert "Я — выпустить релиз до пятницы" in text
+    assert "подробнее" in text and "https://" not in text
+    assert spoken_text(None) == "" and spoken_text(123) == "" and spoken_text("") == ""
+    assert spoken_text("Обычный текст.") == "Обычный текст."

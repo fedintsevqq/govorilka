@@ -181,6 +181,22 @@ def _play(wav: Path) -> None:
 _speaking = threading.Lock()
 
 
+def spoken_text(markdown: object) -> str:
+    """Markdown (итоги) — в текст для озвучки: разметку не произносим, слова оставляем.
+
+    Мусор — пустая строка: вызывать проще, чем проверять типы у каждого текста.
+    """
+    if not isinstance(markdown, str):
+        return ""
+    text = re.sub(r"```.*?```", " ", markdown, flags=re.DOTALL)  # блоки кода голосом не читаются
+    text = re.sub(r"`([^`]*)`", r"\1", text)
+    text = re.sub(r"^\s{0,3}#{1,6}\s*", "", text, flags=re.MULTILINE)  # заголовки — просто словами
+    text = re.sub(r"^\s*[-*+]\s+", "", text, flags=re.MULTILINE)  # списки — просто предложениями
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)  # ссылки — только подписанное
+    text = text.replace("**", "").replace("__", "")
+    return re.sub(r"\s+", " ", text).strip()
+
+
 def speak(text: str, key: str = "dmitri", on_status=lambda _: None, cancelled=lambda: False) -> None:
     """Говорит текст голосом: синтез и проигрывание. Долгая — вызывайте из своего потока."""
     with _speaking:

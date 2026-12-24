@@ -864,6 +864,21 @@ TEMPLATES: dict[str, str] = {
 }
 
 
+LENGTH_INSTRUCTIONS = {
+    # волна 3 (Q6): длина итогов — отдельная ось от формата шаблона; «standard» инструкции не добавляет
+    "short": "\n\nДлина: очень коротко — суммарно не больше 5–7 предложений; только суть, решения и задачи (каждая — одной строкой).",
+    "detailed": "\n\nДлина: подробно — каждый раздел разверни: полные формулировки решений и задач, сроки и ответственные без сокращений; "
+                "в «Кратко» — до 6–8 предложений. Ничего не добавляй от себя.",
+}
+
+
+def length_instruction(length: object) -> str:
+    """Инструкция длины итогов: коротко/подробно — текст в промпт; обычная длина и мусор — пусто."""
+    if not isinstance(length, str):
+        return ""
+    return LENGTH_INSTRUCTIONS.get(length, "")
+
+
 def template_format(template: str) -> str:
     """Инструкция формата итогов: выбранный шаблон или общий формат."""
     if not isinstance(template, str):
@@ -1000,10 +1015,12 @@ def split_transcript(text: str, limit: int = CHUNK_CHARS) -> list[str]:
 
 
 def summarize(server: LlamaServer, transcript: str, on_status: Callable[[str], None] = lambda _: None,
-              cancelled: Callable[[], bool] = lambda: False, template: str = "") -> str:
+              cancelled: Callable[[], bool] = lambda: False, template: str = "", length: str = "standard") -> str:
     """Итоги разговора. Длинный разговор сначала сжимается по частям в заметки, потом из заметок — итоги.
 
     template — шаблон итогов («», standup, one_on_one, client, team, deal): какой разбор вести.
+    length — длина ответа (short/standard/detailed): инструкция идёт только в финальную сборку,
+    заметки по частям пишутся всегда полно — иначе длинный разговор потеряет факты.
     """
     # вход мусором: русский SummaryError/пустой разговор, а не сырые AttributeError/TypeError на chat и splitlines
     if not callable(getattr(server, "chat", None)):
@@ -1012,7 +1029,7 @@ def summarize(server: LlamaServer, transcript: str, on_status: Callable[[str], N
         transcript = ""
     on_status = on_status if callable(on_status) else (lambda _s: None)
     cancelled = cancelled if callable(cancelled) else (lambda: False)
-    fmt = template_format(template)
+    fmt = template_format(template) + length_instruction(length)
     chunks = split_transcript(transcript)
     if len(chunks) == 1:
         on_status("Составляю итоги…")

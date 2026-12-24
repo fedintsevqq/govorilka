@@ -46,7 +46,7 @@ from govorilka.hotkeys import (
 from govorilka.pipeline import TextEvent
 from govorilka import ai, asr_models, assistant, features, installer, model_catalog, permissions, secrets_store, updates, version
 from govorilka import models as model_files  # имя models занято свойством со списком моделей
-from govorilka import summary
+from govorilka import summary, tts
 from govorilka import caldav, icalfeed, meetings
 from govorilka.eventcal import CalEvent, CalendarStore, parse_fields
 from govorilka.qt import autopaste, capture_guard, mac_overlay
@@ -330,6 +330,7 @@ class Backend(QObject):
     assistantChanged = Signal()  # noqa: N815
     _summary_status_in = Signal(str)
     _summary_done_in = Signal(str, str)
+    _summary_speech_done_in = Signal(str)  # волна 3: озвучка итогов завершилась (ошибка текстом или "")
     _llm_progress_in = Signal(float)
     _llm_done_in = Signal(str, str)
     _llm_catalog_in = Signal()
@@ -341,6 +342,7 @@ class Backend(QObject):
     searchResultsChanged = Signal()  # noqa: N815
     searchingChanged = Signal()  # noqa: N815
     summaryChanged = Signal()  # noqa: N815
+    summarySpeakingChanged = Signal()  # noqa: N815 — волна 3: озвучка итогов стартовала/закончилась
     summaryProgress = Signal()  # noqa: N815
     llmChanged = Signal()  # noqa: N815
     _model_progress_in = Signal(float)
@@ -414,6 +416,8 @@ class Backend(QObject):
         self._summary_status = ""
         self._summary_fraction = -1.0
         self._summary_cancel = threading.Event()
+        self._summary_speaking = False  # волна 3: сейчас голос читает итоги
+        self._summary_speech_cancel: threading.Event | None = None
         self._llm_download = ""
         self._llm_cancel = threading.Event()
         self._llm_fraction = 0.0
@@ -503,6 +507,7 @@ class Backend(QObject):
             (self._assistant_in, self._on_assistant),
             (self._summary_status_in, self._on_summary_status),
             (self._summary_done_in, self._on_summary_done),
+            (self._summary_speech_done_in, self._on_summary_speech_done),
             (self._llm_progress_in, self._on_llm_progress),
             (self._llm_done_in, self._on_llm_done),
             (self._llm_catalog_in, self.llmChanged.emit),
@@ -913,6 +918,7 @@ class Backend(QObject):
     # ---------- итоги созвона на локальной модели ----------
 
     summaryText = Property(str, lambda self: summary.safe_markdown(self._transcript.summary) if self._transcript else "", notify=summaryChanged)  # noqa: N815
+    summarySpeaking = Property(bool, lambda self: self._summary_speaking, notify=summarySpeakingChanged)  # noqa: N815 — волна 3: идёт озвучка итогов
     summaryBusy = Property(bool, lambda self: self._summary_busy, notify=summaryChanged)  # noqa: N815
     summaryStatus = Property(str, lambda self: self._summary_status, notify=summaryProgress)  # noqa: N815
     summaryFraction = Property(float, lambda self: self._summary_fraction, notify=summaryProgress)  # noqa: N815
@@ -937,6 +943,7 @@ class Backend(QObject):
         """«Сделать итоги»: при первом разе скачивает движок и модель, потом считает на этом компьютере."""
         if self._summary_busy:
             return
+        self._stop_summary_speech()  # волна 3: текст сменится — старая озвучка ни к чему
         self._summary_busy = True
         self._summary_cancel.clear()
         self._on_summary_status("Готовлю модель итогов…")
@@ -978,6 +985,48 @@ class Backend(QObject):
             self._maybe_propose_meeting()
         elif message != "Отменено":
             self.toast.emit(message, "error")
+
+    @Slot()
+    @safe_slot
+    def toggleSummarySpeech(self) -> None:  # noqa: N802
+        """Волна 3 (Q6): «Слушать итоги» — голос читает готовые итоги; повторное нажатие — стоп."""
+        if self._summary_speaking:
+            self._stop_summary_speech()
+            return
+        text = tts.spoken_text(self._transcript.summary) if self._transcript else ""
+        if not text:
+            self.toast.emit("Озвучивать пока нечего: сначала составьте итоги", "notice")
+            return
+        cancel = threading.Event()
+        self._summary_speech_cancel = cancel
+        self._summary_speaking = True
+        self.summarySpeakingChanged.emit()
+        voice = self.controller.settings.assistant_voice_id or "dmitri"
+
+        def work() -> None:
+            error = ""
+            try:
+                tts.speak(text, voice, cancelled=cancel.is_set)
+            except tts.TtsError as exc:
+                error = str(exc)
+            except Exception:  # noqa: BLE001 — озвучка не должна ломать окно
+                log.exception("Озвучка итогов не получилась")
+                error = "Озвучка не получилась"
+            self._summary_speech_done_in.emit(error)
+
+        threading.Thread(target=work, name="summary-speech", daemon=True).start()
+
+    def _stop_summary_speech(self) -> None:
+        """Просит поток озвучки остановиться; флаг speaking снимет done-слот по завершении."""
+        if self._summary_speech_cancel is not None:
+            self._summary_speech_cancel.set()
+
+    def _on_summary_speech_done(self, error: str) -> None:
+        self._summary_speaking = False
+        self._summary_speech_cancel = None
+        self.summarySpeakingChanged.emit()
+        if error:
+            self.toast.emit(error, "error")
 
     @Slot()
     @safe_slot
@@ -2794,6 +2843,7 @@ class Backend(QObject):
             self._levels[source] = max(self._levels[source], min(1.0, level * 3))
 
     def _on_transcript(self, transcript: Transcript, path: Path) -> None:
+        self._stop_summary_speech()  # волна 3: новый разговор — читаем уже не про него
         self._transcript = transcript
         try:  # M2 шаг 1: видео ищем по sidecar рядом с файлом транскрипта; мусором — видео нет
             self._video_transcript_path = Path(path) if path else None
