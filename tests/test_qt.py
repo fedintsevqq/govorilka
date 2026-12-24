@@ -2766,6 +2766,25 @@ def test_backend_without_usable_video_seek_is_noop(backend, tmp_path):
     assert seeks == [] and backend.currentVideoRow == -1
 
 
+def _settle_video_engine(engine, qapp):
+    """Гигиена teardown видео-тестов: MediaPlayer не должен умирать посреди загрузки.
+
+    Бэкенд QtMultimedia на Windows/macOS изредка сегфолтит при разрушении плеера во время load
+    (известная хрупкость — см. ретраи UI-прогона в CI). Останавливаем плеер, сбрасываем источник,
+    движок удаляем явно и даём событиям устаканиться — тогда разрушение идёт в простое.
+    """
+    from PySide6.QtCore import QUrl
+    from PySide6.QtMultimedia import QMediaPlayer
+
+    root = engine.rootObjects()[0] if engine.rootObjects() else None
+    player = root.findChild(QMediaPlayer, "videoPlayer") if root else None
+    if player is not None:
+        player.stop()
+        player.setSource(QUrl())
+    engine.deleteLater()
+    pump(qapp, lambda: False, timeout=0.3)
+
+
 def _video_beside_transcript(tmp_path, offset_s=1.5):
     from govorilka.screenrec import RecordingInfo, write_sidecar
 
@@ -2790,6 +2809,7 @@ def test_video_panel_hidden_without_video_and_shown_with_it(backend, qapp, tmp_p
     backend._on_transcript(Transcript(datetime(2026, 12, 19, 10, 0), "тест"), md)
     assert pump(qapp, lambda: panel.property("visible"))
     assert player.property("source").fileName() == "2026-12-19_10-00.mp4"
+    _settle_video_engine(engine, qapp)
 
 
 def test_video_current_row_highlight_follows_position(backend, qapp, tmp_path):
@@ -2808,6 +2828,7 @@ def test_video_current_row_highlight_follows_position(backend, qapp, tmp_path):
     backend.setVideoPosition(1400)  # раньше offset — подсветки нет нигде
     assert pump(qapp, lambda: not any(i.property("videoCurrent") for i in bodies_all(root)
                                       if i.objectName() == "speechRow"))
+    _settle_video_engine(engine, qapp)
 
 
 def _recorded_video(tmp_path):
@@ -2900,6 +2921,7 @@ def test_thumb_image_loads_in_feed_with_video(backend, qapp, tmp_path):
         return any(i.property("thumbReady") for i in bodies_all(root) if i.objectName() == "speechRow")
 
     assert pump(qapp, thumb_ready, timeout=5.0)
+    _settle_video_engine(engine, qapp)
 
 
 def test_backend_recognition_latency_relay(backend, qapp):
