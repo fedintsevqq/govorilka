@@ -583,3 +583,17 @@ def test_set_translation_stores_lang_and_edit_clears_both():
     assert t.utterances[0].translation == "" and t.utterances[0].translation_lang == ""
     updated = t.set_translation(t.utterances[0], "the budget", "xx")  # мусорный язык не пишем
     assert updated is not None and updated.translation_lang == ""
+
+
+def test_markdown_and_plain_include_chapter_headings():
+    # волна 3 (Q5): главы длинного файла — заголовки перед первой репликой раздела
+    from govorilka.chapters import Chapter
+
+    t = Transcript(datetime(2026, 1, 1, 10, 0), "Лекция")
+    t.add(Utterance("Лектор", 0, "начинаем лекцию про вероятностей", 20, "file", "Лектор"))
+    t.add(Utterance("Лектор", 600, "переходим к практике и задачам", 620, "file", "Лектор"))
+    t.chapters = (Chapter("Теория вероятностей", 0.0), Chapter("Практика и задачи", 600.0))
+    md = t.to_markdown()
+    assert "## [00:00] Теория вероятностей" in md
+    assert md.index("## [10:00] Практика и задачи") < md.index("Переходим к практике")
+    assert "[10:00] Практика и задачи" in t.to_plain_text()

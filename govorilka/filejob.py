@@ -18,6 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
+from govorilka.chapters import boundaries as chapter_boundaries
 from govorilka.config import DATA_DIR, SAMPLE_RATE, SOURCE_FILE, SPEAKER_FILE, Settings
 from govorilka.engines import Engines
 from govorilka.pipeline import PhraseProcessor, TextEvent
@@ -159,6 +160,10 @@ class FileJob:
         if self._cancel.is_set() and error is None:
             error = CANCELLED
         # даже при ошибке сохраняем всё, что успели расшифровать
+        try:  # волна 3 (Q5): длинный файл нарезаем на главы перед записью; сбой нарезки — просто без глав
+            self.transcript.chapters = chapter_boundaries(self.transcript.utterances)
+        except Exception:
+            log.exception("Не смог нарезать длинный файл на главы")
         saved = self.saver.save() if self.transcript.utterances else None
         if saved is None and self.transcript.utterances and error is None:
             error = f"Не смог сохранить транскрипт: {self.saver.path}"

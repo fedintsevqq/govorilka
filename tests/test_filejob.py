@@ -228,3 +228,31 @@ def test_filejob_ctor_survives_garbage_settings(tmp_path):
     assert job._diarize is False  # noqa: SLF001 — разбор на голоса без настроек выключен
     job2 = filejob.FileJob(tmp_path / "a.wav", None, object(), lambda e: None, lambda f: None, lambda *a: None)
     assert job2._diarize is False  # noqa: SLF001
+
+
+def test_long_file_transcript_is_saved_with_chapters(tmp_path, monkeypatch):
+    # волна 3 (Q5): длинная расшифровка файла сохраняется с заголовками глав по темам
+    done.clear()
+    job = _job(tmp_path, monkeypatch)
+
+    def transcribe():
+        from govorilka.transcript import Utterance
+
+        topics = [
+            (0, "квантовые компьютеры и кубиты: базовая идея и первый пример про охлаждение"),
+            (300, "фотосинтез растения и хлорофилл: свет улавливают листья и стебли"),
+            (600, "приготовление супа и бульона: овощи кладут в кипящую воду по очереди"),
+            (900, "история мореплавания: парусные корабли пересекали океан месяцами"),
+            (1200, "воспитание щенка: первые команды дают спокойно и с похвалой"),
+        ]
+        for start, text in topics:
+            for step in range(10):
+                job.transcript.add(Utterance("Лектор", start + step * 30, text, start + step * 30 + 20, "file", "Лектор"))
+
+    monkeypatch.setattr(job, "_transcribe", transcribe)
+    job._run()
+    saved, error = done[-1]
+    assert error is None and saved is not None
+    text = Path(saved).read_text(encoding="utf-8")
+    assert "## [05:00]" in text and "фотосинтез" in text.lower()
+    assert "## [20:00]" in text

@@ -23,6 +23,7 @@ import numpy as np
 from govorilka import textclean
 
 if TYPE_CHECKING:  # только для типов: confidence импортирует transcript, живой импорт дал бы цикл
+    from govorilka.chapters import Chapter
     from govorilka.confidence import Mark
 
 log = logging.getLogger(__name__)
@@ -135,6 +136,7 @@ class Transcript:
         self.centroids: dict[str, np.ndarray] = {}  # ярлык голоса -> усреднённый отпечаток (для памяти голосов)
         self.user_named: set[str] = set()  # ярлыки, которым имя дал пользователь (а не угадала память голосов)
         self.summary = ""  # итоги созвона (Markdown), если их составили
+        self.chapters: tuple[Chapter, ...] = ()  # волна 3 (Q5): разделы длинного файла, ставит FileJob
         self._lock = threading.Lock()
 
     def add(self, utterance: Utterance) -> Utterance | None:
@@ -362,13 +364,41 @@ class Transcript:
         summary_text = self.summary.strip() if isinstance(self.summary, str) else ""
         if summary_text:  # итоги наверху: ради них файл чаще всего и открывают
             lines += ["## Итоги", "", summary_text, "", "## Разговор", ""]
+        chapters = _chapter_starts(self.chapters)
+        index = 0
         for u in self.utterances:
+            while index < len(chapters) and u.start + 1e-6 >= chapters[index][0]:
+                start, title = chapters[index]
+                lines += [f"## [{format_offset(start)}] {title}", ""]
+                index += 1
             lines.append(format_line(u, markdown=True))
             lines.append("")
         return "\n".join(lines)
 
     def to_plain_text(self) -> str:
-        return "\n".join(format_line(u, markdown=False) for u in self.utterances)
+        chapters = _chapter_starts(self.chapters)
+        index = 0
+        lines: list[str] = []
+        for u in self.utterances:
+            while index < len(chapters) and u.start + 1e-6 >= chapters[index][0]:
+                start, title = chapters[index]
+                lines.append(f"[{format_offset(start)}] {title}")
+                index += 1
+            lines.append(format_line(u, markdown=False))
+        return "\n".join(lines)
+
+
+def _chapter_starts(chapters: object) -> list[tuple[float, str]]:
+    """Главы пригодными к рендеру парами (секунда, заголовок); мусор отбрасывается молча."""
+    if not isinstance(chapters, (list, tuple)):
+        return []
+    out: list[tuple[float, str]] = []
+    for chapter in chapters:
+        start = _seconds_or(getattr(chapter, "start", None), -1.0)
+        title = _one_line(getattr(chapter, "title", ""))
+        if start >= 0 and title:
+            out.append((start, title))
+    return sorted(out)
 
 
 def _one_line(text: str) -> str:
