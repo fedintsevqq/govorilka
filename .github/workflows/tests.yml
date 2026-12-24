@@ -73,6 +73,10 @@ jobs:
           do
             echo "::error title=Tests (UI)::${line}"
           done || true
+          grep -A 20 'Fatal Python error' pytest-ui.txt 2>/dev/null | head -n 21 | while IFS= read -r line
+          do
+            echo "::error title=Tests (UI) crash::${line}"
+          done || true
           tail -n 5 pytest-ui.txt 2>/dev/null | while IFS= read -r line
           do
             echo "::error title=Tests (UI) tail::${line}"

@@ -2989,15 +2989,26 @@ def test_save_as_pdf_and_obsidian_filters_route_to_the_right_writers(backend, qa
     assert all(kind == "success" for _text, kind in toasts)
 
 
-def test_save_as_pdf_writes_a_real_pdf_file(backend, qapp, tmp_path):
-    # волна 3 (Q6): настоящий PDF через QPdfWriter — заголовок %PDF и непустой файл
-    from govorilka.transcript import Utterance
+def test_pdf_render_writes_a_real_pdf_file_in_a_child_process(tmp_path):
+    # волна 3 (Q6): настоящий PDF (QPdfWriter + QTextDocument.print_) рендерим в дочернем процессе:
+    # в offscreen на Windows печать изредка роняет процесс при завершении — ребёнок падает как
+    # обычный FAILED здесь, а не сегфолтит весь Qt-сьют (проводку saveAs покрывает тест выше с фейком)
+    import os
+    import subprocess
+    import sys
 
-    transcript = Transcript(datetime(2026, 12, 19, 12, 30), "Планёрка")
-    transcript.add(Utterance("Я", 1, "Начинаем.", 2, "mic", "Я"))
-    backend.controller.transcript = transcript
     target = tmp_path / "планёрка.pdf"
-    backend.saveAs(str(target), "PDF (*.pdf)")
+    script = (
+        "import sys\n"
+        "from pathlib import Path\n"
+        "from PySide6.QtGui import QGuiApplication\n"
+        "app = QGuiApplication(sys.argv)\n"
+        "from govorilka.qt.pdf_export import write_pdf\n"
+        "write_pdf(Path(sys.argv[1]), '# Планёрка\\n\\n**[00:01] Я:** Начинаем.')\n"
+    )
+    env = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
+    proc = subprocess.run([sys.executable, "-c", script, str(target)], capture_output=True, text=True, timeout=60, env=env)
+    assert proc.returncode == 0, proc.stderr
     data = target.read_bytes()
     assert data.startswith(b"%PDF") and len(data) > 500
     assert not (tmp_path / "планёрка.pdf.part").exists()
