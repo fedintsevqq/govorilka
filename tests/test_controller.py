@@ -988,5 +988,6 @@ def test_recording_start_resets_recognition_latency(app):
     c.recognition_latency_s = 2.5  # остаток прошлой записи
     assert c.start_recording("Планёрка")
     assert c.recognition_latency_s == -1.0 and events.latencies == [-1.0]
+    assert wait_for(lambda: c.state == AppState.RECORDING)  # стартовый поток успел открыть сессию
     c.stop_recording()
     assert wait_for(lambda: c.state == AppState.IDLE)
