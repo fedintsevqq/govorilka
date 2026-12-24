@@ -25,4 +25,5 @@ def write_pdf(path: Path, markdown: str) -> None:
     writer = QPdfWriter(str(temp))
     writer.setPageSize(QPageSize(QPageSize.A4))
     document.print_(writer)
+    del writer  # конец записи и освобождение файла — иначе Windows не даст replace (файл ещё открыт писателем)
     temp.replace(path)
