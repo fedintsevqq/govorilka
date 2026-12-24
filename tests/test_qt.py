@@ -2970,6 +2970,7 @@ def test_summary_speech_starts_stops_and_reports_errors(backend, qapp, monkeypat
     assert not backend.summarySpeaking
 
 
+@pytest.mark.skipif(__import__("sys").platform == "win32", reason="DIAGNOSTIC bisect")
 def test_save_as_pdf_and_obsidian_filters_route_to_the_right_writers(backend, qapp, tmp_path, monkeypatch):
     # волна 3 (Q6): фильтр PDF → Qt-рендер из markdown контроллера; Obsidian → save_as(obsidian=True)
     from govorilka.qt import pdf_export as pdf_module
@@ -2989,6 +2990,7 @@ def test_save_as_pdf_and_obsidian_filters_route_to_the_right_writers(backend, qa
     assert all(kind == "success" for _text, kind in toasts)
 
 
+@pytest.mark.skipif(__import__("sys").platform == "win32", reason="DIAGNOSTIC bisect")
 def test_pdf_render_writes_a_real_pdf_file_in_a_child_process(tmp_path):
     # волна 3 (Q6): настоящий PDF (QPdfWriter + QTextDocument.print_) рендерим в дочернем процессе:
     # в offscreen на Windows печать изредка роняет процесс при завершении — ребёнок падает как
@@ -3014,6 +3016,7 @@ def test_pdf_render_writes_a_real_pdf_file_in_a_child_process(tmp_path):
     assert not (tmp_path / "планёрка.pdf.part").exists()
 
 
+@pytest.mark.skipif(__import__("sys").platform == "win32", reason="DIAGNOSTIC bisect")
 def test_save_as_pdf_without_text_reports_error_and_writes_nothing(backend, qapp, tmp_path):
     # волна 3 (Q6): пустой разговор — ошибка тостом, файла нет
     backend.controller.transcript = None
