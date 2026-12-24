@@ -103,6 +103,17 @@ def test_preload_models_on_by_default_and_garbage_falls_back_to_on(tmp_path):
     assert load_settings(path).preload_models is False
 
 
+def test_hw_preset_done_starts_false_and_garbage_falls_back(tmp_path):
+    # волна 0 шаг 2: пресет ещё не применялся; битый флаг в файле — снова «не применялся»,
+    # пресет честно применится при следующем старте, а не потеряется молча
+    assert Settings().hw_preset_done is False
+    path = tmp_path / "settings.json"
+    path.write_text('{"hw_preset_done": "да"}', encoding="utf-8")
+    assert load_settings(path).hw_preset_done is False
+    path.write_text('{"hw_preset_done": true}', encoding="utf-8")
+    assert load_settings(path).hw_preset_done is True
+
+
 def test_startup_is_never_silent_when_the_program_cannot_start(monkeypatch):
     """Собранное приложение запускается без консоли: без верхнего перехвата сбой выглядел бы как «не открывается».
 

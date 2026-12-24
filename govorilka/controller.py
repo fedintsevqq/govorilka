@@ -24,7 +24,7 @@ from govorilka.audio import AudioError
 from govorilka.audio_base import PermissionDeniedError
 from urllib.parse import quote
 
-from govorilka import ai, assistant, desktop_apps, docx_export, features, glossary, models, search, secrets_store, summary, textclean, tts, updates, version, words
+from govorilka import ai, assistant, desktop_apps, docx_export, features, glossary, hwpreset, models, search, secrets_store, summary, textclean, tts, updates, version, words
 from govorilka.claude_bridge import ClaudeNotFoundError, build_prompt, open_in_claude
 from govorilka.dictation import Dictation, SpeechGate
 from govorilka.config import FROZEN, DATA_DIR, SOURCE_SYSTEM, SPEAKER_FILE, SPEAKER_OTHERS, Settings, load_settings, save_settings
@@ -158,6 +158,7 @@ class Controller:
         self._probe_country = ai.probe_country  # подменяются в тестах: настоящие проверки ходят в сеть
         self._reachable = ai.reachable
         self._dictation_run: _DictationRun | None = None
+        self._hw_preset_light: str | None = None  # волна 0 шаг 2: лёгкая модель, выбранная пресетом при старте (для подсказки)
         self._assistant: assistant.CallAssistant | None = None
         self._dictation_lock = threading.Lock()
         self.hotkeys = hotkeys or HotkeyWatcher(
@@ -198,6 +199,7 @@ class Controller:
         self._schedule_update_check(AUTO_CHECK_DELAY_S)
         self._maybe_cleanup_videos()  # M1 шаг 7: автоудаление устаревшего видео — в фоне, не чаще раза в сутки
         threading.Thread(target=self._recover_videos_once, name="video-recovery", daemon=True).start()  # M1 шаг 9
+        self._apply_hw_preset_once()  # волна 0 шаг 2: пресет под железо — до предзагрузки, она читает settings.model
         if self.settings.preload_models:  # волна 0 шаг 1: модели в фоне — диктовка не ждёт загрузки
             threading.Thread(target=self._preload_models_once, name="model-preload", daemon=True).start()
         if not self.settings.folders_migrated:  # M1 шаг 3: первый запуск — раскладываем старое по папкам в фоне
@@ -397,6 +399,12 @@ class Controller:
             notices.append(
                 "Похоже, ещё работает старая версия Говорилки. Закройте её, иначе горячая клавиша сработает в обеих."
             )
+        if self._hw_preset_light:  # волна 0 шаг 2: пресет выбрал лёгкую модель при этом старте — честно сказать
+            notices.append(
+                f"Компьютер слабоват для полной модели распознавания: Говорилка выбрала лёгкую версию ({self._hw_preset_light}) — "
+                "она занимает вчетверо меньше места и заметно меньше памяти, точность чуть ниже. "
+                "Полную модель можно вернуть в настройках, раздел «Модель распознавания»."
+            )
         return notices
 
     def shutdown(self) -> None:
@@ -432,6 +440,20 @@ class Controller:
         with self._engines_lock:  # запись, диктовка и файл одновременно: модели грузятся один раз, а не трижды
             self.engines = load_engines(self.settings.model, self.listener.on_status, self.engines)
             return self.engines
+
+    def _apply_hw_preset_once(self) -> None:
+        """Волна 0 шаг 2 (OQ-P4): первый запуск — пресет под железо, один раз за жизнь
+        приложения (флаг `hw_preset_done` в настройках). Слабый компьютер получает
+        лёгкую int8-модель вместо полной; своё уже не трогаем (hwpreset решает).
+        Решение фиксируем даже на сильном железе: другой компьютер — другой старт,
+        а внутри одной установки выбор модели у человека, не у пресета."""
+        if self.settings.hw_preset_done:
+            return
+        cores, ram_gb = hwpreset.probe_hardware()
+        light = hwpreset.light_model_for(cores, ram_gb, self.settings.model)
+        self.settings = replace(self.settings, hw_preset_done=True, model=light or self.settings.model)
+        self._hw_preset_light = light
+        save_settings(self.settings)
 
     def _preload_models_once(self) -> None:
         """Волна 0 шаг 1 (OQ-P4): выбранная модель — в память сразу при старте приложения,

@@ -578,6 +578,64 @@ def test_preload_failure_does_not_harm_start(app, monkeypatch):
     assert c.engines is None and c._unload_timer is None
 
 
+# ---------- волна 0, шаг 2: авто-пресет железа при первом запуске ----------
+
+
+def _stub_hardware(monkeypatch, cores, ram):
+    monkeypatch.setattr(controller_module.hwpreset, "probe_hardware", lambda: (cores, ram))
+
+
+def test_first_start_on_weak_machine_picks_light_int8_model(app, monkeypatch):
+    c, _ = app
+    _stub_hardware(monkeypatch, 2, 4.0)
+    c.start()
+    assert c.settings.model == "gigaam-v3-e2e-rnnt@int8"
+    assert c.settings.hw_preset_done is True  # решение одноразовое: второй старт его не переделывает
+    assert c._hw_preset_light == "gigaam-v3-e2e-rnnt@int8"  # из этого startup_notices покажет подсказку
+
+
+def test_first_start_on_strong_machine_keeps_full_model(app, monkeypatch):
+    c, _ = app
+    _stub_hardware(monkeypatch, 16, 32.0)
+    c.start()
+    assert c.settings.model == "gigaam-v3-e2e-rnnt"
+    assert c.settings.hw_preset_done is True
+    assert c._hw_preset_light is None
+
+
+def test_hw_preset_applies_only_once(app, monkeypatch):
+    from dataclasses import replace
+
+    c, _ = app
+    _stub_hardware(monkeypatch, 2, 4.0)
+    c.settings = replace(c.settings, hw_preset_done=True)  # пресет уже был (например, на другом железе)
+    c.start()
+    assert c.settings.model == "gigaam-v3-e2e-rnnt"  # выбор пользователя не перебиваем
+    assert c._hw_preset_light is None
+
+
+def test_unknown_hardware_keeps_model_and_marks_preset_done(app, monkeypatch):
+    c, _ = app
+    _stub_hardware(monkeypatch, None, 0.0)  # не узнали железо — умолчания, но флаг ставим
+    c.start()
+    assert c.settings.model == "gigaam-v3-e2e-rnnt"
+    assert c.settings.hw_preset_done is True
+    assert c._hw_preset_light is None
+
+
+def test_preload_after_preset_loads_the_light_model(app, monkeypatch):
+    # шаги 1+2 вместе: на слабом ПК предзагрузка поднимает уже int8-модель, а не полную
+    c, _ = app
+    _stub_hardware(monkeypatch, 2, 4.0)
+    _stub_downloaded(monkeypatch, True)
+    loaded = []
+    monkeypatch.setattr(controller_module, "load_engines",
+                        lambda model_name, on_status, previous=None: loaded.append(model_name) or object())
+    c.start()
+    assert wait_for(lambda: c.engines is not None)
+    assert loaded == ["gigaam-v3-e2e-rnnt@int8"]
+
+
 def test_unloading_asks_the_interface_for_garbage_collection_instead_of_doing_it_in_a_timer_thread(app):
     c, events = app
     calls = []
