@@ -319,7 +319,9 @@ def test_session_translation_arrives_for_final_utterance(tmp_path):
     translator = _MappingTranslator({"бюджет принят": "The budget was approved"})
     session, _, translated = _translate_session(tmp_path, translator)
     session._handle_text(TextEvent("mic", "Я", "final", "бюджет принят", 1.0, 2.0))
-    assert _wait_for(lambda: session.transcript.utterances[0].translation == "The budget was approved")
+    # 10 с, а не умолчания _wait_for: на загруженных Windows-раннерах CI фоновый поток перевода
+    # изредка не просыпается за 2 с (давний плавающий тест; сам перевод — мгновенный словарь)
+    assert _wait_for(lambda: session.transcript.utterances[0].translation == "The budget was approved", timeout=10.0)
     assert len(translated) == 1 and translated[0].translation == "The budget was approved"
     session.stop()
 
