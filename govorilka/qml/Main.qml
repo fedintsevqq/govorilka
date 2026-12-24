@@ -697,6 +697,25 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                 }
+                RowLayout {   // волна 3 (Q4): смысловой фильтр ленты — решения, сроки, суммы
+                    visible: window.panel === "feed"
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 22
+                    Layout.rightMargin: 12
+                    Layout.topMargin: 8
+                    Layout.bottomMargin: 8
+                    spacing: 8
+                    Text {
+                        text: "Только:"
+                        font.pixelSize: Theme.fontMeta
+                        color: Theme.textTertiary
+                    }
+                    ChipToggle { exclusive: true; text: "Всё"; checked: backend.feedFilter === ""; onClicked: backend.setFeedFilter("") }
+                    ChipToggle { exclusive: true; text: "Решения"; checked: backend.feedFilter === "decision"; onClicked: backend.setFeedFilter("decision") }
+                    ChipToggle { exclusive: true; text: "Сроки"; checked: backend.feedFilter === "deadline"; onClicked: backend.setFeedFilter("deadline") }
+                    ChipToggle { exclusive: true; text: "Суммы"; checked: backend.feedFilter === "money"; onClicked: backend.setFeedFilter("money") }
+                    Item { Layout.fillWidth: true }
+                }
                 TranscriptView {
                     objectName: "feed"
                     visible: window.panel === "feed"

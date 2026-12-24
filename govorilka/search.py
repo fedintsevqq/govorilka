@@ -36,6 +36,21 @@ ENDINGS = (
 
 MAX_RESULTS = 50  # больше на экране не показываем: ищем точное, а не весь архив
 
+# Смысловые сорта реплик (волна 3, Q4): по ним фильтруются поиск и лента.
+TAGS = ("decision", "deadline", "money")  # решения / сроки / суммы — в этом порядке идут теги строки
+
+_MONTHS = r"(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)"
+_WEEKDAYS = r"(?:понедельник|вторник|сред[ауе]|четверг|пятниц|суббот|воскресень)\w*"
+_NUM = r"\d{1,3}(?:[\s\u00a0]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?"
+_MAGNITUDE = r"(?:тыс\.?|млн\.?|миллион\w*|миллиард\w*)"
+_CURRENCY = r"(?:₽|руб\w*|доллар\w*|евро|[$€])"
+_MONEY = re.compile(rf"(?:{_NUM}\s*{_MAGNITUDE}(?:\s*{_CURRENCY})?|{_NUM}\s*{_CURRENCY})", re.IGNORECASE)
+_DATE_TEXT = re.compile(rf"\d{{1,2}}[.\-/]\d{{1,2}}(?:[.\-/]\d{{2,4}})?|\d{{1,2}}\s+{_MONTHS}", re.IGNORECASE)
+_WEEKDAY = re.compile(rf"\b{_WEEKDAYS}", re.IGNORECASE)
+_NUMBER = re.compile(_NUM)
+_NAME = re.compile(r"[А-ЯЁA-Z][а-яёa-z]{1,}")
+_DECISION_STEMS = ("реш", "договор", "согласов", "утверд", "одобр", "постанов", "голосован")
+
 
 @dataclass(frozen=True)
 class Match:
@@ -49,6 +64,67 @@ class Match:
     text: str  # строка без Markdown-разметки
     line: int  # номер строки в файле (с единицы)
     translation: str = ""  # перевод реплики (строка > EN:/> RU: в файле), пусто — перевода нет
+    tags: tuple[str, ...] = ()  # смысловые сорта строки (волна 3, Q4): решение / срок / сумма
+
+
+def classify(text: object) -> tuple[str, ...]:
+    """Смысловые теги реплики (волна 3, Q4): решение, срок, сумма — по словам и сущностям текста.
+
+    Решения — «решили», «договорились», «согласовали»; сроки — дата, день недели, «дедлайн», «срок»;
+    суммы — число с валютой или порядком («1,5 млн рублей», «300 тыс.»). Мусор вместо текста — тегов нет.
+    """
+    if not isinstance(text, str):
+        return ()
+    low = norm(text)
+    found: set[str] = set()
+    if any(stem_word in low for stem_word in _DECISION_STEMS):
+        found.add("decision")
+    if _DATE_TEXT.search(text) or _WEEKDAY.search(text) or "дедлайн" in low or "срок" in low:
+        found.add("deadline")
+    if _MONEY.search(text):
+        found.add("money")
+    return tuple(tag for tag in TAGS if tag in found)
+
+
+def entities(text: object) -> tuple[dict[str, object], ...]:
+    """Сущности текста для подсветки в ленте (волна 3, Q4): суммы, даты, числа и имена.
+
+    Каждая сущность — {\"start\", \"end\", \"kind\"} с позициями в исходном тексте; перекрытия убираются
+    в пользу суммы и даты перед числом, а числа — перед именем. Имя в начале фразы («Аня сказала…»)
+    сущностью не считается: это начало предложения, а не упомянутый человек.
+    """
+    if not isinstance(text, str):
+        return ()
+    candidates: list[tuple[int, int, str, int]] = []  # начало, конец, вид, приоритет (меньше — важнее)
+    for match in _MONEY.finditer(text):
+        candidates.append((match.start(), match.end(), "money", 0))
+    for match in _DATE_TEXT.finditer(text):
+        candidates.append((match.start(), match.end(), "date", 0))
+    for match in _WEEKDAY.finditer(text):
+        candidates.append((match.start(), match.end(), "date", 0))
+    for match in _NUMBER.finditer(text):
+        end = match.end() + (1 if text[match.end():match.end() + 1] == "%" else 0)
+        candidates.append((match.start(), end, "number", 1))
+    for match in _NAME.finditer(text):
+        if _is_sentence_start(text, match.start()):
+            continue
+        candidates.append((match.start(), match.end(), "name", 2))
+    taken: list[tuple[int, int]] = []
+    found: list[tuple[int, int, str]] = []
+    for start, end, kind, _prio in sorted(candidates, key=lambda item: (item[0], item[3])):
+        if any(start < taken_end and end > taken_start for taken_start, taken_end in taken):
+            continue
+        taken.append((start, end))
+        found.append((start, end, kind))
+    return tuple({"start": start, "end": end, "kind": kind} for start, end, kind in sorted(found))
+
+
+def _is_sentence_start(text: str, start: int) -> bool:
+    """Позиция — начало фразы: до неё только пробелы или конец предыдущего предложения."""
+    index = start - 1
+    while index >= 0 and text[index].isspace():
+        index -= 1
+    return index < 0 or text[index] in ".!?\n"
 
 
 def norm(word: str) -> str:
@@ -178,7 +254,7 @@ def _search_file(path: Path, text: str, query: str, budget: int,
         elif match := _NOTE.match(line):
             stamp, body = match.group(1), match.group(2)
         item = Match(file=path, title=title, when=when, stamp=stamp, speaker=speaker,
-                     text=_plain(body), line=number, translation=translation)
+                     text=_plain(body), line=number, translation=translation, tags=classify(body))
         if keep is not None and not keep(item):
             continue  # фильтры до лимита: иначе чужие реплики съедали бы бюджет, и свои не находились
         found.append(item)
@@ -188,11 +264,12 @@ def _search_file(path: Path, text: str, query: str, budget: int,
 
 
 def search(folder: Path | str, query: str, limit: int = MAX_RESULTS, speaker: str = "", days: int = 0,
-           now: datetime | None = None) -> list[Match]:
+           now: datetime | None = None, kind: str = "") -> list[Match]:
     """Ищет по сохранённым расшифровкам в папке. Новые созвоны идут первыми.
 
     Фильтры: speaker — реплики только этого участника (без учёта регистра);
-    days — только созвоны за последние дни (1 — сегодня, 7 — неделя, 31 — месяц).
+    days — только созвоны за последние дни (1 — сегодня, 7 — неделя, 31 — месяц);
+    kind — только реплики одного смыслового сорта (decision/deadline/money, волна 3, Q4).
     """
     if not isinstance(query, str):  # не запрос — ничего не найдено, а не TypeError
         return []
@@ -206,6 +283,9 @@ def search(folder: Path | str, query: str, limit: int = MAX_RESULTS, speaker: st
     if root is None or not root.is_dir():
         return []
     speaker = speaker.strip().lower() if isinstance(speaker, str) else ""
+    kind = kind.strip().lower() if isinstance(kind, str) else ""
+    if kind not in TAGS:
+        kind = ""  # сорт мусором или пустой — без фильтра по смыслу, а не пустой результат
     try:
         days = int(days)
     except (TypeError, ValueError):
@@ -225,6 +305,8 @@ def search(folder: Path | str, query: str, limit: int = MAX_RESULTS, speaker: st
         deadline = None
     def keep(match: Match) -> bool:
         if speaker and not _speaker_hit(speaker, match.speaker):
+            return False
+        if kind and kind not in match.tags:
             return False
         if deadline is not None:
             when = _parse_when(match.when)

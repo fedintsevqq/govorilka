@@ -213,6 +213,7 @@ Item {
             required property bool first
             required property string voiceId
             required property var marks   // сомнительные слова реплики: [{"start", "end", "score", "reason"}]
+            required property var entities   // волна 3 (Q4): сущности реплики: [{"start", "end", "kind"}]
             required property real start  // M2 шаг 3: секунда начала строки — момент превью кадра
             required property string translation        // LT-1 шаг 5: живой перевод реплики, пусто — нет
             required property string translationState   // "", pending, ready, failed
@@ -531,6 +532,23 @@ Item {
                 onRangeChanged: Qt.callLater(applyRange)   // не внутри привязки: select() меняет поле, и Qt видел бы петлю
                 Component.onCompleted: applyRange()
                 HoverHandler { cursorShape: Qt.IBeamCursor }
+                Repeater {   // волна 3 (Q4): мягкая подложка сущностей — сумм, дат, чисел и имён
+                    model: speech.partial ? [] : (speech.parent.entities || [])
+                    delegate: Rectangle {
+                        required property var modelData
+                        readonly property var startRect: body.positionToRectangle(modelData.start)
+                        readonly property var endRect: body.positionToRectangle(modelData.end)
+                        visible: endRect.y === startRect.y   // сущность не должна переноситься между строками
+                        x: startRect.x - 1
+                        y: startRect.y + 1
+                        width: Math.max(10, endRect.x - startRect.x + 2)
+                        height: Math.max(8, startRect.height - 1)
+                        radius: 3
+                        color: modelData.kind === "money" ? "#2E7D32" : modelData.kind === "date" ? "#1565C0"
+                             : modelData.kind === "name" ? "#6A1B9A" : "#EF6C00"
+                        opacity: 0.16
+                    }
+                }
                 Repeater {   // подчёркивание сомнительных слов: где модель сомневалась или слова нет в словаре
                     model: speech.partial ? [] : (speech.parent.marks || [])
                     delegate: Rectangle {

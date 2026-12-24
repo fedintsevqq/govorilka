@@ -44,7 +44,7 @@ from govorilka.hotkeys import (
     windows_language_switch,
 )
 from govorilka.pipeline import TextEvent
-from govorilka import ai, asr_models, assistant, features, installer, model_catalog, permissions, secrets_store, updates, version
+from govorilka import ai, asr_models, assistant, features, installer, model_catalog, permissions, search, secrets_store, updates, version
 from govorilka import models as model_files  # имя models занято свойством со списком моделей
 from govorilka import summary, tts
 from govorilka import caldav, icalfeed, meetings
@@ -341,6 +341,7 @@ class Backend(QObject):
     _search_in = Signal(int, "QVariantList", str)  # поколение запроса, результаты, ошибка ("" — хорошо)
     searchResultsChanged = Signal()  # noqa: N815
     searchingChanged = Signal()  # noqa: N815
+    feedFilterChanged = Signal()  # noqa: N815 — волна 3 (Q4): смысловой фильтр ленты
     summaryChanged = Signal()  # noqa: N815
     summarySpeakingChanged = Signal()  # noqa: N815 — волна 3: озвучка итогов стартовала/закончилась
     summaryProgress = Signal()  # noqa: N815
@@ -480,6 +481,7 @@ class Backend(QObject):
         self._search_generation = 0  # поколение поиска: ответы устаревших запросов выбрасываем
         self._search_results: list[dict[str, str]] = []
         self._searching = False
+        self._feed_filter = ""  # волна 3 (Q4): пусто — вся лента, иначе один смысловой сорт реплик
         feed_timer = QTimer(self)
         feed_timer.setInterval(3_600_000)  # чужие календари живут своей жизнью — сверяемся раз в час
         feed_timer.timeout.connect(self._refresh_feeds)
@@ -669,6 +671,24 @@ class Backend(QObject):
         return self._model
 
     transcript = Property(QObject, _get_transcript_model, constant=True)
+
+    def _get_feed_filter(self) -> str:
+        return self._feed_filter
+
+    feedFilter = Property(str, _get_feed_filter, notify=feedFilterChanged)  # noqa: N815
+
+    @Slot(str)
+    @safe_slot
+    def setFeedFilter(self, kind: str) -> None:  # noqa: N802
+        """Смысловой фильтр ленты (волна 3, Q4): только решения, сроки или суммы; мусор — вся лента."""
+        wanted = kind.strip().lower() if isinstance(kind, str) else ""
+        if wanted not in search.TAGS:
+            wanted = ""
+        if wanted == self._feed_filter:
+            return
+        self._feed_filter = wanted
+        self.feedFilterChanged.emit()
+        self._refresh()
 
     def _get_transcript_path(self) -> str:
         return str(self.controller.last_file or "")
@@ -2082,9 +2102,9 @@ class Backend(QObject):
 
     searching = Property(bool, lambda self: self._searching, notify=searchingChanged)  # noqa: N815
 
-    @Slot(str, str, int)
+    @Slot(str, str, int, str)
     @safe_slot
-    def runSearch(self, query: str, speaker: str = "", days: int = 0) -> None:  # noqa: N802
+    def runSearch(self, query: str, speaker: str = "", days: int = 0, kind: str = "") -> None:  # noqa: N802
         """Умный поиск по прошлым созвонам — в фоне: чтение всего архива не должно вешать окно.
 
         Результат приходит в searchResults; ответы на запросы, которые человек уже сменил, выбрасываем.
@@ -2105,9 +2125,11 @@ class Backend(QObject):
                         "speaker": match.speaker,
                         "text": match.text,
                         "translation": match.translation,
+                        "tags": list(match.tags),
                     }
                     for match in self.controller.search_calls(
-                        query.strip(), speaker=speaker.strip(), days=days)
+                        query.strip(), speaker=speaker.strip(), days=days,
+                        kind=kind.strip().lower() if isinstance(kind, str) else "")
                 ]
                 self._search_in.emit(generation, results, "")
             except Exception:  # noqa: BLE001 — человек должен узнать, что поиск не случился
@@ -3008,7 +3030,7 @@ class Backend(QObject):
                 failed = {id(u) for u in session.translation_failures()}
             except Exception:  # noqa: BLE001 — состояние перевода не должно ронять ленту
                 pending = failed = None
-        self._model.update(utterances, list(self._partials.values()), names, pending, failed)
+        self._model.update(utterances, list(self._partials.values()), names, pending, failed, self._feed_filter)
 
     def _tick_levels(self) -> None:
         changed = False

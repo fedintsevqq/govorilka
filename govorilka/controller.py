@@ -1137,9 +1137,12 @@ class Controller:
             return True
         return False
 
-    def search_calls(self, query: str, speaker: str = "", days: int = 0) -> list[search.Match]:
-        """Умный поиск по прошлым созвонам в папке сохранённых расшифровок. Фильтры: участник и период."""
-        return search.search(self.settings.transcripts_path, query, speaker=speaker, days=days)
+    def search_calls(self, query: str, speaker: str = "", days: int = 0, kind: str = "") -> list[search.Match]:
+        """Умный поиск по прошлым созвонам в папке сохранённых расшифровок.
+
+        Фильтры: участник, период и смысловой сорт реплики (kind: decision/deadline/money — волна 3, Q4).
+        """
+        return search.search(self.settings.transcripts_path, query, speaker=speaker, days=days, kind=kind)
 
     def glossary_pairs(self) -> list[tuple[str, str]]:
         """Пары личного словаря для окна настроек: (вариант, написание)."""

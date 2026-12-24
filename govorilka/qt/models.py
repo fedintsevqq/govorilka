@@ -18,6 +18,7 @@ from PySide6.QtCore import QAbstractListModel, QByteArray, QModelIndex, QObject,
 
 from govorilka.config import SOURCE_MIC, SPEAKER_ME
 from govorilka.pipeline import TextEvent
+from govorilka.search import TAGS, classify, entities
 from govorilka.transcript import SOURCE_MARK, SOURCE_NOTE, Utterance, format_offset
 
 ME = -1  # номер цвета «Я»
@@ -38,6 +39,8 @@ class Row:
     translation_state: str = ""  # "" / "pending" (переводим…) / "ready" / "failed" (плашка с повтором)
     translation_lang: str = ""  # LT-2 шаг 3: язык перевода («ru» — подпись RU:, иначе EN:)
     start: float = -1.0  # M2 шаг 1: секунда начала строки от нуля транскрипта; <0 — неизвестно (видео ищет кадр по ней)
+    tags: tuple = ()  # волна 3 (Q4): смысловые сорта реплики (decision/deadline/money) — фильтр ленты
+    entities: tuple = ()  # волна 3 (Q4): сущности для подсветки: {"start", "end", "kind"} в тексте строки
 
 
 ROLES = {
@@ -53,11 +56,14 @@ ROLES = {
     Qt.ItemDataRole.UserRole + 10: b"translationState",
     Qt.ItemDataRole.UserRole + 11: b"start",  # M2 шаг 1: секунда начала строки для видео
     Qt.ItemDataRole.UserRole + 12: b"translationLang",  # LT-2 шаг 3: язык перевода реплики
+    Qt.ItemDataRole.UserRole + 13: b"tags",  # волна 3 (Q4): смысловые сорта реплики
+    Qt.ItemDataRole.UserRole + 14: b"entities",  # волна 3 (Q4): сущности для подсветки
 }
 _FIELDS = {role: name.decode() for role, name in ROLES.items()}
 _ATTR = {"kind": "kind", "time": "time", "speaker": "speaker", "text": "text", "colorIndex": "color", "first": "first",
         "voiceId": "voice_id", "marks": "marks", "translation": "translation",
-        "translationState": "translation_state", "start": "start", "translationLang": "translation_lang"}
+        "translationState": "translation_state", "start": "start", "translationLang": "translation_lang",
+        "tags": "tags", "entities": "entities"}
 
 
 class SpeakerColors:
@@ -89,11 +95,15 @@ def build_rows(
     names: Callable[[str], str] = lambda voice: voice,
     pending: object = None,
     failed: object = None,
+    feed_filter: str = "",
 ) -> list[Row]:
     """names — как показывать ярлык голоса недосказанной фразы (имя, если человека уже подписали).
 
     pending/failed — id реплик с переводом в работе/сбоем (LT-1 шаг 5): из них строка ленты
     узнаёт своё состояние; мусором — просто без состояний, а не падение окна.
+
+    feed_filter (волна 3, Q4) — смысловой сорт из search.TAGS: лента показывает только реплики
+    этого сорта; сорт мусором — без фильтра. Реплики несут теги и сущности (подсветка в QML).
     """
     if not isinstance(utterances, (list, tuple)):
         utterances = []  # реплики мусором: строк нет, а не TypeError всего окна
@@ -103,18 +113,30 @@ def build_rows(
         colors = SpeakerColors()  # цвета мусором: свежие, а не AttributeError на index
     pending_ids = set(pending) if isinstance(pending, (set, frozenset, list, tuple)) else set()
     failed_ids = set(failed) if isinstance(failed, (set, frozenset, list, tuple)) else set()
+    wanted = feed_filter.strip().lower() if isinstance(feed_filter, str) else ""
+    if wanted not in TAGS:
+        wanted = ""  # сорт мусором — лента как обычно, а не пустая
     rows: list[Row] = []
     previous_speaker: str | None = None
     for u in utterances:
         if not isinstance(u, Utterance):
             continue  # реплика не от транскрипта: пропускаем строку, а не падаем на source
         if u.source == SOURCE_MARK:
+            if wanted:
+                previous_speaker = None
+                continue  # фильтр ленты: отметки и паузы в сортированную выборку не входят
             rows.append(Row("mark", format_offset(u.start), "", u.text, 0, True, u, start=_start_or(u.start)))
             previous_speaker = None
         elif u.source == SOURCE_NOTE:
+            if wanted:
+                previous_speaker = None
+                continue
             rows.append(Row("note", format_offset(u.start), "", u.text, 0, True, u, start=_start_or(u.start)))
             previous_speaker = None
         else:
+            tags = classify(u.text)
+            if wanted and wanted not in tags:
+                continue  # реплика другого сорта фильтру не отвечает; группу не рвём
             voice = u.voice_id or u.speaker
             first = voice != previous_speaker
             if u.translation:
@@ -127,12 +149,16 @@ def build_rows(
                 state = ""
             rows.append(Row("speech", format_offset(u.start), u.speaker, u.text, colors.index(voice, u.source), first, u, voice,
                             _mark_dicts(u.marks), u.translation, state, start=_start_or(u.start),
-                            translation_lang=getattr(u, "translation_lang", "") or ""))
+                            translation_lang=getattr(u, "translation_lang", "") or "",
+                            tags=tags, entities=entities(u.text)))
             previous_speaker = voice
     partials = [e for e in partials if isinstance(e, TextEvent)]  # черновики не от конвейера пропускаем целиком
     for event in sorted(partials, key=lambda e: e.start):
         if not event.text:
             continue
+        partial_tags = classify(event.text)
+        if wanted and wanted not in partial_tags:
+            continue  # недосказанная фраза фильтру пока не отвечает — прячем, как в записи не годится
         rows.append(
             Row(
                 "partial",
@@ -144,6 +170,8 @@ def build_rows(
                 ("partial", event.source, event.text),
                 event.speaker,
                 start=_start_or(event.start),
+                tags=partial_tags,
+                entities=entities(event.text),
             )
         )
     return rows
@@ -212,9 +240,9 @@ class TranscriptModel(QAbstractListModel):
 
     def update(
         self, utterances: list[Utterance], partials: list[TextEvent], names: Callable[[str], str] = lambda v: v,
-        pending: object = None, failed: object = None,
+        pending: object = None, failed: object = None, feed_filter: str = "",
     ) -> None:
-        new = build_rows(utterances, partials, self._colors, names, pending, failed)
+        new = build_rows(utterances, partials, self._colors, names, pending, failed, feed_filter)
         keep = common_prefix(self._rows, new)
         if keep < len(self._rows):
             self.beginRemoveRows(QModelIndex(), keep, len(self._rows) - 1)

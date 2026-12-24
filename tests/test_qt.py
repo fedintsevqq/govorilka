@@ -3127,3 +3127,38 @@ def test_word_info_suggests_own_previous_fix_first(backend, tmp_path, monkeypatc
     backend._refresh()
     info = backend.wordInfo(0, 1)  # клик по «кубернетис»
     assert info["suggestions"] and info["suggestions"][0] == "Kubernetes"
+
+
+def test_feed_rows_carry_tags_and_entities(backend):
+    # волна 3 (Q4): строка ленты знает смысловые теги реплики и её сущности для подсветки
+    backend.setFeedFilter("")
+    transcript = Transcript(datetime(2026, 1, 1), "Тема")
+    transcript.add(Utterance("Я", 0, "Решили запускать в пятницу за 1,5 млн рублей", 2, "mic", "Я"))
+    transcript.add(Utterance("Аня", 3, "просто болтаем про отпуск", 5, "system", "Аня"))
+    backend.controller.transcript = transcript
+    backend._on_transcript(transcript, Path("a.md"))
+    backend._refresh()
+    rows = backend._model.rows
+    assert rows[0].tags == ("decision", "deadline", "money")
+    assert "money" in {item["kind"] for item in rows[0].entities}
+    assert rows[1].tags == ()
+
+
+def test_feed_filter_shows_only_matching_replies(backend):
+    # волна 3 (Q4): фильтр ленты оставляет только реплики нужного сорта; «Всё» возвращает как было
+    transcript = Transcript(datetime(2026, 1, 1), "Тема")
+    transcript.add(Utterance("Я", 0, "Обсудили отпуск и выходные", 2, "mic", "Я"))
+    transcript.add(Utterance("Я", 3, "Решили отпуск продлить", 5, "mic", "Я"))
+    backend.controller.transcript = transcript
+    backend._on_transcript(transcript, Path("a.md"))
+    backend._refresh()
+    assert [row.text for row in backend._model.rows] == ["Обсудили отпуск и выходные", "Решили отпуск продлить"]
+    backend.setFeedFilter("decision")
+    backend._refresh()
+    assert backend.feedFilter == "decision"
+    assert [row.text for row in backend._model.rows] == ["Решили отпуск продлить"]
+    backend.setFeedFilter("мусор")  # мусор — «Всё», а не пустая лента
+    assert backend.feedFilter == ""
+    assert len(backend._model.rows) == 2
+    assert backend.metaObject().indexOfMethod("setFeedFilter(QString)") >= 0
+    assert backend.metaObject().indexOfMethod("runSearch(QString,QString,int,QString)") >= 0

@@ -337,3 +337,51 @@ def test_search_finds_russian_translation_and_attaches_it(tmp_path):
     # вариант без пробела (>RU:) читается так же
     (tmp_path / "2026-12-19_10-00.md").write_text(written.replace("> RU:", ">RU:"), encoding="utf-8")
     assert search.search(tmp_path, "бюджет")[0].translation == "бюджет принят"
+
+
+# ─── смысловые фильтры и сущности (волна 3, Q4) ───
+
+
+def test_classify_tags_decisions_deadlines_and_money():
+    from govorilka.search import classify
+
+    assert classify("Решили запускать в пятницу, бюджет 1,5 млн рублей") == ("decision", "deadline", "money")
+    assert classify("договорились сдать до 12 мая") == ("decision", "deadline")
+    assert classify("смета на 300 тыс.") == ("money",)
+    assert classify("Простой разговор про отпуск и выходные") == ()
+    assert classify("РЕШИЛИ и СОГЛАСОВАЛИ") == ("decision",)
+
+
+def test_entities_find_dates_money_numbers_and_names():
+    from govorilka.search import entities
+
+    text = "Аня сказала: бюджет 1,5 млн рублей, сдаём до 12 мая, это 3 раза из 10, сказал Борис."
+    found = {text[item["start"]:item["end"]]: item["kind"] for item in entities(text)}
+    assert found["1,5 млн рублей"] == "money"
+    assert found["12 мая"] == "date"
+    assert found["3"] == "number" and found["10"] == "number"
+    assert found["Борис"] == "name"
+    assert "Аня" not in found  # имя в начале реплики — не сущность, а начало фразы
+
+
+def test_classify_and_entities_survive_garbage():
+    from govorilka.search import classify, entities
+
+    for junk in (None, 123, ["текст"], object()):
+        assert classify(junk) == ()
+        assert entities(junk) == ()
+
+
+def test_search_filters_by_kind_before_limit(tmp_path: Path):
+    (tmp_path / "2026-12-18_10-00.md").write_text(
+        "# Созвон\nДата: 18.12.2026 10:00\n"
+        "**[0:05] Аня:** обсудили отпуск\n"
+        "**[0:10] Аня:** решили отпуск продлить\n"
+        "**[0:15] Борис:** отпуск стоит 200 тыс. рублей\n",
+        encoding="utf-8",
+    )
+    assert [m.text for m in search(tmp_path, "отпуск", kind="decision")] == ["решили отпуск продлить"]
+    assert [m.text for m in search(tmp_path, "отпуск", kind="money")] == ["отпуск стоит 200 тыс. рублей"]
+    assert len(search(tmp_path, "отпуск", kind="deadline")) == 0
+    assert len(search(tmp_path, "отпуск", kind="мусор")) == 3  # мусорный фильтр — без фильтра
+    assert search(tmp_path, "отпуск", kind="money")[0].tags == ("money",)
