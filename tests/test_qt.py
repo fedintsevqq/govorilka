@@ -2972,12 +2972,12 @@ def test_summary_speech_starts_stops_and_reports_errors(backend, qapp, monkeypat
 
 def test_save_as_pdf_and_obsidian_filters_route_to_the_right_writers(backend, qapp, tmp_path, monkeypatch):
     # волна 3 (Q6): фильтр PDF → Qt-рендер из markdown контроллера; Obsidian → save_as(obsidian=True)
-    from govorilka.qt import backend as backend_module
+    from govorilka.qt import pdf_export as pdf_module
 
     seen = []
     # monkeypatch, а не прямое присваивание: модуль pdf_export общий для всех тестов процесса —
     # прямой заменой следующее «настоящий PDF» тест остался бы с фейком вместо писателя
-    monkeypatch.setattr(backend_module.pdf_export, "write_pdf", lambda path, text: seen.append(("pdf", path, text)))
+    monkeypatch.setattr(pdf_module, "write_pdf", lambda path, text: seen.append(("pdf", path, text)))
     backend.controller.save_as = lambda path, obsidian=False: seen.append(("save", path, obsidian)) or "Сохранено"  # type: ignore[method-assign]
     backend.controller.markdown_for_export = lambda: "### Кратко\nТекст итогов"  # type: ignore[method-assign]
     toasts = []
