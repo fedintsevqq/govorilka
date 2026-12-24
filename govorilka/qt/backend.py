@@ -49,7 +49,7 @@ from govorilka import models as model_files  # имя models занято сво
 from govorilka import summary, tts
 from govorilka import caldav, icalfeed, meetings
 from govorilka.eventcal import CalEvent, CalendarStore, parse_fields
-from govorilka.qt import autopaste, capture_guard, mac_overlay
+from govorilka.qt import autopaste, capture_guard, mac_overlay, pdf_export
 from govorilka.qt.foreground import allow_foreground_handoff, bring_to_front
 from govorilka.qt.models import TranscriptModel
 from govorilka.screen_backends import ScreenTarget
@@ -2174,10 +2174,26 @@ class Backend(QObject):
     def saveAs(self, url: str, name_filter: str = "") -> None:  # noqa: N802
         try:
             path = to_path(url)
-            suffix = ".docx" if "docx" in name_filter else ".txt" if "*.txt" in name_filter else ".md"
+            chosen = name_filter.lower() if isinstance(name_filter, str) else ""
+            if "*.pdf" in chosen:  # волна 3 (Q6): PDF рендерит Qt (QPdfWriter) из markdown контроллера
+                suffix, obsidian, pdf = ".pdf", False, True
+            elif "docx" in chosen:
+                suffix, obsidian, pdf = ".docx", False, False
+            elif "*.txt" in chosen:
+                suffix, obsidian, pdf = ".txt", False, False
+            elif "obsidian" in chosen or "notion" in chosen:  # Markdown для баз знаний: тот же .md, другая начинка
+                suffix, obsidian, pdf = ".md", True, False
+            else:
+                suffix, obsidian, pdf = ".md", False, False
             if path.suffix.lower() != suffix:  # выбран формат — расширение ему и следует, даже если диалог дописал другое
                 path = path.with_suffix(suffix)
-            self.toast.emit(self.controller.save_as(path), "success")
+            if pdf:
+                pdf_export.write_pdf(path, self.controller.markdown_for_export())
+                self.toast.emit(f"Сохранено: {path}", "success")
+            elif obsidian:  # обычный save_as один аргумент: obsidian-вариант просим явно
+                self.toast.emit(self.controller.save_as(path, obsidian=True), "success")
+            else:
+                self.toast.emit(self.controller.save_as(path), "success")
         except ValueError as exc:  # наши тексты по-русски («Пока нечего сохранять»)
             self.toast.emit(f"Не сохранил: {exc}", "error")
         except OSError as exc:  # английский errno ОС — только в журнал

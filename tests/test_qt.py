@@ -2968,3 +2968,47 @@ def test_summary_speech_starts_stops_and_reports_errors(backend, qapp, monkeypat
     backend.toggleSummarySpeech()
     assert pump(qapp, lambda: any(kind == "error" for _text, kind in toasts))
     assert not backend.summarySpeaking
+
+
+def test_save_as_pdf_and_obsidian_filters_route_to_the_right_writers(backend, qapp, tmp_path, monkeypatch):
+    # волна 3 (Q6): фильтр PDF → Qt-рендер из markdown контроллера; Obsidian → save_as(obsidian=True)
+    from govorilka.qt import backend as backend_module
+
+    seen = []
+    # monkeypatch, а не прямое присваивание: модуль pdf_export общий для всех тестов процесса —
+    # прямой заменой следующее «настоящий PDF» тест остался бы с фейком вместо писателя
+    monkeypatch.setattr(backend_module.pdf_export, "write_pdf", lambda path, text: seen.append(("pdf", path, text)))
+    backend.controller.save_as = lambda path, obsidian=False: seen.append(("save", path, obsidian)) or "Сохранено"  # type: ignore[method-assign]
+    backend.controller.markdown_for_export = lambda: "### Кратко\nТекст итогов"  # type: ignore[method-assign]
+    toasts = []
+    backend.toast.connect(lambda text, kind: toasts.append((text, kind)))
+    backend.saveAs(str(tmp_path / "разговор"), "PDF (*.pdf)")
+    backend.saveAs(str(tmp_path / "разговор"), "Markdown для Obsidian и Notion (*.md)")
+    assert seen[0][0] == "pdf" and seen[0][1].suffix == ".pdf" and "Кратко" in seen[0][2]
+    assert seen[1] == ("save", tmp_path / "разговор.md", True)
+    assert all(kind == "success" for _text, kind in toasts)
+
+
+def test_save_as_pdf_writes_a_real_pdf_file(backend, qapp, tmp_path):
+    # волна 3 (Q6): настоящий PDF через QPdfWriter — заголовок %PDF и непустой файл
+    from govorilka.transcript import Utterance
+
+    transcript = Transcript(datetime(2026, 12, 19, 12, 30), "Планёрка")
+    transcript.add(Utterance("Я", 1, "Начинаем.", 2, "mic", "Я"))
+    backend.controller.transcript = transcript
+    target = tmp_path / "планёрка.pdf"
+    backend.saveAs(str(target), "PDF (*.pdf)")
+    data = target.read_bytes()
+    assert data.startswith(b"%PDF") and len(data) > 500
+    assert not (tmp_path / "планёрка.pdf.part").exists()
+
+
+def test_save_as_pdf_without_text_reports_error_and_writes_nothing(backend, qapp, tmp_path):
+    # волна 3 (Q6): пустой разговор — ошибка тостом, файла нет
+    backend.controller.transcript = None
+    toasts = []
+    backend.toast.connect(lambda text, kind: toasts.append((text, kind)))
+    target = tmp_path / "пусто.pdf"
+    backend.saveAs(str(target), "PDF (*.pdf)")
+    assert any("Пока нечего сохранять" in text and kind == "error" for text, kind in toasts)
+    assert not target.exists()

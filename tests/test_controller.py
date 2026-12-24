@@ -1060,3 +1060,26 @@ def test_noise_suppression_toggle_applies_live_only_when_changed_during_recordin
     assert session.noise_calls == [True, False]
     c.stop_recording()
     assert wait_for(lambda: c.state == AppState.IDLE and not c.busy)
+
+
+def test_save_as_obsidian_writes_frontmatter_and_wikilinks(app, tmp_path):
+    # волна 3 (Q6): вариант .md для Obsidian/Notion — тот же файл, параметром
+    from govorilka.transcript import Utterance
+
+    c, _ = app
+    c.transcript = Transcript(datetime(2026, 12, 19, 12, 30), "Планёрка")
+    c.transcript.add(Utterance("Анна", 1.0, "Привет.", 2.0, "system", "Анна"))
+    target = tmp_path / "разговор.md"
+    assert c.save_as(target, obsidian=True).startswith("Сохранено")
+    text = target.read_text(encoding="utf-8")
+    assert text.startswith("---\n") and "[[Анна]]" in text
+    plain = tmp_path / "обычный.md"
+    c.save_as(plain)  # без параметра — прежний обычный markdown, как всегда
+    assert not plain.read_text(encoding="utf-8").startswith("---")
+
+
+def test_markdown_for_export_guards_empty_transcript(app):
+    # волна 3 (Q6): текст для PDF берёт контроллер; пусто — та же ошибка, что у save_as
+    c, _ = app
+    with pytest.raises(ValueError, match="Пока нечего сохранять"):
+        c.markdown_for_export()

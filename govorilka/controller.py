@@ -25,7 +25,7 @@ from govorilka.audio import AudioError
 from govorilka.audio_base import PermissionDeniedError
 from urllib.parse import quote
 
-from govorilka import ai, assistant, desktop_apps, docx_export, features, glossary, hwpreset, models, search, secrets_store, summary, textclean, tts, updates, version, words
+from govorilka import ai, assistant, desktop_apps, docx_export, export, features, glossary, hwpreset, models, search, secrets_store, summary, textclean, tts, updates, version, words
 from govorilka.claude_bridge import ClaudeNotFoundError, build_prompt, open_in_claude
 from govorilka.dictation import Dictation, SpeechGate
 from govorilka.config import FROZEN, DATA_DIR, SOURCE_MIC, SOURCE_SYSTEM, SPEAKER_FILE, SPEAKER_OTHERS, Settings, load_settings, save_settings
@@ -989,7 +989,7 @@ class Controller:
                 return False
         return True
 
-    def save_as(self, target: Path) -> str:
+    def save_as(self, target: Path, obsidian: bool = False) -> str:
         if not self.transcript or not self.transcript.utterances:
             raise ValueError("Пока нечего сохранять")
         try:
@@ -999,9 +999,20 @@ class Controller:
         if target.suffix.lower() == ".docx":  # Word: zip с XML внутри, обычной записью текста тут не обойтись
             docx_export.write(target, self.transcript.to_markdown())
             return f"Сохранено: {target}"
-        text = self.transcript.to_plain_text() if target.suffix.lower() == ".txt" else self.transcript.to_markdown()
+        if target.suffix.lower() == ".txt":
+            text = self.transcript.to_plain_text()
+        elif obsidian:  # волна 3 (Q6): Markdown для Obsidian/Notion — frontmatter и [[wikilinks]]
+            text = export.obsidian_markdown(self.transcript)
+        else:
+            text = self.transcript.to_markdown()
         write_atomic(target, text)
         return f"Сохранено: {target}"
+
+    def markdown_for_export(self) -> str:
+        """Markdown для PDF: рендерит Qt-слой (QPdfWriter). Пустой разговор — та же ошибка, что у save_as."""
+        if not self.transcript or not self.transcript.utterances:
+            raise ValueError("Пока нечего сохранять")
+        return self.transcript.to_markdown()
 
     def plain_text(self) -> str:
         return self.transcript.to_plain_text() if self.transcript else ""
