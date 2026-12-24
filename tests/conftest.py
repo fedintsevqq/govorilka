@@ -8,6 +8,20 @@ os.environ.setdefault("QT_QUICK_BACKEND", "software")
 import pytest  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _isolated_glossary_files(tmp_path, monkeypatch):
+    """Личный словарь и счётчик правок слов — в tmp: тесты не пишут в настоящий словарь человека.
+
+    Правка слова в ленте (fixWord/editSpeech) теперь учит словарь на диск; без изоляции такие
+    тесты загрязняли бы личный glossary.txt и ломали соседние тесты (suggest видел пары не из тестов).
+    """
+    from govorilka import glossary
+
+    monkeypatch.setattr(glossary, "PERSONAL_FILE", tmp_path / "glossary.txt")
+    monkeypatch.setattr(glossary, "FIXES_FILE", tmp_path / "word_fixes.json")
+    glossary._invalidate()  # кэш таблицы мог остаться от чужого файла с тем же mtime
+
+
 @pytest.fixture(scope="session")
 def qapp():
     from PySide6.QtQuickControls2 import QQuickStyle

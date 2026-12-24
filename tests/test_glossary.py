@@ -201,3 +201,54 @@ def test_read_pairs_survives_garbage_path(tmp_path):
     path.write_text("канон\tвариант\n", encoding="utf-8")
     pairs = _read_pairs(str(path))
     assert len(pairs) == 1 and pairs[0][0] == "канон"
+
+
+# ─── обучение на правках человека (волна 3, Q6) ───
+
+
+def _fixes_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(glossary, "PERSONAL_FILE", tmp_path / "glossary.txt")
+    monkeypatch.setattr(glossary, "FIXES_FILE", tmp_path / "word_fixes.json")
+
+
+def test_remember_fix_learns_on_second_identical_fix(tmp_path, monkeypatch):
+    _fixes_files(tmp_path, monkeypatch)
+    assert glossary.remember_fix("кубернетис", "Kubernetes") is False  # впервые — только счётчик
+    assert glossary.personal_pairs() == []
+    assert glossary.remember_fix("кубернетис", "Kubernetes") is True  # второй раз — пара в словаре
+    assert glossary.personal_pairs() == [("кубернетис", "Kubernetes")]
+    assert glossary.fix_suggestion("кубернетис") == "Kubernetes"  # теперь уже из словаря
+
+
+def test_remember_fix_changed_mind_resets_count(tmp_path, monkeypatch):
+    _fixes_files(tmp_path, monkeypatch)
+    glossary.remember_fix("кубернетис", "Kubernetes")
+    assert glossary.remember_fix("кубернетис", "Kubernetis") is False  # другой вариант — счёт с нуля
+    assert glossary.remember_fix("кубернетис", "Kubernetis") is True
+    assert glossary.personal_pairs() == [("кубернетис", "Kubernetis")]
+
+
+def test_remember_fix_survives_garbage(tmp_path, monkeypatch):
+    _fixes_files(tmp_path, monkeypatch)
+    for heard, fixed in [(None, "x"), ("x", None), (123, "y"), ("", "x"), ("слово", "слово"), ("СЛОВО", "слово")]:
+        assert glossary.remember_fix(heard, fixed) is False
+    assert glossary.personal_pairs() == []
+    (tmp_path / "word_fixes.json").write_text("{битый json", encoding="utf-8")
+    assert glossary.remember_fix("кубернетис", "Kubernetes") is False  # битый счётчик — заново с единицы
+    assert glossary.fix_suggestion(None) is None
+
+
+def test_fix_suggestion_uses_remembered_fix_before_learning(tmp_path, monkeypatch):
+    _fixes_files(tmp_path, monkeypatch)
+    glossary.remember_fix("кубернетис", "Kubernetes")  # один раз — ещё не словарь
+    assert glossary.fix_suggestion("Кубернетис") == "Kubernetes"  # вход с заглавной — ключ тот же (norm)
+    assert glossary.fix_suggestion("незнакомоеслово") is None
+
+
+def test_fix_pairs_extracts_replacements_only():
+    assert glossary.fix_pairs("Олга придёт в понедельник", "Ольга придёт в понедельник") == [("Олга", "Ольга")]
+    assert glossary.fix_pairs("кубернетис и джира", "Kubernetes и Jira") == [("кубернетис", "Kubernetes"), ("джира", "Jira")]
+    assert glossary.fix_pairs("раз два", "раз два три") == []  # вставка без пары не учит
+    assert glossary.fix_pairs("раз два три", "раз два") == []  # удаление — тоже
+    assert glossary.fix_pairs("текст тот же", "текст тот же") == []
+    assert glossary.fix_pairs(None, "текст") == [] and glossary.fix_pairs(123, None) == []

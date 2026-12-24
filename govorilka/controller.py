@@ -1151,6 +1151,18 @@ class Controller:
     def glossary_remove(self, variant: str) -> bool:
         return glossary.remove_pair(variant)
 
+    def remember_word_fix(self, heard: str, fixed: str) -> bool:
+        """Ручная правка слова: со второй такой же пара уходит в личный словарь (волна 3, Q6)."""
+        return glossary.remember_fix(heard, fixed)
+
+    def word_fix_pairs(self, old: str, new: str) -> list[tuple[str, str]]:
+        """Пары «было → стало» из правки реплики целиком — для того же счётчика правок."""
+        return glossary.fix_pairs(old, new)
+
+    def word_fix_suggestion(self, word: str) -> str | None:
+        """Прошлая правка этого слова — подсказка в клике по слову раньше словарной."""
+        return glossary.fix_suggestion(word)
+
     def open_call(self, file: str | Path) -> bool:
         """Открывает файл прошлого созвона в программе по умолчанию. Только из папки расшифровок."""
         try:

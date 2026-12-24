@@ -394,7 +394,6 @@ class Backend(QObject):
         self._listener = _Relay(self)
         self._controller_factory = controller_factory or Controller
         self._model = TranscriptModel(self)
-        self._word_fixes: dict[str, int] = {}  # сколько раз правили слово: пару в словарь пишем со второй правки
         self._transcript: Transcript | None = None
         self._partials: dict[str, TextEvent] = {}
         self._live_text = ""
@@ -2280,11 +2279,15 @@ class Backend(QObject):
         if not text:
             self.toast.emit("Пустой текст не сохранить", "error")
             return False
+        old_text = rows[row].text  # до правки: по диффу учим словарь, как учит fixWord (волна 3, Q6)
         changed, saved = self.controller.edit_utterance(rows[row].key, text)
         if changed:
             self._refresh()
             if saved:  # не записалось в файл — ошибку уже показал контроллер, вторым тостом не врём
                 self.toast.emit("Реплика обновлена, в файле тоже", "success")
+                for heard, fixed in self.controller.word_fix_pairs(old_text, text):
+                    if self.controller.remember_word_fix(heard, fixed):
+                        self.toast.emit(f"«{heard}» → «{fixed}» — запомнил в словаре написаний", "success")
         else:  # реплика уже изменилась: контроллер объяснил причину, окно покажет актуальную
             self._refresh()
         return changed
@@ -2305,8 +2308,11 @@ class Backend(QObject):
         start, end, word = hit
         mark = next((m for m in rows[row].marks if m["start"] <= pos < m["end"]), None)
         suggestions = []
+        own = self.controller.word_fix_suggestion(word)  # прошлая своя правка — раньше словарной
+        if own and own != word:
+            suggestions.append(own)
         fix = words.correction(word)
-        if fix and fix != word:
+        if fix and fix != word and fix not in suggestions:
             suggestions.append(fix)
         for cand in words.candidates(word):
             if cand != word and cand not in suggestions:
@@ -2336,10 +2342,8 @@ class Backend(QObject):
             self._refresh()
             if not saved:  # в файл правка не легла: словарь по ней не учим и успехом не хвастаемся
                 return
-            key = old_word.casefold().replace("ё", "е")
-            self._word_fixes[key] = self._word_fixes.get(key, 0) + 1
-            if self._word_fixes[key] >= 2:
-                self.controller.glossary_add(old_word, word)  # правит дважды — пара осела в словаре
+            # правит дважды — пара осела в словаре написаний (счётчик общий с правкой реплики целиком)
+            if self.controller.remember_word_fix(old_word, word):
                 self.toast.emit(f"«{old_word}» → «{word}» — запомнил в словаре написаний", "success")
             else:
                 self.toast.emit(f"«{old_word}» → «{word}»", "success")

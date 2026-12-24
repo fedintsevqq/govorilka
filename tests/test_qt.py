@@ -3073,3 +3073,41 @@ def test_save_as_zip_filter_forces_zip_suffix(backend, tmp_path, monkeypatch):
     monkeypatch.setattr(backend.controller, "save_as", lambda path: seen.append(path) or "Сохранено")
     backend.saveAs(str(tmp_path / "пакет"), "Пакет созвона (*.zip)")
     assert seen == [tmp_path / "пакет.zip"]
+
+
+def test_edit_speech_teaches_glossary_after_second_fix(backend, tmp_path, monkeypatch):
+    # волна 3 (Q6): ручная правка реплики кормит тот же счётчик, что и fixWord; вторая такая же — в словарь
+    from govorilka import glossary
+    from govorilka.transcript import Transcript, Utterance
+
+    monkeypatch.setattr(glossary, "PERSONAL_FILE", tmp_path / "glossary.txt")
+    monkeypatch.setattr(glossary, "FIXES_FILE", tmp_path / "word_fixes.json")
+    monkeypatch.setattr("govorilka.transcript.textclean.tidy", lambda text, names=(): text)  # add() сам правит текст
+    transcript = Transcript(datetime(2026, 1, 1), "Тема")
+    transcript.add(Utterance("Я", 0, "кубернетис упал", 2, "mic", "Я"))
+    transcript.add(Utterance("Я", 3, "кубернетис снова", 5, "mic", "Я"))
+    backend.controller.transcript = transcript
+    backend._on_transcript(transcript, Path("a.md"))
+    backend._refresh()
+    assert backend.editSpeech(0, "Kubernetes упал")
+    assert glossary.personal_pairs() == []  # впервые — только счётчик правок
+    assert backend.editSpeech(1, "Kubernetes снова")
+    assert glossary.personal_pairs() == [("кубернетис", "Kubernetes")]
+
+
+def test_word_info_suggests_own_previous_fix_first(backend, tmp_path, monkeypatch):
+    # волна 3 (Q6): своя прошлая правка предлагается в подсказке раньше словарной
+    from govorilka import glossary
+    from govorilka.transcript import Transcript, Utterance
+
+    monkeypatch.setattr(glossary, "PERSONAL_FILE", tmp_path / "glossary.txt")
+    monkeypatch.setattr(glossary, "FIXES_FILE", tmp_path / "word_fixes.json")
+    monkeypatch.setattr("govorilka.transcript.textclean.tidy", lambda text, names=(): text)
+    glossary.remember_fix("кубернетис", "Kubernetes")  # один раз: ещё не словарь, но уже подсказка
+    transcript = Transcript(datetime(2026, 1, 1), "Тема")
+    transcript.add(Utterance("Я", 0, "кубернетис упал", 2, "mic", "Я"))
+    backend.controller.transcript = transcript
+    backend._on_transcript(transcript, Path("a.md"))
+    backend._refresh()
+    info = backend.wordInfo(0, 1)  # клик по «кубернетис»
+    assert info["suggestions"] and info["suggestions"][0] == "Kubernetes"

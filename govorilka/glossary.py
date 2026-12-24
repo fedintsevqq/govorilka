@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from collections import Counter
@@ -23,6 +24,7 @@ log = logging.getLogger(__name__)
 
 BUILTIN_FILE = PACKAGE_DIR / "data" / "glossary.tsv"
 PERSONAL_FILE = DATA_DIR / "glossary.txt"
+FIXES_FILE = DATA_DIR / "word_fixes.json"  # счётчик ручных правок слов (волна 3, Q6): переживает рестарт
 
 # Русские окончания после варианта: «джирой», «гитхабом», «кубернетесе» находятся по «джире», «гитхабу», «кубернетесу».
 _ENDINGS = ("ами", "ями", "ого", "ому", "ыми", "ов", "ев", "ей", "ах", "ях", "ам", "ям",
@@ -277,3 +279,88 @@ def learn(lines: Iterable[str]) -> list[tuple[str, str]]:
     _invalidate()
     log.info("Словарь запомнил написания: %s", pairs)
     return pairs
+
+
+def _read_fixes() -> dict[str, dict[str, object]]:
+    """Счётчик ручных правок из JSON; битый файл или мусорные записи — пустой словарь, а не падение."""
+    try:
+        data = json.loads(FIXES_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    fixes: dict[str, dict[str, object]] = {}
+    for key, entry in data.items():
+        if not isinstance(key, str) or not isinstance(entry, dict):
+            continue
+        count, canonical = entry.get("count"), entry.get("canonical")
+        if (isinstance(count, int) and not isinstance(count, bool) and count >= 1
+                and isinstance(canonical, str) and canonical):
+            fixes[key] = {"count": count, "canonical": canonical}
+    return fixes
+
+
+def _write_fixes(fixes: dict[str, dict[str, object]]) -> None:
+    """Переписывает счётчик правок целиком и атомарно: сбой записи не теряет прошлые правки."""
+    FIXES_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = FIXES_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(fixes, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+    tmp.replace(FIXES_FILE)
+
+
+def remember_fix(heard: object, fixed: object) -> bool:
+    """Запоминает ручную правку слова; со второй такой же пара уходит в личный словарь.
+
+    Возвращает True, когда пара только что легла в словарь (можно похвастаться тостом).
+    Одноразовые правки копятся в word_fixes.json рядом с личным словарём: счётчик переживает
+    рестарт программы. Передумал человек (другой вариант того же слова) — счёт с нуля.
+    """
+    if not isinstance(heard, str) or not isinstance(fixed, str):
+        return False
+    variant = norm(heard.strip())
+    canonical = re.sub(r"[\t\r\n]+", " ", fixed.strip()).strip()
+    if not variant or not canonical or norm(canonical) == variant:
+        return False  # пусто или то же слово с другим регистром: учить нечего
+    fixes = _read_fixes()
+    entry = fixes.get(variant)
+    prev = entry.get("count") if entry else None
+    if entry is not None and entry.get("canonical") == canonical and isinstance(prev, int) and not isinstance(prev, bool):
+        count = prev + 1
+    else:
+        count = 1
+    if count >= 2:
+        del fixes[variant]  # пара осела в словаре — счётчик её больше не хранит
+        _write_fixes(fixes)
+        return add_pair(heard.strip(), canonical)
+    fixes[variant] = {"count": count, "canonical": canonical}
+    _write_fixes(fixes)
+    return False
+
+
+def fix_suggestion(word: object) -> str | None:
+    """Наша прошлая правка этого слова — подсказка в клике по слову, даже до второй правки.
+
+    После второй правки запись из счётчика убрана, но слово уже в личном словаре — подсказка
+    читается оттуда: своя правка предлагается, пока словарь её помнит.
+    """
+    if not isinstance(word, str):
+        return None
+    key = norm(word.strip())
+    entry = _read_fixes().get(key)
+    canonical = entry.get("canonical") if entry else None
+    if isinstance(canonical, str) and canonical:
+        return canonical
+    return _table().get(key)
+
+
+def fix_pairs(old: object, new: object) -> list[tuple[str, str]]:
+    """Пары «было → стало» из ручной правки реплики целиком: слова по позициям, изменившиеся.
+
+    Вставки и удаления — не пары: число слов изменилось, сопоставлять нечего, словарь молчит.
+    """
+    if not isinstance(old, str) or not isinstance(new, str):
+        return []
+    before, after = _WORDS.findall(old), _WORDS.findall(new)
+    if len(before) != len(after):
+        return []
+    return [(a, b) for a, b in zip(before, after, strict=True) if norm(a) != norm(b)]

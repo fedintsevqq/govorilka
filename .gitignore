@@ -22,6 +22,7 @@ selftest-ui.txt
 govorilka.log.*
 dist-try/
 glossary.txt
+word_fixes.json
 /morph/
 .coverage
 tts/
