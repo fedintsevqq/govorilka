@@ -2770,8 +2770,10 @@ def _settle_video_engine(engine, qapp):
     """Гигиена teardown видео-тестов: MediaPlayer не должен умирать посреди загрузки.
 
     Бэкенд QtMultimedia на Windows/macOS изредка сегфолтит при разрушении плеера во время load
-    (известная хрупкость — см. ретраи UI-прогона в CI). Останавливаем плеер, сбрасываем источник,
-    движок удаляем явно и даём событиям устаканиться — тогда разрушение идёт в простое.
+    (известная хрупкость — см. ретраи UI-прогона в CI). Останавливаем плеер, сбрасываем источник
+    и ждём, пока бэкенд дойдёт до StoppedState: тогда движок (умрёт от GC при выходе из теста)
+    разрушается в простое. deleteLater тут вреден: удаление срабатывает в ближайшем pump —
+    раньше, чем бэкенд успокоится, и это ровно тот access violation, что виден в дампах CI.
     """
     from PySide6.QtCore import QUrl
     from PySide6.QtMultimedia import QMediaPlayer
@@ -2781,8 +2783,7 @@ def _settle_video_engine(engine, qapp):
     if player is not None:
         player.stop()
         player.setSource(QUrl())
-    engine.deleteLater()
-    pump(qapp, lambda: False, timeout=0.3)
+        pump(qapp, lambda: player.mediaStatus() == QMediaPlayer.StoppedState, timeout=1.0)
 
 
 def _video_beside_transcript(tmp_path, offset_s=1.5):
