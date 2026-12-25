@@ -169,6 +169,27 @@ def test_event_to_ics_round_trips_through_the_parser():
     assert parsed[0].notes == "Обсудить планы"
 
 
+def test_event_to_ics_folds_long_lines_and_round_trips():
+    # аудит D-03: RFC 5545 требует от генератора сворачивать строки длиннее 75 октетов
+    # (CRLF + пробел) — строгие CalDAV-серверы длинные строки могут отклонять;
+    # развёртка парсера при этом обязана вернуть исходный текст как был
+    event = CalEvent(
+        uid="uid-fold",
+        title=("Длинный заголовок встречи для обсуждения планов " * 4).strip(),  # <200 символов: парсер режет длиннее
+        start="2026-12-21T15:00:00+03:00",
+        end="2026-12-21T16:00:00+03:00",
+        notes=("Подробное описание задачи с деталями и сроками. " * 30).strip(),
+    )
+    text = caldav.event_to_ics(event)
+    assert all(len(line.encode("utf-8")) <= 75 for line in text.split("\r\n") if line)
+    from govorilka.icalfeed import parse_ics
+
+    parsed = parse_ics(text, calendar="caldav:https://dav.example/cal/")
+    assert len(parsed) == 1
+    assert parsed[0].title == event.title
+    assert parsed[0].notes == event.notes
+
+
 def test_event_to_ics_escapes_a_lone_carriage_return():
     # одиночный \r раньше оставался сырым CR посреди строки ICS
     event = CalEvent(

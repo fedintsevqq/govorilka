@@ -196,6 +196,8 @@ class WakeCapture:
             self._expire_if_overdue()
 
     def _handle(self, event: SegmentEvent) -> None:
+        if self._stop.is_set():
+            return  # захват остановлен: события в очереди процессора команду уже не выполнят (аудит D-02)
         if event.kind == "partial":
             if self._phase != "scan":
                 return  # команду ждём финалом: partials её не прерывают
@@ -231,6 +233,8 @@ class WakeCapture:
 
     def _expire_if_overdue(self) -> None:
         """Команда не пришла вовремя — назад в скан, карточку гасит владелец через on_expire."""
+        if self._stop.is_set():
+            return  # остановлен: карточку гасит владелец сам при остановке скана (аудит D-02)
         if self._phase == "command" and self._clock() >= self._deadline:
             self._phase = "scan"
             self._spotter.reset()

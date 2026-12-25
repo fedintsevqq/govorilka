@@ -3243,6 +3243,71 @@ def test_wake_word_raises_vox_card_and_runs_the_command(backend, qapp, tmp_path)
     assert calls == ["вокс, останови запись"]
 
 
+def test_wake_word_ignored_while_recording_is_starting(backend):
+    # аудит D-01: запись ещё стартует (сессии пока нет, состояние STARTING) — слово,
+    # долетевшее на грани перехода, не должно поднимать карточку «Слушаю команду…»
+    from govorilka.controller import AppState
+
+    backend.controller.state = AppState.STARTING
+    backend._on_wake_word()
+    assert backend.voxState == ""
+    assert backend.voxAnswer == ""
+
+
+def test_wake_command_arriving_during_dictation_is_dropped(backend, qapp):
+    # аудит D-01: wake-слово услышано, но человек успел начать диктовку — команду
+    # не выполняем (речь заберёт диктовка), карточку гасим
+    calls = []
+    backend.controller.vox_command = lambda text, on_status, cancelled=lambda: False: calls.append(text) or "ok"  # type: ignore[method-assign]
+    backend._on_wake_word()
+    assert backend.voxState == "listening"
+    backend._on_dictation("listening")
+    backend._on_wake_command("вокс, останови запись")
+    pump(qapp, lambda: bool(calls), timeout=1.0)  # на старом коде команда уходила в поток — дождаться, чтобы честно покраснеть
+    assert calls == []
+    assert backend.voxState == ""
+
+
+def test_wake_expiry_during_dictation_lets_the_text_paste(backend, qapp):
+    # аудит D-01: контроллер остановил wake-скан из-за старта диктовки — слушание обязано
+    # погаснуть и во время диктовки, иначе её текст уйдёт команде Vox вместо вставки в поле
+    from PySide6.QtGui import QGuiApplication
+
+    calls = []
+    backend.controller.vox_command = lambda text, on_status, cancelled=lambda: False: calls.append(text) or "ok"  # type: ignore[method-assign]
+    backend._on_wake_word()
+    backend._on_dictation("listening")
+    backend._on_wake_expired()
+    assert backend._vox_listening is False
+    backend._on_dictation_text("привет из диктовки")
+    pump(qapp, lambda: bool(calls), timeout=1.0)
+    assert calls == []
+    assert QGuiApplication.clipboard().text() == "привет из диктовки"
+
+
+def test_wake_expired_does_not_cancel_button_vox_capture(backend, qapp):
+    # обратная сторона D-01: кнопка «Вокс» слушает через диктовку; сигнал остановки wake-скана
+    # (его глушит старт этой же диктовки) не должен гасить кнопочное слушание
+    calls = []
+
+    def fake_vox(text, on_status, cancelled=lambda: False):
+        calls.append(text)
+        return "Записываю."
+
+    backend.controller.start_dictation = lambda: None  # type: ignore[method-assign]
+    backend.controller.stop_dictation = lambda cancelled=False: None  # type: ignore[method-assign]
+    backend.controller.vox_command = fake_vox  # type: ignore[method-assign]
+
+    backend.toggleVox()
+    assert backend.voxState == "listening"
+    backend._on_dictation("listening")
+    backend._on_wake_expired()
+    assert backend._vox_listening is True
+    backend._on_dictation_text("вокс, начни запись")
+    assert pump(qapp, lambda: backend.voxState == "")
+    assert calls == ["вокс, начни запись"]
+
+
 def test_brief_answers_for_a_meeting(backend, qapp, tmp_path):
     # волна 2 (Q4): «Бриф» по встрече — текст и источники приходят в briefText/briefSources
     from govorilka.brief import BriefAnswer

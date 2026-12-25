@@ -178,6 +178,29 @@ def fetch_events(collection: CalCollection, user: str, password: str, open_url: 
     return events
 
 
+def _fold_line(line: str) -> list[str]:
+    """Свернуть длинную строку ICS (RFC 5545): кусок не длиннее 75 октетов, продолжение — с пробела.
+
+    Считаем октеты UTF-8: кириллица весит вдвое. Границы — по символам, поэтому многобайтовый
+    символ не режется; экранированные пары сворачивание не портит (развёртка соединяет обратно).
+    """
+    if len(line.encode("utf-8")) <= 75:
+        return [line]
+    parts: list[str] = []
+    current: list[str] = []
+    size = 0
+    budget = 75  # у продолжения первый октет — пробел, его бюджет на 1 меньше
+    for char in line:
+        width = len(char.encode("utf-8"))
+        if size + width > budget:
+            parts.append("".join(current))
+            current, size, budget = [], 0, 74
+        current.append(char)
+        size += width
+    parts.append("".join(current))
+    return [parts[0]] + [f" {part}" for part in parts[1:]]
+
+
 def event_to_ics(event: CalEvent) -> str:
     """Встреча — в файл .ics для сервера. Время уходит в UTC, так CalDAV и ждёт."""
     if not isinstance(event, CalEvent):
@@ -218,7 +241,10 @@ def event_to_ics(event: CalEvent) -> str:
     if event.notes:
         lines.append(f"DESCRIPTION:{escape(event.notes)}")
     lines += ["END:VEVENT", "END:VCALENDAR"]
-    return "\r\n".join(lines) + "\r\n"
+    folded: list[str] = []
+    for line in lines:
+        folded += _fold_line(line)
+    return "\r\n".join(folded) + "\r\n"
 
 
 def put_event(event: CalEvent, user: str, password: str, open_url: Callable | None = None) -> None:

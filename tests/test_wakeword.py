@@ -193,6 +193,26 @@ def test_wake_capture_waits_for_the_command_after_a_bare_wake_word():
         capture.stop()
 
 
+def test_wake_capture_fires_no_callbacks_after_stop():
+    # аудит D-02: остановленный захват не зовёт колбэки — события, уже стоящие в очереди
+    # процессора, не должны поднимать карточку/выполнять команду после stop()
+    from govorilka.segmenter import SegmentEvent
+
+    now = [1000.0]
+    collector = Collector()
+    capture = WakeCapture(FakeEngines(FakeRecognizer(lambda n: "вокс останови запись")),
+                          audio=FakeAudio([]), on_wake=collector.wake,
+                          on_command=collector.command, on_expire=collector.expire,
+                          clock=lambda: now[0])
+    capture._enter_command()  # фаза command началась до остановки
+    collector.wakes.clear()
+    capture._stop.set()  # stop() ставит этот флаг первым делом
+    now[0] += 60.0  # срок команды давно истёк
+    capture._expire_if_overdue()
+    capture._handle(SegmentEvent("final", np.zeros(16_000, dtype=np.float32), 0.0))
+    assert collector.wakes == [] and collector.commands == [] and collector.expires == []
+
+
 def test_wake_command_expires_back_to_scan():
     # детерминированно, без потоков: срок из поддельных часов
     now = [1000.0]
@@ -312,6 +332,30 @@ def test_wake_listener_lives_only_in_idle_when_enabled(monkeypatch, tmp_path):
     controller.settings = Settings(transcripts_dir=str(tmp_path))  # тумблер выключен
     controller.apply_hotkey()
     assert wait_for(lambda: FakeWake.instances[1].stopped)
+    controller.shutdown()
+
+
+def test_wake_sync_survives_thread_start_failure(monkeypatch, tmp_path):
+    # аудит D-04: поток запустить не вышло (интерпретатор завершается) — синхронизация
+    # прослушки не падает (иначе _set_state/shutdown умирают на этом месте), а флаг
+    # старта сброшен: следующая синхронизация попробует снова
+    import threading as threading_module
+
+    real_thread = threading_module.Thread
+
+    class BrokenThread:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def start(self):
+            raise RuntimeError("не могу запустить поток")
+
+    monkeypatch.setattr(controller_module.threading, "Thread", BrokenThread)
+    controller = _controller_with_fake_wake(monkeypatch, tmp_path, vox_wake_enabled=True)
+    assert FakeWake.instances == []  # старт не удался — но конструктор и синхронизация живы
+    monkeypatch.setattr(controller_module.threading, "Thread", real_thread)
+    controller._sync_wake_listener()
+    assert wait_for(lambda: FakeWake.instances and FakeWake.instances[0].started)
     controller.shutdown()
 
 

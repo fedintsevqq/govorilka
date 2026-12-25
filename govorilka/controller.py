@@ -1517,9 +1517,17 @@ class Controller:
                 launch = True
         if stale is not None:
             self._wake_call("on_wake_expired")  # карточку «Слушаю» гасим сразу, микрофон закроется потоком ниже
-            threading.Thread(target=stale.stop, name="wake-stop", daemon=True).start()
+            try:
+                threading.Thread(target=stale.stop, name="wake-stop", daemon=True).start()
+            except RuntimeError:  # интерпретатор завершается — поток не стартует; синхронизация не падает (аудит D-04)
+                log.warning("Wake-прослушка: поток остановки не запустился", exc_info=True)
         if launch:
-            threading.Thread(target=self._start_wake_listener, name="wake-start", daemon=True).start()
+            try:
+                threading.Thread(target=self._start_wake_listener, name="wake-start", daemon=True).start()
+            except RuntimeError:  # флаг старта сбрасываем, иначе прослушка больше никогда не поднимется
+                log.warning("Wake-прослушка: поток старта не запустился", exc_info=True)
+                with self._wake_lock:
+                    self._wake_starting = False
 
     def _start_wake_listener(self) -> None:
         """Модели грузятся в фоне (как у диктовки): первый partial не должен ждать загрузки на GUI-потоке."""

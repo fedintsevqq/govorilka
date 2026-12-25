@@ -497,6 +497,7 @@ class Backend(QObject):
         self._memory_asking = False
         self._vox_generation = 0  # волна 2 (Q5): поколение команды Vox — ответы не по порядку не показываем
         self._vox_listening = False  # захват диктовки идёт ради команды, а не текста в буфер
+        self._vox_from_wake = False  # слушание поднял wake-word, а не кнопка: гасить его — отдельный путь (аудит D-01)
         self._vox_expect = False  # нажали «выключить» и ждём распознанную фразу (фаза "" придёт раньше текста)
         self._vox_working = False
         self._vox_answer = ""
@@ -2333,6 +2334,7 @@ class Backend(QObject):
             return
         self._vox_answer = ""
         self._vox_listening = True
+        self._vox_from_wake = False  # слушание подняла кнопка, не wake-word
         self.controller.start_dictation()
         self.voxChanged.emit()
         QTimer.singleShot(1500, self._vox_still_absent)
@@ -2372,23 +2374,40 @@ class Backend(QObject):
         """Wake-word «Вокс» услышан в простое: карточка Vox показывает, что команда ожидается."""
         if self._vox_working or self._vox_listening or self._dictation_phase:
             return
-        if getattr(self.controller, "session", None) is not None:
-            return  # запись уже идёт: слово долетело на грани перехода — команду не начинаем
+        if self.controller.state != AppState.IDLE or getattr(self.controller, "session", None) is not None:
+            return  # запись уже идёт или ещё стартует: слово долетело на грани перехода — команду не начинаем
         self._vox_answer = "Слушаю команду…"
         self._vox_listening = True
+        self._vox_from_wake = True
         self.voxChanged.emit()
 
     def _on_wake_command(self, text: str) -> None:
         """Фраза после wake-слова — команда: тот же путь, что у кнопки «Вокс» (парсер снимет wake-токен)."""
         if not self._vox_listening or self._vox_working:
             return
+        from_wake = self._vox_from_wake
         self._vox_listening = False
+        self._vox_from_wake = False
+        self._vox_expect = False  # кнопка могла быть нажата поверх wake-слушания — ожидание больше не нужно
+        if from_wake and self._dictation_phase:
+            # диктовка успела начаться раньше команды: речь заберёт она, команду не выполняем
+            if self._vox_answer == "Слушаю команду…":
+                self._vox_answer = ""
+            self.voxChanged.emit()
+            return
         self._run_vox(text if isinstance(text, str) else "")
 
     def _on_wake_expired(self) -> None:
-        """Wake-скан остановлен или команда не пришла вовремя: гасим карточку, поднятую wake-словом."""
-        if self._vox_listening and not self._dictation_phase and not self._vox_working:
+        """Wake-скан остановлен или команда не пришла вовремя: гасим карточку, поднятую wake-словом.
+
+        Только wake-слушание (_vox_from_wake): кнопочное слушание живёт через диктовку, и останов
+        wake-скана из-за её старта его гасить не должен. А wake-слушание гасим и посреди диктовки —
+        иначе её текст уйдёт команде Vox вместо вставки (аудит D-01).
+        """
+        if self._vox_listening and self._vox_from_wake and not self._vox_working:
             self._vox_listening = False
+            self._vox_from_wake = False
+            self._vox_expect = False
             if self._vox_answer == "Слушаю команду…":
                 self._vox_answer = ""
             self.voxChanged.emit()
@@ -3019,6 +3038,7 @@ class Backend(QObject):
         if phase == "" and self._vox_listening and not self._vox_expect:
             # захват закончился без текста (отпустили до речи): слушать больше нечего
             self._vox_listening = False
+            self._vox_from_wake = False
             self.voxChanged.emit()
 
     def _dictation_notice(self, text: str, ms: int = 3500) -> None:
@@ -3036,6 +3056,7 @@ class Backend(QObject):
     def _on_dictation_text(self, text: str) -> None:
         if self._vox_listening or self._vox_expect:  # волна 2 (Q5): фраза — команда, а не текст в буфер
             self._vox_listening = False
+            self._vox_from_wake = False
             self._vox_expect = False
             if not text.strip():
                 self._vox_answer = "Не расслышал команду."
