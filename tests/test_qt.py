@@ -72,6 +72,25 @@ def test_summary_ready_reaches_the_tray_when_the_window_is_hidden(backend):
     assert notices and notices[0][0] == "Итоги готовы"
 
 
+def test_vox_answer_reaches_the_tray_when_window_hidden_without_voice(backend):
+    # ответ Vox при спрятанном окне: карточку никто не видит, а голос Piper в тестах не скачан —
+    # без уведомления в трей команда wake-word выполнялась бы полностью молча
+    notices: list[tuple[str, str]] = []
+    backend.trayNotice.connect(lambda title, text: notices.append((title, text)))
+    backend._vox_generation += 1
+    backend._on_vox_done(backend._vox_generation, "Останавливаю запись.")
+    assert notices == []  # окно на виду — ответ покажет карточка
+    backend.setTrayMode(True)
+    backend._vox_generation += 1
+    backend._on_vox_done(backend._vox_generation, "Останавливаю запись.")
+    assert notices == [("Вокс", "Останавливаю запись.")]
+    # длинный ответ в уведомлении обрезается, а не уходит в трей целиком
+    backend._vox_generation += 1
+    backend._on_vox_done(backend._vox_generation, "а" * 300)
+    assert notices[-1][0] == "Вокс" and len(notices[-1][1]) <= 250 and notices[-1][1].endswith("…")
+    backend.setTrayMode(False)
+
+
 def test_calendar_slot_saves_edits_and_deletes(backend):
     assert backend.saveEvent({"title": "Планёрка", "date": "21.12.2026", "startTime": "15:00", "endTime": "16:00"}) == ""
     events = backend.calendarEvents

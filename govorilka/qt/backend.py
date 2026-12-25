@@ -2368,7 +2368,14 @@ class Backend(QObject):
         self._vox_working = False
         self._vox_answer = answer
         self.voxChanged.emit()
-        self._speak_vox(answer)
+        spoken = self._speak_vox(answer)
+        if self._window_hidden and not spoken and answer.strip():
+            # окно спрятано в трей, а голосом ответ не прозвучал (голос Piper не скачан) —
+            # карточку никто не увидит: без уведомления команда выполнилась бы молча
+            text = answer.strip()
+            if len(text) > 250:
+                text = text[:249] + "…"
+            self.trayNotice.emit("Вокс", text)
 
     def _on_wake_word(self) -> None:
         """Wake-word «Вокс» услышан в простое: карточка Vox показывает, что команда ожидается."""
@@ -2412,19 +2419,22 @@ class Backend(QObject):
                 self._vox_answer = ""
             self.voxChanged.emit()
 
-    def _speak_vox(self, text: str) -> None:
-        """Ответ Vox — голосом, если голос Piper уже скачан (качать ради ответа молча не будем)."""
+    def _speak_vox(self, text: str) -> bool:
+        """Ответ Vox — голосом, если голос Piper уже скачан (качать ради ответа молча не будем).
+
+        True — ответ действительно ушёл в озвучку: вызывающему важно знать, прозвучит ли он вообще."""
         if not text.strip():
-            return
+            return False
         voice = self.controller.settings.assistant_voice_id or "dmitri"
         try:
             folder = tts.voice_dir(voice)
             name = tts.VOICES[voice]["name"]
             if not (folder / f"{name}.onnx").exists() or not (folder / f"{name}.onnx.json").exists():
-                return
+                return False
         except Exception:  # noqa: BLE001 — нет голоса, ответ всё равно увидит окно
-            return
+            return False
         tts.speak_async(text, voice, on_error=lambda _error: None)
+        return True
 
     @Slot()
     @safe_slot
