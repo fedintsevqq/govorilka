@@ -673,3 +673,24 @@ def test_translation_queue_is_bounded_and_drops_oldest_to_failed(tmp_path):
     utterances = session.transcript.utterances
     assert len(utterances) == total
     assert sum(1 for u in utterances if u.translation) + len(session.translation_failures()) == total
+
+
+def test_session_late_translation_after_stop_is_discarded(tmp_path, monkeypatch):
+    # аудит C-01: перевод, не дождавшийся дожима на остановке, не применяется и не переписывает файл задним числом
+    import time
+
+    from govorilka import session as session_module
+    from govorilka.pipeline import TextEvent
+
+    monkeypatch.setattr(session_module, "TRANSLATION_DRAIN_S", 0.2)
+    translator = _GatedTranslator()
+    session, _, translated = _translate_session(tmp_path, translator)
+    session._handle_text(TextEvent("mic", "Я", "final", "зависшая фраза", 1.0, 2.0))
+    assert translator.started.wait(timeout=2.0)
+    saved = session.stop()
+    assert saved is not None and saved.exists()
+    translator.gate.set()  # движок «ответил» уже после остановки
+    time.sleep(0.6)
+    assert session.transcript.utterances[0].translation == ""
+    assert translated == []
+    assert session.translation_failures()

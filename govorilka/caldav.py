@@ -57,7 +57,8 @@ def _call(
         request = urllib.request.Request(url, data=body, method=method, headers=_headers(user, password, headers))
     except ValueError:
         raise ValueError("Неверный адрес календаря: нужна ссылка, начинающаяся с https://") from None
-    do_open = open_url or (lambda req, **kw: urllib.request.urlopen(req, context=net.ssl_context(), **kw))  # noqa: S310
+    # обычный urlopen унёс бы Basic-пароль за редиректом на чужой хост (аудит C-03) — поэтому calendar_opener
+    do_open = open_url or (lambda req, **kw: net.calendar_opener(net.ssl_context()).open(req, **kw))  # noqa: S310
     try:
         with do_open(request, timeout=TIMEOUT_S) as response:
             raw = response.read(MAX_BYTES + 1)

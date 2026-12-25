@@ -629,6 +629,12 @@ class Session:
                 self._translation_failed[id(utterance)] = utterance
                 self._translation_pending.discard(id(utterance))
                 continue
+            if self._translation_stop.is_set():
+                # Остановка уже дожималась и не дождалась: поздний результат не применяем и файл
+                # не переписываем — иначе saver воскресит уже закрытый или переименованный файл (аудит C-01)
+                self._translation_failed[id(utterance)] = utterance
+                self._translation_pending.discard(id(utterance))
+                continue
             updated: Utterance | None = None
             with self._lock:
                 # LT-2: язык перевода — от движка (локальный/фейк по умолчанию EN), нужен подписи в файле и ленте

@@ -97,3 +97,35 @@ def test_api_opener_ignores_garbage_context():
     opener = net.api_opener(context)
     handler = next(h for h in opener.handlers if type(h).__name__ == "HTTPSHandler")
     assert handler._context is context  # noqa: SLF001
+
+
+def _calendar_redirect(handler, url, newurl):
+    request = urllib.request.Request(url, headers={"Authorization": "Basic SECRET"})
+    return handler.redirect_request(request, None, 302, "Found", {}, newurl)
+
+
+def test_calendar_redirect_to_other_host_strips_authorization():
+    # аудит C-03: urllib переносит Authorization на новый адрес — пароль CalDAV уезжал бы чужому серверу
+    handler = net._CalendarRedirect()
+    moved = _calendar_redirect(handler, "https://cal.example.com/dav/", "https://other.example.net/dav/")
+    assert moved is not None
+    assert moved.get_header("Authorization") is None
+
+
+def test_calendar_redirect_same_host_keeps_authorization():
+    handler = net._CalendarRedirect()
+    moved = _calendar_redirect(handler, "https://cal.example.com/dav/", "https://cal.example.com/dav/other")
+    assert moved is not None
+    assert moved.get_header("Authorization") == "Basic SECRET"
+
+
+@pytest.mark.parametrize("newurl", [
+    "http://127.0.0.1/admin",
+    "http://169.254.169.254/latest/meta-data/",
+    "http://10.0.0.5/x",
+    "http://localhost:8080/x",
+    "http://[::1]/x",
+])
+def test_calendar_redirect_to_local_network_refused(newurl):
+    handler = net._CalendarRedirect()
+    assert _calendar_redirect(handler, "https://cal.example.com/dav/", newurl) is None

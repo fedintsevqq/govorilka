@@ -541,7 +541,14 @@ def parse_ics(text: str, calendar: str) -> list[CalEvent]:
             key, _, val = chunk.partition("=")
             if key:
                 params[key.strip().upper()] = val.strip().strip('"')
-        parts[field.strip().upper()] = (params, value)
+        key = field.strip().upper()
+        if key in ("EXDATE", "RDATE") and key in parts:
+            # исключений и дополнительных дат может быть несколько строк подряд (Outlook так и отдаёт):
+            # вторая строка раньше затирала первую, и отменённый день воскресал в календаре (аудит C-02)
+            kept_params, kept_value = parts[key]
+            parts[key] = (kept_params, f"{kept_value},{value}")
+        else:
+            parts[key] = (params, value)
     overrides: dict[tuple[str, datetime], dict[str, tuple[dict[str, str], str]]] = {}
     replaced: dict[str, set[datetime]] = {}
     masters: list[dict[str, tuple[dict[str, str], str]]] = []

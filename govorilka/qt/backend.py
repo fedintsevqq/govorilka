@@ -1694,7 +1694,11 @@ class Backend(QObject):
         if result.target:
             autopaste.start(result.target, on_no_permission=lambda: self.toast.emit(
                 "macOS не дал вставить текст: включите Говорилку в Настройки → Конфиденциальность и безопасность → "
-                "Универсальный доступ. Пока — нажмите ⌘V в чате, разговор в буфере", "error"))
+                "Универсальный доступ. Пока — нажмите ⌘V в чате, разговор в буфере"
+                if sys.platform == "darwin" else
+                "Не удалось автоматически вставить разговор в чат: в этой сессии Говорилка не видит окно чата "
+                "или для вставки нет утилиты (xdotool/wtype/ydotool). Разговор остался в буфере — нажмите Ctrl+V в чате",
+                "error"))
         self.toast.emit(result.message, "success" if result.ok else "error")
 
     def _storage(self, kind: str) -> str:

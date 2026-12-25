@@ -529,3 +529,23 @@ def test_parse_ics_survives_garbage_text():
     assert icalfeed.parse_ics(None, "cal") == []
     assert icalfeed.parse_ics(123, "cal") == []
     assert icalfeed.parse_ics(b"BEGIN:VCALENDAR\r\nEND:VCALENDAR", "cal") == []
+
+
+def test_recurrence_skips_several_exdate_lines():
+    # аудит C-02: несколько строк EXDATE в одном событии — исключаются все названные даты, а не только последняя
+    from datetime import timedelta
+
+    today = datetime.now().date()
+    monday = datetime.combine(today + timedelta(days=(7 - today.weekday()) % 7 or 7), datetime.min.time()).replace(hour=12)
+    second, third = monday + timedelta(weeks=1), monday + timedelta(weeks=2)
+    ics = _feed(
+        "BEGIN:VEVENT\nUID:plan-multi\nSUMMARY:Планёрка\n"
+        f"DTSTART:{_stamp(monday)}\nDTEND:{_stamp(monday.replace(hour=13))}\n"
+        "RRULE:FREQ=WEEKLY;COUNT=4\n"
+        f"EXDATE:{_stamp(second)}\nEXDATE:{_stamp(third)}\nEND:VEVENT\n"
+    )
+    events = icalfeed.parse_ics(ics, calendar="https://cal.example/f.ics")
+    starts = _starts(events)
+    assert second.astimezone() not in starts
+    assert third.astimezone() not in starts
+    assert len(starts) == 2

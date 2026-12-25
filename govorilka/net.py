@@ -90,3 +90,41 @@ def local_opener() -> urllib.request.OpenerDirector:
     """Для своего llama-server на 127.0.0.1: мимо системного прокси (иначе запрос уходил бы на прокси и не доходил)
     и без переадресаций."""
     return urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+
+
+def _is_local_host(host: str | None) -> bool:
+    """Хост из локальной сети или этого компьютера: localhost, loopback, частные и link-local адреса
+    (169.254.169.254 облачных метаданных сюда входит). Имя хоста не разрешаем: DNS-подмену это не лечит,
+    зато буквальный адрес в редиректе отсекается всегда."""
+    if not isinstance(host, str) or not host:
+        return False
+    lowered = host.lower()
+    if lowered == "localhost":
+        return True
+    try:
+        return not ipaddress.ip_address(lowered).is_global
+    except ValueError:
+        return False
+
+
+class _CalendarRedirect(urllib.request.HTTPRedirectHandler):
+    """Переадресации календаря: пароль (Authorization) не едет на другой хост, а в локальную сеть
+    редирект не выполняется вовсе (аудит C-03: urllib иначе переносит все заголовки как есть)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001, ANN201, PLR0913
+        moved = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if moved is None:
+            return None
+        target_host = urlparse(newurl).hostname
+        if _is_local_host(target_host):
+            return None  # обработчик сам поднимет HTTPError — вызывающий покажет обычную ошибку сервера
+        source_host = (urlparse(req.full_url).hostname or "").lower()
+        if (target_host or "").lower() != source_host:
+            moved.remove_header("Authorization")
+        return moved
+
+
+def calendar_opener(context: ssl.SSLContext | None) -> urllib.request.OpenerDirector:
+    """Для CalDAV с логином и паролем: переадресации только по _CalendarRedirect выше."""
+    safe_context = context if isinstance(context, ssl.SSLContext) else None
+    return urllib.request.build_opener(urllib.request.HTTPSHandler(context=safe_context), _CalendarRedirect())
