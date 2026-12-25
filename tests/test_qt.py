@@ -3236,3 +3236,38 @@ def test_brief_answers_for_a_meeting(backend, qapp, tmp_path):
     assert backend.briefText.startswith("Договорённость")
     assert backend.briefSources[0]["speaker"] == "Анна"
     assert backend.metaObject().indexOfMethod("makeBrief(QString)") >= 0
+
+
+def test_copy_mime_preserves_binary_formats(qapp):
+    # аудит B-05: в буфере до диктовки может лежать картинка — её формат обязан пережить сохранение
+    from PySide6.QtCore import QMimeData
+
+    from govorilka.qt.backend import copy_mime
+
+    src = QMimeData()
+    src.setData("image/png", b"\x89PNG\r\n\x1a\nfake")
+    copied = copy_mime(src)
+    assert copied is not None
+    assert copied.data("image/png") == b"\x89PNG\r\n\x1a\nfake"
+
+
+def test_dictation_clipboard_restore_waits_for_slow_targets(backend, qapp, monkeypatch):
+    # аудит B-05: тяжёлое целевое окно может прочитать буфер позже 600 мс — раннее восстановление
+    # тогда подменяет диктовку старым содержимым; окно восстановления должно быть щедрым
+    import time
+
+    from govorilka.qt import autopaste
+    from govorilka.qt.backend import RESTORE_CLIPBOARD_MS, copy_mime
+
+    assert RESTORE_CLIPBOARD_MS >= 1500
+    clipboard = qapp.clipboard()
+    clipboard.setText("старый текст")
+    saved = copy_mime(clipboard.mimeData())
+    monkeypatch.setattr(autopaste, "paste_at_cursor", lambda: None)
+    clipboard.setText("продиктованный")
+    started = time.monotonic()
+    backend._paste_dictation("продиктованный", saved)
+    assert clipboard.text() == "продиктованный"
+    assert pump(qapp, lambda: clipboard.text() == "старый текст", timeout=5.0)
+    assert time.monotonic() - started >= 1.5
+    clipboard.setText("")  # буфер не должен держать QMimeData до teardown процесса

@@ -72,7 +72,7 @@ HOTKEY_TICK_MS = 50  # 20 раз в секунду, как и фоновый о�
 REMINDER_TICK_MS = 20_000  # напоминание о записи: двадцать секунд — минуту пропустить нельзя
 CAPTURE_TIMEOUT_S = 10.0
 PASTE_DELAY_MS = 60  # буфер обмена успевает обновиться до Ctrl+V
-RESTORE_CLIPBOARD_MS = 600  # приложение успевает забрать текст из буфера, потом возвращаем прежний
+RESTORE_CLIPBOARD_MS = 2000  # тяжёлое окно (браузер, Electron, RDP) может прочитать буфер не сразу: 600 мс было мало (аудит B-05)
 
 
 def safe_slot(func):  # noqa: ANN001, ANN201
@@ -557,6 +557,13 @@ class Backend(QObject):
         self._level_timer.start()
         self._elapsed_timer = _repeating(self, ELAPSED_TICK_MS, self._tick_elapsed)
         self._capture_timer = _repeating(self, CAPTURE_TICK_MS, self._tick_capture)
+        # Восстановление буфера после диктовки — таймер объекта, а не висячий singleShot: при разрушении
+        # окна он умирает вместе с ним, а не стреляет в уже закрытое приложение (аудит B-05).
+        self._restore_timer = QTimer(self)
+        self._restore_timer.setSingleShot(True)
+        self._restore_timer.timeout.connect(self._restore_clipboard)
+        self._clipboard_saved: QMimeData | None = None
+        self._clipboard_text = ""
 
     def start(self) -> None:
         self.controller.start()
@@ -2916,12 +2923,16 @@ class Backend(QObject):
             self._dictation_notice(f"Текст в буфере: нажмите {paste}")
             return
 
-        def restore() -> None:  # прежнее содержимое буфера возвращаем, если человек за это время ничего не скопировал
-            clipboard = QGuiApplication.clipboard()
-            if saved is not None and clipboard.text() == text:
-                clipboard.setMimeData(saved)
+        # прежнее содержимое возвращаем, если человек за это время ничего не скопировал сам
+        self._clipboard_saved = saved
+        self._clipboard_text = text
+        self._restore_timer.start(RESTORE_CLIPBOARD_MS)
 
-        QTimer.singleShot(RESTORE_CLIPBOARD_MS, restore)
+    def _restore_clipboard(self) -> None:
+        clipboard = QGuiApplication.clipboard()
+        if self._clipboard_saved is not None and clipboard.text() == self._clipboard_text:
+            clipboard.setMimeData(self._clipboard_saved)
+        self._clipboard_saved = None
 
     captureTarget = Property(str, lambda self: self._capture_target, notify=captureChanged)  # noqa: N815
 

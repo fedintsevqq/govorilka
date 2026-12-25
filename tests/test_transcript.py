@@ -597,3 +597,11 @@ def test_markdown_and_plain_include_chapter_headings():
     assert "## [00:00] Теория вероятностей" in md
     assert md.index("## [10:00] Практика и задачи") < md.index("Переходим к практике")
     assert "[10:00] Практика и задачи" in t.to_plain_text()
+
+
+def test_safe_filename_reserved_name_with_extension():
+    # аудит B-06: Windows резервирует имя устройства и с расширением («CON.md» тоже нельзя)
+    assert safe_filename("CON.md") == "CON_.md"
+    assert safe_filename("aux.txt") == "aux_.txt"
+    assert safe_filename("COM1.log") == "COM1_.log"
+    assert safe_filename("Обычная тема.md") == "Обычная_тема.md"

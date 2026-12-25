@@ -28,6 +28,9 @@ class SegmentEvent:
     start: float  # время начала фразы, секунды (часы источника)
 
 
+GAP_RESET_S = 1.0  # разрыв между кусочками длиннее — звук до разрыва не относится к звуку после (аудит B-02)
+
+
 @dataclass(frozen=True)
 class SegmenterParams:
     silence_end_s: float = 0.7  # пауза, после которой фраза закончилась
@@ -93,6 +96,7 @@ class Segmenter:
         self._frame = frame_size
         self._frame_s = self._frame / self._sr
         self._leftover = np.zeros(0, dtype=np.float32)
+        self._prev_end: float | None = None  # конец прошлого кусочка: разрыв длиннее GAP_RESET_S сбрасывает preroll
         self._preroll: deque[_Frame] = deque(maxlen=max(1, int(self._p.preroll_s / self._frame_s)))
         self._reset_segment()
 
@@ -113,10 +117,18 @@ class Segmenter:
             t = float(t)
         except (TypeError, ValueError):
             t = 0.0
+        events: list[SegmentEvent] = []
+        if self._prev_end is not None and t - self._prev_end > GAP_RESET_S:
+            # Долгий разрыв (тишина loopback без пакетов, смена устройства): идём закрывать фразу
+            # до разрыва, а preroll/остаток кадра от до разрыва выбрасываем — иначе старт следующей
+            # фразы уезжает назад на preroll, а её звук начинается с чужой тишины (аудит B-02).
+            events.extend(self.flush())
+            self._preroll.clear()
+            self._leftover = np.zeros(0, dtype=np.float32)
+        self._prev_end = t + len(samples) / self._sr
         data = np.concatenate([self._leftover, samples])
         base_t = t - len(self._leftover) / self._sr
         n_frames = len(data) // self._frame
-        events: list[SegmentEvent] = []
         for i in range(n_frames):
             chunk = data[i * self._frame : (i + 1) * self._frame]
             frame = _Frame(chunk, float(np.sqrt(np.mean(chunk * chunk))), self._detector.is_speech(chunk))

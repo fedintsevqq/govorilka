@@ -83,8 +83,10 @@ def safe_filename(title: str) -> str:
         return ""
     cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", title).strip().strip(".")
     cleaned = re.sub(r"\s+", "_", cleaned)[:60]
-    if cleaned.upper() in WINDOWS_RESERVED:
-        cleaned += "_"  # Windows не создаст файл с именем устройства — запись бы не сохранилась
+    head, dot, tail = cleaned.partition(".")
+    if head.upper() in WINDOWS_RESERVED:
+        # Windows не создаст файл с именем устройства — и с расширением тоже («CON.md» запрещено так же, как «CON», аудит B-06)
+        cleaned = head + "_" + (dot + tail if dot else "")
     return cleaned
 
 

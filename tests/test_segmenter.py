@@ -108,3 +108,28 @@ def test_segmenter_survives_garbage_param_fields():
     events += seg.feed(np.zeros(480, dtype=np.float32), 3.0)
     events += seg.flush()
     assert isinstance(events, list)
+
+
+def test_segmenter_does_not_carry_preroll_across_long_gap():
+    # аудит B-02: кусочки пришли после длинного разрыва (тишина WASAPI, смена устройства):
+    # preroll от до разрыва не должен сдвигать старт фразы назад и подмешиваться в её звук
+    seg = Segmenter()
+    assert seg.feed(silence(1.0), 0.0) == []
+    events = seg.feed(tone(1.0), 100.0)
+    events += seg.feed(silence(1.0), 101.0)
+    finals = [e for e in events if e.kind == "final"]
+    assert finals
+    assert finals[0].start >= 99.9
+    # и в самом звуке нет чужой тишины до разрыва (был баг: фраза начиналась с 0.3 с молчания)
+    assert abs(finals[0].audio[:1600]).max() > 0.1
+
+
+def test_segmenter_flushes_phrase_before_long_gap():
+    # аудит B-02: фраза, оборванная долгим разрывом, закрывается до разрыва, а не склеивается с речью после
+    seg = Segmenter()
+    seg.feed(tone(1.0), 0.0)
+    events = seg.feed(tone(1.0), 50.0)
+    events += seg.feed(silence(1.0), 51.0)
+    finals = [e for e in events if e.kind == "final"]
+    assert len(finals) == 2
+    assert abs(finals[1].start - 50.0) < 0.35
