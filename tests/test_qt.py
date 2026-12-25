@@ -3308,6 +3308,32 @@ def test_wake_expired_does_not_cancel_button_vox_capture(backend, qapp):
     assert calls == ["вокс, начни запись"]
 
 
+def test_vox_button_during_wake_listening_does_not_leak_expectation(backend, qapp):
+    # wake-слово уже подняло слушание, человек жмёт кнопку «Вокс» поверх: ожидание текста
+    # из диктовки (_vox_expect) обязано сгореть вместе с wake-командой, иначе следующая
+    # обычная диктовка уйдёт команде Vox вместо вставки (аудит D-01, обратная сторона)
+    from PySide6.QtGui import QGuiApplication
+
+    calls = []
+
+    def fake_vox(text, on_status, cancelled=lambda: False):
+        calls.append(text)
+        return "Останавливаю."
+
+    backend.controller.stop_dictation = lambda cancelled=False: None  # type: ignore[method-assign]
+    backend.controller.vox_command = fake_vox  # type: ignore[method-assign]
+
+    backend._on_wake_word()
+    backend.toggleVox()  # нажата поверх wake-слушания: ставит _vox_expect и зовёт stop_dictation
+    backend._on_wake_command("вокс, останови запись")
+    assert pump(qapp, lambda: backend.voxState == "")
+    assert calls == ["вокс, останови запись"]
+    assert backend._vox_expect is False
+
+    backend._on_dictation_text("обычная диктовка")
+    assert QGuiApplication.clipboard().text() == "обычная диктовка"
+
+
 def test_brief_answers_for_a_meeting(backend, qapp, tmp_path):
     # волна 2 (Q4): «Бриф» по встрече — текст и источники приходят в briefText/briefSources
     from govorilka.brief import BriefAnswer
