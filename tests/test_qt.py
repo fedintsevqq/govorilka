@@ -70,6 +70,16 @@ def test_summary_ready_reaches_the_tray_when_the_window_is_hidden(backend):
     backend.setTrayMode(True)
     backend._on_summary_done("ok", "")
     assert notices and notices[0][0] == "Итоги готовы"
+    # неудача сборки — симметрично успеху: при спрятанном окне плашку-ошибку никто не увидит
+    backend.setTrayMode(False)
+    backend._on_summary_done("error", "Модель вернула пустой ответ. Попробуйте ещё раз")
+    assert len(notices) == 1  # окно на виду — ошибку покажет плашка
+    backend.setTrayMode(True)
+    backend._on_summary_done("error", "Модель вернула пустой ответ. Попробуйте ещё раз")
+    assert notices[-1] == ("Итоги не получились", "Модель вернула пустой ответ. Попробуйте ещё раз")
+    backend._on_summary_done("error", "Отменено")
+    assert len(notices) == 2  # отменённая сборка в трей не стучится
+    backend.setTrayMode(False)
 
 
 def test_vox_answer_reaches_the_tray_when_window_hidden_without_voice(backend):

@@ -1041,6 +1041,8 @@ class Backend(QObject):
             self._maybe_propose_meeting()
         elif message != "Отменено":
             self.toast.emit(message, "error")
+            if self._window_hidden:  # окно спрятано — плашку-ошибку никто не увидит, сообщаем в трей
+                self.trayNotice.emit("Итоги не получились", message)
 
     @Slot()
     @safe_slot
