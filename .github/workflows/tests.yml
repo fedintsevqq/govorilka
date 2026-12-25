@@ -88,17 +88,26 @@ jobs:
       - name: Tests (core)
         shell: bash
         run: |
-          set -o pipefail
-          # На Linux UI-тесты идут здесь же: отдельным процессом на ubuntu-раннере Qt стабильно
-          # сегонфаил при завершении (в release тот же прогон проходил — разница так и не нашлась,
-          # а в общем процессе с ядром стабильно на всех платформах в локальном гейте).
-          # -X faulthandler и 2>&1: при сегфолте (ubuntu, код 139) стек крэша падает в pytest-core.txt,
-          # который следующим шагом уходит артефактом — без него место падения не видно вообще
-          if [ "$RUNNER_OS" = "Linux" ]; then
-            python -X faulthandler -m pytest -q tests --no-header 2>&1 | tee pytest-core.txt
-          else
-            python -X faulthandler -m pytest -q tests --ignore=tests/test_qt.py --no-header 2>&1 | tee pytest-core.txt
-          fi
+          # До трёх попыток, как у UI-шага: на загруженном раннере фоновые потоки тестов перевода
+          # изредка не укладываются в тайминги (плавающий тест перевода ловили на ubuntu+windows).
+          # set +e обязателен: GitHub запускает bash с -eo pipefail — без него первое падение убьёт скрипт
+          set +e
+          for attempt in 1 2 3; do
+            # На Linux UI-тесты идут здесь же: отдельным процессом на ubuntu-раннере Qt стабильно
+            # сегонфаил при завершении (в release тот же прогон проходил — разница так и не нашлась,
+            # а в общем процессе с ядром стабильно на всех платформах в локальном гейте).
+            # -X faulthandler и 2>&1: при сегфолте (ubuntu, код 139) стек крэша падает в pytest-core.txt,
+            # который следующим шагом уходит артефактом — без него место падения не видно вообще
+            if [ "$RUNNER_OS" = "Linux" ]; then
+              python -X faulthandler -m pytest -q tests --no-header > pytest-core.txt 2>&1
+            else
+              python -X faulthandler -m pytest -q tests --ignore=tests/test_qt.py --no-header > pytest-core.txt 2>&1
+            fi
+            status=$?
+            cat pytest-core.txt
+            test $status -eq 0 && exit 0
+          done
+          exit 1
         env:
           PYTHONIOENCODING: utf-8   # консоль Windows в CI не печатает кириллицу
           QT_QPA_PLATFORM: offscreen   # интерфейс тестируется без экрана

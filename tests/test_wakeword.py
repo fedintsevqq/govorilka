@@ -212,6 +212,50 @@ def test_wake_command_expires_back_to_scan():
     assert collector.commands == []
 
 
+def test_wake_capture_survives_a_raising_command_callback():
+    # падающий колбэк команды не глушит поток процессора: вторая фраза обязана дойти до него снова
+    collector = Collector()
+    attempts = []
+
+    def broken_command(text):
+        attempts.append(text)
+        raise RuntimeError("колбэк упал")
+
+    recognizer = FakeRecognizer(lambda n: "вокс останови запись")
+    script = speech_script(("silence", 0.4), ("speech", 1.6), ("silence", 1.2),
+                           ("speech", 1.6), ("silence", 1.2))
+    capture = WakeCapture(FakeEngines(recognizer), audio=FakeAudio(script),
+                          on_wake=collector.wake, on_command=broken_command,
+                          on_expire=collector.expire)
+    capture.start()
+    try:
+        assert wait_for(lambda: len(attempts) == 2)
+        assert collector.wakes == [1, 1]
+    finally:
+        capture.stop()
+
+
+def test_wake_capture_restarts_after_stop():
+    # тот же экземпляр после stop() поднимается заново: потоки не стартуют дважды, сегментер свежий
+    collector = Collector()
+    recognizer = FakeRecognizer(lambda n: "вокс" if n < 40_000 else "останови запись")
+    script = speech_script(("silence", 0.4), ("speech", 2.0), ("silence", 1.2))
+    capture = WakeCapture(FakeEngines(recognizer), audio=FakeAudio(script),
+                          on_wake=collector.wake, on_command=collector.command,
+                          on_expire=collector.expire)
+    capture.start()
+    try:
+        assert wait_for(lambda: collector.commands == ["останови запись"])
+    finally:
+        capture.stop()
+    capture.start()  # FakeAudio проиграет тот же скрипт новым захватом
+    try:
+        assert wait_for(lambda: collector.commands == ["останови запись", "останови запись"])
+        assert collector.wakes == [1, 1]
+    finally:
+        capture.stop()
+
+
 # ---------- контроллер: гейтинг по состоянию ----------
 
 class FakeWake:

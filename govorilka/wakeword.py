@@ -113,23 +113,35 @@ class WakeCapture:
         self._capture: Capture | None = None
         self._queue: queue.Queue[AudioChunk] = queue.Queue(maxsize=QUEUE_LIMIT)
         self._events: queue.Queue[SegmentEvent] = queue.Queue()
+        self._make_detector = make_detector
         self._segmenter = Segmenter(detector=make_detector())
         self._spotter = WakeSpotter()
         self._phase = "scan"  # scan | command
         self._deadline = 0.0
         self._stop = threading.Event()
         self._started = False
-        self._reader = threading.Thread(target=self._read, name="wake-reader", daemon=True)
-        self._processor = threading.Thread(target=self._process, name="wake-processor", daemon=True)
+        self._reader: threading.Thread | None = None  # создаются в start(): поток нельзя запустить дважды
+        self._processor: threading.Thread | None = None
 
     def start(self) -> None:
-        """Открывает микрофон и оба потока. Повторный старт — тихо мимо, как у диктовки."""
+        """Открывает микрофон и оба потока. Повторный старт — тихо мимо, как у диктовки.
+
+        После stop() тот же экземпляр поднимается заново: потоки и сегментер свежие,
+        фаза — снова скан (стартовавший поток дважды не запускается).
+        """
         if self._started:
             return
         audio = self._audio_arg or AudioSystem()
         self._audio = audio
         self._owns_audio = self._audio_arg is None
         self._capture = audio.open_capture(audio.default_mic(), self._queue)
+        self._stop.clear()
+        self._drain_events()
+        self._segmenter = Segmenter(detector=self._make_detector())
+        self._spotter.reset()
+        self._phase = "scan"
+        self._reader = threading.Thread(target=self._read, name="wake-reader", daemon=True)
+        self._processor = threading.Thread(target=self._process, name="wake-processor", daemon=True)
         self._started = True
         self._reader.start()
         self._processor.start()
@@ -145,11 +157,19 @@ class WakeCapture:
             with suppress(Exception):
                 self._audio.close()
         for thread in (self._reader, self._processor):
-            if thread.is_alive() and thread is not threading.current_thread():
+            if thread is not None and thread.is_alive() and thread is not threading.current_thread():
                 thread.join(timeout=2)
         self._started = False
 
     # ---------- внутри ----------
+
+    def _drain_events(self) -> None:
+        """События прошлой жизни захвата не относятся к новому старту."""
+        while True:
+            try:
+                self._events.get_nowait()
+            except queue.Empty:
+                return
 
     def _read(self) -> None:
         while not self._stop.is_set():
@@ -169,7 +189,10 @@ class WakeCapture:
             except queue.Empty:
                 self._expire_if_overdue()
                 continue
-            self._handle(event)
+            try:
+                self._handle(event)
+            except Exception:  # noqa: BLE001 — одна фраза или падающий колбэк не глушат прослушку целиком
+                log.exception("Wake-прослушка: событие не обработано")
             self._expire_if_overdue()
 
     def _handle(self, event: SegmentEvent) -> None:
@@ -211,7 +234,10 @@ class WakeCapture:
         if self._phase == "command" and self._clock() >= self._deadline:
             self._phase = "scan"
             self._spotter.reset()
-            self._on_expire()
+            try:
+                self._on_expire()
+            except Exception:  # noqa: BLE001 — падающий колбэк не глушит поток процессора
+                log.exception("Wake-прослушка: колбэк истечения срока упал")
 
     def _transcribe(self, audio: np.ndarray) -> str:
         try:
