@@ -51,6 +51,29 @@ def test_spotter_needs_two_wake_partials_in_a_row():
     assert spotter.feed("вокс") is True
 
 
+def test_wake_phrasing_allows_leading_fillers():
+    # аудит D-05: «эй вокс» / «ok vox» естественны так же, как у кнопочного Vox
+    # (его парсер паразитов срезает) — wake-детект обязан их принимать; одного паразита мало
+    assert is_wake_only("эй вокс")
+    assert is_wake_only("ок, вокс.")
+    assert is_wake_only("ok vox")
+    assert not is_wake_only("эй")
+    assert not is_wake_only("эй, бокс")
+    assert after_wake("эй вокс стоп") == ["стоп"]
+    assert after_wake("ok vox stop now") == ["stop", "now"]
+    assert after_wake("эй стоп") == ["стоп"]
+
+
+def test_spotter_counts_wake_after_filler_words():
+    spotter = WakeSpotter()
+    assert spotter.feed("эй вокс") is False
+    assert spotter.feed("ок вокс, слу…") is True
+    spotter.reset()
+    assert spotter.feed("эй") is False  # одно «эй» подтверждением не считается
+    assert spotter.feed("эй вокс") is False  # счётчик с нуля
+    assert spotter.feed("эй бокс") is False
+
+
 def test_spotter_ignores_lookalike_words_and_garbage():
     spotter = WakeSpotter()
     for text in ("бокс", "фокс", "воск", "боксёр", "вокруг"):
@@ -230,6 +253,22 @@ def test_wake_command_expires_back_to_scan():
     capture._expire_if_overdue()  # повторно не срабатывает
     assert collector.expires == [1]
     assert collector.commands == []
+
+
+def test_wake_capture_hears_wake_word_after_a_filler():
+    # аудит D-05: «эй, вокс, останови запись» одной фразой — wake после паразита срабатывает
+    collector = Collector()
+    recognizer = FakeRecognizer(lambda n: "эй вокс, останови запись")
+    script = speech_script(("silence", 0.4), ("speech", 1.6), ("silence", 1.2))
+    capture = WakeCapture(FakeEngines(recognizer), audio=FakeAudio(script),
+                          on_wake=collector.wake, on_command=collector.command,
+                          on_expire=collector.expire)
+    capture.start()
+    try:
+        assert wait_for(lambda: collector.commands == ["эй вокс, останови запись"])
+        assert collector.wakes == [1]
+    finally:
+        capture.stop()
 
 
 def test_wake_capture_survives_a_raising_command_callback():

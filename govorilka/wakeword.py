@@ -28,22 +28,32 @@ from govorilka.segmenter import SegmentEvent, Segmenter
 log = logging.getLogger(__name__)
 
 WAKE_TOKENS = frozenset({"вокс", "vox"})
+_LEAD_INS = frozenset({"эй", "ок", "okay", "ok"})  # ведущие паразиты — как у парсера Vox: «эй вокс», «ok vox»
+_HEAD_WORDS = WAKE_TOKENS | _LEAD_INS
 COMMAND_TIMEOUT_S = 20.0  # после «вокс» ждём команду не дольше этого — потом снова тишина скана
 
 
+def _head_wake_index(toks: list[str]) -> int | None:
+    """Индекс wake-токена в начале фразы (перед ним могут быть только слова-паразиты) или None."""
+    index = 0
+    while index < len(toks) and toks[index] in _LEAD_INS:
+        index += 1
+    return index if index < len(toks) and toks[index] in WAKE_TOKENS else None
+
+
 def after_wake(text: object) -> list[str]:
-    """Слова после ведущих wake-токенов: пустой список — фраза была одним «вокс» (или мусором)."""
+    """Слова после ведущих wake-токенов и паразитов перед ними: пустой список — фраза была одним «вокс» (или мусором)."""
     toks = words(text) if isinstance(text, str) else []
     index = 0
-    while index < len(toks) and toks[index] in WAKE_TOKENS:
+    while index < len(toks) and toks[index] in _HEAD_WORDS:
         index += 1
     return toks[index:]
 
 
 def is_wake_only(text: object) -> bool:
-    """Фраза целиком — одно wake-слово («Вокс.»): команда в ней ещё не названа."""
+    """Фраза целиком — одно wake-слово («Вокс.», «эй, вокс»): команда в ней ещё не названа."""
     toks = words(text) if isinstance(text, str) else []
-    return bool(toks) and not after_wake(text)
+    return _head_wake_index(toks) is not None and not after_wake(text)
 
 
 class WakeSpotter:
@@ -67,7 +77,7 @@ class WakeSpotter:
         if self._triggered:
             return False
         toks = words(text) if isinstance(text, str) else []
-        if toks and toks[0] in WAKE_TOKENS:
+        if _head_wake_index(toks) is not None:
             self._seen += 1
             if self._seen >= self._need:
                 self._triggered = True
@@ -215,7 +225,7 @@ class WakeCapture:
                 self._on_command(text)
             return
         toks = words(text)
-        if toks and toks[0] in WAKE_TOKENS:
+        if _head_wake_index(toks) is not None:
             if after_wake(text):
                 # «вокс, останови запись» одной фразой без partials: wake и команда уже названы
                 self._on_wake()
