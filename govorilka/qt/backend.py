@@ -347,6 +347,9 @@ class Backend(QObject):
     memoryAskingChanged = Signal()  # noqa: N815
     _vox_in = Signal(int, str)  # волна 2 (Q5): поколение команды Vox, голосовой ответ
     voxChanged = Signal()  # noqa: N815
+    _wake_word_in = Signal()  # wake-word «Вокс»: слово услышано в простое (поток прослушки)
+    _wake_command_in = Signal(str)  # фраза после wake-слова — команда Vox
+    _wake_expired_in = Signal()  # wake-скан остановлен или команда не пришла вовремя
     _brief_in = Signal(int, object, str)  # волна 2 (Q4): поколение брифа, {text, sources}, ошибка
     briefChanged = Signal()  # noqa: N815
     feedFilterChanged = Signal()  # noqa: N815 — волна 3 (Q4): смысловой фильтр ленты
@@ -539,6 +542,9 @@ class Backend(QObject):
             (self._search_in, self._on_search_done),
             (self._memory_in, self._on_memory_done),
             (self._vox_in, self._on_vox_done),
+            (self._wake_word_in, self._on_wake_word),
+            (self._wake_command_in, self._on_wake_command),
+            (self._wake_expired_in, self._on_wake_expired),
             (self._brief_in, self._on_brief_done),
             (self._model_progress_in, self._on_model_progress),
             (self._model_done_in, self._on_model_done),
@@ -2302,6 +2308,31 @@ class Backend(QObject):
         self.voxChanged.emit()
         self._speak_vox(answer)
 
+    def _on_wake_word(self) -> None:
+        """Wake-word «Вокс» услышан в простое: карточка Vox показывает, что команда ожидается."""
+        if self._vox_working or self._vox_listening or self._dictation_phase:
+            return
+        if getattr(self.controller, "session", None) is not None:
+            return  # запись уже идёт: слово долетело на грани перехода — команду не начинаем
+        self._vox_answer = "Слушаю команду…"
+        self._vox_listening = True
+        self.voxChanged.emit()
+
+    def _on_wake_command(self, text: str) -> None:
+        """Фраза после wake-слова — команда: тот же путь, что у кнопки «Вокс» (парсер снимет wake-токен)."""
+        if not self._vox_listening or self._vox_working:
+            return
+        self._vox_listening = False
+        self._run_vox(text if isinstance(text, str) else "")
+
+    def _on_wake_expired(self) -> None:
+        """Wake-скан остановлен или команда не пришла вовремя: гасим карточку, поднятую wake-словом."""
+        if self._vox_listening and not self._dictation_phase and not self._vox_working:
+            self._vox_listening = False
+            if self._vox_answer == "Слушаю команду…":
+                self._vox_answer = ""
+            self.voxChanged.emit()
+
     def _speak_vox(self, text: str) -> None:
         """Ответ Vox — голосом, если голос Piper уже скачан (качать ради ответа молча не будем)."""
         if not text.strip():
@@ -3408,6 +3439,15 @@ class _Relay(Listener):
 
     def on_dictation_text(self, text: str) -> None:
         self._b._dictation_text_in.emit(text)
+
+    def on_wake_word(self) -> None:
+        self._b._wake_word_in.emit()
+
+    def on_wake_command(self, text: str) -> None:
+        self._b._wake_command_in.emit(text)
+
+    def on_wake_expired(self) -> None:
+        self._b._wake_expired_in.emit()
 
     def on_models_unloaded(self) -> None:
         pass  # веса освобождаются сами, как только на них не остаётся ссылок: явная сборка мусора не нужна

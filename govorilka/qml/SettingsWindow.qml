@@ -356,6 +356,12 @@ Window {
                     checked: win.draft.dictation_enabled === true
                     onToggled: (v) => win.setValue("dictation_enabled", v)
                 }
+                ToggleRow {
+                    title: "Wake-word «Вокс»"
+                    hint: "В простое Говорилка слушает микрофон и ждёт слово «Вокс»: услышала — спросит команду («останови запись», «подведи итоги»). Распознавание — только на этом компьютере, разговор никуда не уходит. Во время записи и диктовки прослушка выключена."
+                    checked: win.draft.vox_wake_enabled === true
+                    onToggled: (v) => win.setValue("vox_wake_enabled", v)
+                }
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 10

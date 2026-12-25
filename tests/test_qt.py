@@ -3214,6 +3214,35 @@ def test_vox_command_flow(backend, qapp, tmp_path):
     assert backend.metaObject().indexOfMethod("toggleVox()") >= 0
 
 
+def test_wake_word_raises_vox_card_and_runs_the_command(backend, qapp, tmp_path):
+    # wake-word «Вокс»: слово в простое поднимает карточку Vox, фраза после него — та же команда
+    calls = []
+
+    def fake_vox(text, on_status, cancelled=lambda: False):
+        calls.append(text)
+        return "Останавливаю запись."
+
+    backend.controller.vox_command = fake_vox  # type: ignore[method-assign]
+
+    backend._on_wake_word()
+    assert backend.voxState == "listening"
+    assert backend.voxAnswer == "Слушаю команду…"
+
+    backend._on_wake_command("вокс, останови запись")
+    assert pump(qapp, lambda: backend.voxState == "")
+    assert calls == ["вокс, останови запись"]
+    assert backend.voxAnswer == "Останавливаю запись."
+
+    # срок команды истёк / скан остановлен: карточка гаснет, поздняя команда не запускается
+    backend._on_wake_word()
+    assert backend.voxState == "listening"
+    backend._on_wake_expired()
+    assert backend.voxState == ""
+    assert backend.voxAnswer == ""
+    backend._on_wake_command("вокс, останови запись")
+    assert calls == ["вокс, останови запись"]
+
+
 def test_brief_answers_for_a_meeting(backend, qapp, tmp_path):
     # волна 2 (Q4): «Бриф» по встрече — текст и источники приходят в briefText/briefSources
     from govorilka.brief import BriefAnswer

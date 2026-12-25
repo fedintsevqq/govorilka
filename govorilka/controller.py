@@ -29,6 +29,7 @@ from urllib.parse import quote
 from govorilka import ai, assistant, brief, desktop_apps, docx_export, export, features, glossary, hwpreset, memory, models, search, screenrec, secrets_store, summary, textclean, tts, updates, version, vox, words
 from govorilka.claude_bridge import ClaudeNotFoundError, build_prompt, open_in_claude
 from govorilka.dictation import Dictation, SpeechGate
+from govorilka.wakeword import WakeCapture
 from govorilka.config import FROZEN, DATA_DIR, SOURCE_MIC, SOURCE_SYSTEM, SPEAKER_FILE, SPEAKER_OTHERS, Settings, load_settings, save_settings
 from govorilka.engines import Engines, load_engines
 from govorilka.filejob import CANCELLED, FileJob
@@ -121,6 +122,9 @@ class Listener:
     def on_models_unloaded(self) -> None: ...  # сборку мусора надо делать в главном потоке: из фонового она трогает объекты Qt
     def on_dictation(self, phase: str) -> None: ...  # "loading" / "listening" / "recognizing" / "" — диктовка закончилась
     def on_dictation_text(self, text: str) -> None: ...  # распознанный текст: окно вставит его у курсора
+    def on_wake_word(self) -> None: ...  # wake-word «Вокс» услышан в простое: окно ждёт команду
+    def on_wake_command(self, text: str) -> None: ...  # фраза после wake-слова — команда Vox
+    def on_wake_expired(self) -> None: ...  # wake-скан остановлен или команда не пришла вовремя
     def on_assistant(self, kind: str, text: str) -> None: ...  # подсказки: ready / question / answer / done / error / status / off
     def on_disk_low(self, free_bytes: int) -> bool:  # M1 шаг 7 (FR-9): True — человек освободил место, пишем дальше
         return False  # диалог показывать некому: видео остановится само (AC-9.2)
@@ -184,6 +188,9 @@ class Controller:
         self.recognition_latency_s = -1.0  # волна 0 шаг 3: последняя честная задержка «сказал → текст»; -1 — ещё неизвестно
         self._assistant: assistant.CallAssistant | None = None
         self._dictation_lock = threading.Lock()
+        self._wake_lock = threading.Lock()  # фоновая прослушка «Вокс» (wakeword.WakeCapture): живёт только в простое
+        self._wake: WakeCapture | None = None
+        self._wake_starting = False
         self.hotkeys = hotkeys or HotkeyWatcher(
             on_trigger=listener.on_hotkey,
             on_error=listener.on_status,
@@ -219,6 +226,7 @@ class Controller:
 
     def start(self) -> None:
         self.hotkeys.start()
+        self._sync_wake_listener()  # простой на старте: если тумблер включён — скан стартует фоном
         self._schedule_update_check(AUTO_CHECK_DELAY_S)
         self._maybe_cleanup_videos()  # M1 шаг 7: автоудаление устаревшего видео — в фоне, не чаще раза в сутки
         threading.Thread(target=self._recover_videos_once, name="video-recovery", daemon=True).start()  # M1 шаг 9
@@ -433,6 +441,7 @@ class Controller:
     def shutdown(self) -> None:
         """Выход: дописать запись и расшифровку, остановить опрос клавиш."""
         self._closing = True
+        self._sync_wake_listener()  # _closing=True — скан глушится первым делом
         self._stop_assistant()
         summary.stop_all()  # итоги и подсказки на локальной модели: процесс с гигабайтами памяти не переживёт выход
         if self._update_timer is not None:
@@ -454,6 +463,7 @@ class Controller:
     def _set_state(self, state: AppState) -> None:
         self.state = state
         self.listener.on_state(state)
+        self._sync_wake_listener()  # wake-скан живёт только в IDLE: старт/стоп записи его глушат/возвращают
 
     # ---------- модели ----------
 
@@ -1450,6 +1460,7 @@ class Controller:
 
     def apply_hotkey(self) -> None:
         self._apply_dictation_hotkey()
+        self._sync_wake_listener()  # тумблер «Вокс» применяется здесь же, при живой смене настроек
         if not self.settings.hotkey_enabled:
             self.hotkeys.set_chord(None)
             return
@@ -1478,6 +1489,60 @@ class Controller:
             return
         set_dictation(chord)
 
+    # ---------- wake-word «Вокс» ----------
+
+    def _wake_call(self, method: str, *args: object) -> None:
+        """Событие wake-слова окну; слушатели без метода (тестовые подмены) пропускаем молча."""
+        handler = getattr(self.listener, method, None)
+        if callable(handler):
+            handler(*args)
+
+    def _sync_wake_listener(self) -> None:
+        """Фоновая прослушка «Вокс» живёт только в простое при включённом тумблере.
+
+        Запись созвона и диктовка микрофон занимают сами — там сканировать нечего и нельзя мешать.
+        Вызывается из каждого перехода состояния: `_set_state`, старт/финиш диктовки, применение
+        настроек, старт и выход. Останов захвата — в отдельном потоке: GUI-поток не ждёт дозаписи.
+        """
+        want = (bool(getattr(self.settings, "vox_wake_enabled", False))
+                and not getattr(self, "_closing", False)
+                and self.state == AppState.IDLE and self.session is None and self._dictation_run is None)
+        stale: WakeCapture | None = None
+        launch = False
+        with self._wake_lock:
+            if self._wake is not None and not want:
+                stale, self._wake = self._wake, None
+            elif want and self._wake is None and not self._wake_starting:
+                self._wake_starting = True
+                launch = True
+        if stale is not None:
+            self._wake_call("on_wake_expired")  # карточку «Слушаю» гасим сразу, микрофон закроется потоком ниже
+            threading.Thread(target=stale.stop, name="wake-stop", daemon=True).start()
+        if launch:
+            threading.Thread(target=self._start_wake_listener, name="wake-start", daemon=True).start()
+
+    def _start_wake_listener(self) -> None:
+        """Модели грузятся в фоне (как у диктовки): первый partial не должен ждать загрузки на GUI-потоке."""
+        wake: WakeCapture | None = None
+        try:
+            engines = self._ensure_engines()
+            wake = WakeCapture(
+                engines,
+                on_wake=lambda: self._wake_call("on_wake_word"),
+                on_command=lambda text: self._wake_call("on_wake_command", text),
+                on_expire=lambda: self._wake_call("on_wake_expired"),
+            )
+            wake.start()
+        except Exception:  # noqa: BLE001 — моделей ещё нет или нет микрофона: следующий _sync попробует снова
+            log.info("Wake-word «Вокс» не стартовал (модели или микрофон недоступны)", exc_info=True)
+            with self._wake_lock:
+                self._wake_starting = False
+            return
+        with self._wake_lock:
+            self._wake_starting = False
+            self._wake = wake
+        self._sync_wake_listener()  # пока грузились, могла начаться запись — тогда глушим только что поднятое
+
     # ---------- диктовка ----------
 
     def start_dictation(self) -> None:
@@ -1488,6 +1553,7 @@ class Controller:
             run = _DictationRun()
             self._dictation_run = run
         self.listener.on_dictation("listening")  # уровень микрофона виден сразу, модели догрузятся после
+        self._sync_wake_listener()  # микрофон теперь у диктовки: wake-скан глушится до её конца
         threading.Thread(target=self._open_dictation, args=(run,), name="dictation", daemon=True).start()
 
     def stop_dictation(self, cancelled: bool = False) -> None:
@@ -1569,6 +1635,7 @@ class Controller:
         self.listener.on_dictation("")
         if self.state == AppState.IDLE and self.session is None:
             self._schedule_unload()
+        self._sync_wake_listener()  # диктовка кончилась — простой: скан «Вокс» возвращается, если включён
 
     @staticmethod
     def autostart_enabled() -> bool:

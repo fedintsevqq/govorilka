@@ -158,6 +158,7 @@ class Settings:
     reminder_days: str = "12345"  # дни напоминания: 1 — понедельник … 7 — воскресенье
     hotkey_action: str = "menu"  # menu — круговое меню у курсора, record — сразу старт/стоп записи
     dictation_enabled: bool = True  # диктовка в любое поле: зажал комбинацию, сказал, отпустил — текст у курсора
+    vox_wake_enabled: bool = False  # wake-word «Вокс»: в простое Говорилка слушает микрофон ради слова «вокс» (выключено: микрофон в фоне — только по явному согласию)
     dictation_hotkey: str = DEFAULT_DICTATION_HOTKEY
     assistant_voice: bool = False  # озвучивать ответы подсказок голосом (Piper, см. govorilka/tts.py)
     assistant_voice_id: str = "dmitri"  # голос: dmitri (мужской) или irina (женский)
