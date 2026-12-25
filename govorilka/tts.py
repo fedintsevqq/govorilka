@@ -12,6 +12,7 @@ piper-tts озвучка просто показывает понятную по
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 import shutil
@@ -25,9 +26,13 @@ from govorilka.config import DATA_DIR
 
 log = logging.getLogger(__name__)
 
+# sha256 — контрольные суммы .onnx из репозитория rhasspy/piper-voices (аудит A-08:
+# раньше голос качался без проверки целостности, а битый файл навсегда оставался на диске)
 VOICES: dict[str, dict[str, str]] = {
-    "dmitri": {"label": "Дмитрий — мужской", "name": "ru_RU-dmitri-medium"},
-    "irina": {"label": "Ирина — женский", "name": "ru_RU-irina-medium"},
+    "dmitri": {"label": "Дмитрий — мужской", "name": "ru_RU-dmitri-medium",
+               "sha256": "9ed9941bac7373f2ec1be36627e0e71a349a59ca5522d4363fd50701db05193a"},
+    "irina": {"label": "Ирина — женский", "name": "ru_RU-irina-medium",
+              "sha256": "4b728cb782e535c3042df35a7f29c08a720e72ceb3ad681d5bc786db4011fadd"},
 }
 BASE_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/main/ru/ru_RU/{speaker}/medium/{name}.{ext}"
 DOWNLOAD_TIMEOUT = 60  # секунд на шаг скачивания
@@ -52,6 +57,10 @@ def ensure_voice(key: str, on_status=lambda _: None, cancelled=lambda: False) ->
     folder.mkdir(parents=True, exist_ok=True)
     onnx = folder / f"{name}.onnx"
     config = folder / f"{name}.onnx.json"
+    expected = VOICES[key].get("sha256", "")
+    if onnx.exists() and expected and _sha256_of(onnx) != expected:
+        onnx.unlink(missing_ok=True)  # битый/подменённый голос не лечим вечно: качаем заново (аудит A-08)
+        config.unlink(missing_ok=True)
     if onnx.exists() and config.exists():
         return onnx
     for target, ext in ((onnx, "onnx"), (config, "onnx.json")):
@@ -59,12 +68,24 @@ def ensure_voice(key: str, on_status=lambda _: None, cancelled=lambda: False) ->
             continue
         url = BASE_URL.format(speaker=key, name=name, ext=ext)
         on_status(f"Скачиваю голос «{VOICES[key]['label'].split('—')[0].strip()}»: {target.name}…")
-        _fetch(url, target, cancelled)
+        _fetch(url, target, cancelled, expected if ext == "onnx" else "")
     return onnx
 
 
-def _fetch(url: str, target: Path, cancelled) -> None:  # noqa: ANN001 — колбэки везде одинаковые
-    """Докачка с обрывов: пишем в .part и переименовываем, когда файл целый."""
+def _sha256_of(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _fetch(url: str, target: Path, cancelled, sha256: str = "") -> None:  # noqa: ANN001 — колбэки везде одинаковые
+    """Докачка с обрывов: пишем в .part и переименовываем, когда файл целый.
+
+    sha256 задан — сверяем уже переименованный файл: не сошлась сумма, файл удаляем,
+    чтобы битая модель не осталась на диске (аудит A-08).
+    """
     import requests
 
     part = target.with_suffix(target.suffix + ".part")
@@ -84,6 +105,9 @@ def _fetch(url: str, target: Path, cancelled) -> None:  # noqa: ANN001 — ко�
                         raise TtsError("Отменено")
                     out.write(chunk)
     part.replace(target)
+    if sha256 and _sha256_of(target) != sha256.lower():
+        target.unlink(missing_ok=True)
+        raise TtsError("Контрольная сумма голоса не совпала: скачивание повреждено, попробуйте ещё раз")
 
 
 def _engine():

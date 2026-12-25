@@ -652,3 +652,24 @@ def test_session_noise_suppression_prepare_and_live_toggle(tmp_path):
     assert not session._noise_on.is_set()
     assert prepare(chunk).samples is chunk.samples
     pipeline.stop()
+
+
+def test_translation_queue_is_bounded_and_drops_oldest_to_failed(tmp_path):
+    # аудит A-06: безразмерная очередь перевода на длинном звонке росла памятью и отдавала
+    # переводы сильно запоздавшими; теперь предел, самая старая ожидающая — в failed
+    from govorilka.pipeline import TextEvent
+    from govorilka.session import TRANSLATION_QUEUE_LIMIT
+
+    translator = _GatedTranslator()
+    session, _, _translated = _translate_session(tmp_path, translator)
+    total = 150
+    for i in range(total):
+        session._handle_text(TextEvent("mic", "Я", "final", f"фраза номер {i}", i * 2.0, i * 2.0 + 1.0))
+    assert translator.started.wait(5)
+    assert session._translation_queue.qsize() <= TRANSLATION_QUEUE_LIMIT
+    assert len(session.translation_failures()) >= total - 1 - TRANSLATION_QUEUE_LIMIT
+    translator.gate.set()
+    session.stop()
+    utterances = session.transcript.utterances
+    assert len(utterances) == total
+    assert sum(1 for u in utterances if u.translation) + len(session.translation_failures()) == total

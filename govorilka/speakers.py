@@ -18,6 +18,8 @@ from govorilka import models
 from govorilka.config import SAMPLE_RATE
 
 SAME_SPEAKER = 0.5  # косинусная близость: свой голос 0.6–0.9, чужой 0.3–0.45
+REGROUP_ALWAYS_UNTIL = 48  # первые фразы группируем сразу: голосов мало, и ошибка дороже экономии
+REGROUP_EVERY = 16  # дальше пересчёт всех кластеров — не чаще одной длинной фразы из шестнадцати (аудит A-05)
 MIN_EMBED_S = 1.0  # фраза короче — отпечаток ненадёжен: в кластеры голосов не входит
 MIN_SHORT_S = 0.6  # «да», «угу» короче этого вовсе не сравниваем: отпечаток из шума
 SHORT_SAME = 0.50  # короткая фраза относится к голосу, если похожа на него хотя бы так (иначе — тот же, что был)
@@ -109,6 +111,7 @@ class Diarizer:
     _centroids: dict[int, np.ndarray] = field(default_factory=dict)
     _changes: dict[float, int] = field(default_factory=dict)
     _dim: int = 0  # размерность отпечатков этой записи: чужая размерность отпечаток отравляет, как пустой
+    _since_regroup: int = 0  # длинных фраз с прошлого полного пересчёта кластеров (аудит A-05)
 
     def assign(self, audio: np.ndarray, key: float | None = None) -> int:
         try:
@@ -143,10 +146,24 @@ class Diarizer:
             self.short.append(Sample(key, vector, seconds, label))
         else:
             self.history.append(Sample(key, vector, seconds, 0))
-            self._regroup()
-            label = self.history[-1].label
+            self._since_regroup += 1
+            # Полная перегруппировка всех фраз на каждой длинной реплике к концу длинного созвона
+            # стоит секунды (кластеризация O(n²)+): между пересчётами подписываем по ближайшему
+            # центроиду, а следующий пересчёт (или flush перед уточнением) поправит номера задним числом.
+            if len(self.history) <= REGROUP_ALWAYS_UNTIL or self._since_regroup >= REGROUP_EVERY or not self._centroids:
+                self.flush()
+                label = self.history[-1].label
+            else:
+                label = self._nearest(vector) or self.last
+                self.history[-1] = replace(self.history[-1], label=label)
         self.last = label
         return label
+
+    def flush(self) -> None:
+        """Полный пересчёт кластеров, если с прошлого накопились фразы. Зовёт сессия перед уточнением."""
+        if self._since_regroup:
+            self._regroup()
+            self._since_regroup = 0
 
     def drain_changes(self) -> dict[float, int]:
         """Прошлые фразы, чья подпись поменялась после пересчёта: ключ фразы -> новый номер."""

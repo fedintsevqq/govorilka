@@ -169,6 +169,7 @@ def refresh(url: str = CATALOG_URL) -> bool:
         installer._check_url(url, summary.GITHUB)  # noqa: SLF001
         request = urllib.request.Request(url, headers={"User-Agent": "Govorilka"})
         with urllib.request.urlopen(request, timeout=TIMEOUT_S, context=net.ssl_context()) as response:  # noqa: S310
+            installer._check_url(response.geturl(), summary.GITHUB)  # noqa: SLF001 — редирект не уводит на чужой хост (аудит A-07)
             raw = response.read(MAX_BYTES + 1)
         if len(raw) > MAX_BYTES:
             raise CatalogError("каталог слишком большой")

@@ -820,3 +820,34 @@ def test_is_echo_survives_garbage_utterances():
     from govorilka.transcript import Utterance
 
     assert is_echo(Utterance("Я", "x", "текст", None, "mic"), [None, 123, "строка"]) is False
+
+
+def test_diarizer_regroups_are_throttled_on_long_calls(monkeypatch):
+    # аудит A-05: полная перегруппировка всех фраз не на каждой длинной реплике —
+    # на длинном созвоне это стоило секунд на фразу; между пересчётами — ближайший центроид
+    from govorilka import speakers
+
+    monkeypatch.setattr(speakers, "REGROUP_ALWAYS_UNTIL", 4)
+    monkeypatch.setattr(speakers, "REGROUP_EVERY", 8)
+    a = np.array([1.0, 0, 0, 0], dtype=np.float32)
+    b = np.array([0, 1.0, 0, 0], dtype=np.float32)
+    vectors = iter([a, b] * 30)
+    diarizer = Diarizer(embed=lambda _audio: next(vectors))
+    calls = 0
+    original = diarizer._regroup
+
+    def counting():
+        nonlocal calls
+        calls += 1
+        original()
+
+    diarizer._regroup = counting  # type: ignore[method-assign]
+    long = np.zeros(SR * 2, dtype=np.float32)
+    for i in range(60):
+        diarizer.assign(long, key=float(i))
+    assert calls < 20  # без троттлинга было бы 60 полных пересчётов
+    diarizer.flush()
+    labels = {sample.key: sample.label for sample in diarizer.history}
+    a_labels = {labels[float(i)] for i in range(0, 60, 2)}
+    b_labels = {labels[float(i)] for i in range(1, 60, 2)}
+    assert len(a_labels) == 1 and len(b_labels) == 1 and a_labels != b_labels

@@ -44,6 +44,7 @@ MIC_SILENT_WARN_S = 20.0  # микрофон столько отдаёт тол�
 WATCHER_JOIN_S = 5.0
 WINDOW_NAMES_RETRY_S = 10.0  # список участников открывают не сразу: вторая попытка прочитать окно через десять секунд
 TRANSLATION_LAG_S = 10.0  # очередь живого перевода отстала больше — показываем признак отставания (FR-T3)
+TRANSLATION_QUEUE_LIMIT = 64  # предел очереди перевода: старейшая ожидающая уходит в failed (аудит A-06)
 TRANSLATION_DRAIN_S = 2.0  # на остановке дожимаем переводы не дольше этого, остаток — failed (AC-T3.2)
 TRANSLATION_BUNDLE = "translation-ru-en"  # папка локальной модели перевода RU→EN в MODELS_DIR (каталог — шаг 4 плана LT-1)
 TRANSLATION_BUNDLES = {"ru-en": TRANSLATION_BUNDLE, "en-ru": "translation-en-ru"}  # LT-2: EN→RU локально пока без бандла
@@ -173,7 +174,7 @@ class Session:
         self._translate_on = bool(getattr(settings, "translate_enabled", False))
         _direction = getattr(settings, "translate_direction", "ru-en")  # снимок на старте записи, как _translate_on
         self._translate_direction = _direction if _direction in ("ru-en", "en-ru") else "ru-en"
-        self._translation_queue: queue.Queue = queue.Queue()
+        self._translation_queue: queue.Queue = queue.Queue(maxsize=TRANSLATION_QUEUE_LIMIT)
         self._translation_thread: threading.Thread | None = None
         self._translation_stop = threading.Event()
         self._translation_failed: dict[int, Utterance] = {}
@@ -226,7 +227,9 @@ class Session:
         self._start_screen()  # экран — дополнение: его отказ не прерывает уже идущую запись звука
 
     def diarizers(self) -> dict[str, Diarizer]:
-        """Отпечатки голосов по источникам — для уточнения после созвона."""
+        """Отпечатки голосов по источникам — для уточнения после созвона (аудит A-05: сначала flush)."""
+        for diarizer in self._diarizers.values():
+            diarizer.flush()
         return {name: d for name, d in self._diarizers.items() if d.history}
 
     def _add_source(self, name: str, speaker: str, find_device: str, t0: float, diarize: bool) -> None:
@@ -573,7 +576,10 @@ class Session:
         """Ставит финальную реплику в очередь перевода. Зовётся под замком сессии из _handle_text.
 
         Только реплики людей с текстом: служебные и пустые перевод не получают (FR-T2).
-        Очередь безразмерная, put_nowait: горячий путь распознавания ничего не ждёт (AC-T3.1).
+        Очередь с пределом (аудит A-06), put_nowait: горячий путь распознавания ничего не ждёт
+        (AC-T3.1), а безразмерная очередь на длинном звонке росла памятью и отдавала переводы
+        сильно запоздавшими. Переполнилась — самую старую ожидающую помечаем failed (её можно
+        перевести кнопкой в ленте), свежую ставим на её место.
         """
         if (not self._translate_on or not isinstance(utterance, Utterance) or not utterance.text.strip()
                 or utterance.source in (SOURCE_MARK, SOURCE_NOTE)):
@@ -584,7 +590,22 @@ class Session:
             self._translation_stop.clear()
             self._translation_thread = threading.Thread(target=self._translation_loop, name="translation", daemon=True)
             self._translation_thread.start()
-        self._translation_queue.put_nowait((utterance, utterance.text, time.monotonic()))
+        item = (utterance, utterance.text, time.monotonic())
+        try:
+            self._translation_queue.put_nowait(item)
+        except queue.Full:
+            try:
+                dropped, _text, _at = self._translation_queue.get_nowait()
+            except queue.Empty:  # воркер успел всё разобрать между проверкой и взятием
+                dropped = None
+            if dropped is not None:
+                self._translation_failed[id(dropped)] = dropped
+                self._translation_pending.discard(id(dropped))
+            try:
+                self._translation_queue.put_nowait(item)  # место освободил воркер или выкинутая старая
+            except queue.Full:
+                self._translation_failed[id(utterance)] = utterance
+                return
         self._translation_pending.add(id(utterance))
 
     def _translation_loop(self) -> None:

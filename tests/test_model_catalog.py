@@ -281,3 +281,25 @@ def test_refresh_rejects_garbage_url():
     # адрес каталога мусором: False (прежний каталог остался), а не AttributeError наружу
     assert model_catalog.refresh(123) is False
     assert model_catalog.refresh(None) is False
+
+
+def test_refresh_rejects_redirect_to_foreign_host(monkeypatch):
+    # аудит A-07: каталог пришёл с чужого хоста после редиректа — прежний каталог остаётся
+    before = list(summary.CATALOG)
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def geturl(self):
+            return "https://evil.example/catalog.json"
+
+        def read(self, _n=-1):
+            return json.dumps(document()).encode("utf-8")
+
+    monkeypatch.setattr(model_catalog.urllib.request, "urlopen", lambda *a, **k: Response())
+    assert model_catalog.refresh() is False
+    assert summary.CATALOG == before
