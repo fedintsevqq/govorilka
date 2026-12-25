@@ -62,10 +62,10 @@ Window {
                 font.features: { "tnum": 1 }
                 color: Theme.textSecondary
             }
-            Text {   // волна 0 шаг 3: задержка «сказал → текст»; пока неизвестна — не показываем
+            Text {   // волна 0 шаг 3 / LT-1 шаг 0: медиана задержек «сказал → текст»; пока неизвестна — не показываем
                 anchors.verticalCenter: parent.verticalCenter
                 visible: backend.recognitionLatency >= 0
-                text: "текст через ~" + backend.recognitionLatency.toFixed(1).replace(".", ",") + " с"
+                text: "текст через ~" + backend.recognitionLatency.toFixed(1).replace(".", ",") + " с (медиана)"
                 font.pixelSize: 13
                 color: Theme.textSecondary
             }

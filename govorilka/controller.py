@@ -14,6 +14,7 @@ import math
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 import shutil
+import statistics
 import subprocess
 import sys
 import threading
@@ -59,6 +60,7 @@ AUTO_CHECK_DELAY_S = 8.0  # даём окну и моделям спокойно
 AUTO_CHECK_EVERY_S = 24 * 3600
 RECORDING_FREE_MIN = 500 * 1024 * 1024  # запас места под запись: текст пишется весь созвон, место должно быть заранее
 RECOGNITION_DELAY_MAX_S = 300.0  # волна 0 шаг 3: дольше пяти минут «задержка» — уже не задержка, а неправда
+RECOGNITION_LATENCY_WINDOW = 20  # LT-1 шаг 0: подпись показывает медиану последних замеров, а не последнее случайное значение
 
 
 def recognition_delay_s(elapsed: object, end: object) -> float:
@@ -185,7 +187,8 @@ class Controller:
         self._reachable = ai.reachable
         self._dictation_run: _DictationRun | None = None
         self._hw_preset_light: str | None = None  # волна 0 шаг 2: лёгкая модель, выбранная пресетом при старте (для подсказки)
-        self.recognition_latency_s = -1.0  # волна 0 шаг 3: последняя честная задержка «сказал → текст»; -1 — ещё неизвестно
+        self.recognition_latency_s = -1.0  # волна 0 шаг 3 / LT-1 шаг 0: медиана окна замеров «сказал → текст»; -1 — ещё неизвестно
+        self._latency_samples: list[float] = []  # последние честные задержки этой записи (окно медианы)
         self._assistant: assistant.CallAssistant | None = None
         self._dictation_lock = threading.Lock()
         self._wake_lock = threading.Lock()  # фоновая прослушка «Вокс» (wakeword.WakeCapture): живёт только в простое
@@ -570,6 +573,7 @@ class Controller:
             self.listener.on_status(reason)
             return False
         self.recognition_latency_s = -1.0  # волна 0 шаг 3: задержка прошлой записи к новой не относится
+        self._latency_samples.clear()  # LT-1 шаг 0: окно медианы новой записи начинаем с нуля
         self.listener.on_recognition_latency(-1.0)
         self._set_state(AppState.STARTING)
         self._maybe_cleanup_videos()  # M1 шаг 7: на старте записи тоже проверяем срок видео (фоном)
@@ -676,8 +680,17 @@ class Controller:
             session = self.session
             delay = recognition_delay_s(session.elapsed() if session is not None else None, event.end)
             if delay >= 0.0:
-                self.recognition_latency_s = delay
-                self.listener.on_recognition_latency(delay)
+                # LT-1 шаг 0: подпись — медиана окна, а не последнее значение: один выброс
+                # (длинная фраза, пауза) не должен изображать лаг всего распознавания.
+                # Тот же замер пишем в журнал — медиану для проверки критерия видно и там.
+                self._latency_samples.append(delay)
+                del self._latency_samples[:-RECOGNITION_LATENCY_WINDOW]
+                median = statistics.median(self._latency_samples)
+                log.info("Задержка распознавания: последняя %.2f с, медиана %.2f с (замеров в окне: %d)",
+                         delay, median, len(self._latency_samples))
+                if median != self.recognition_latency_s:
+                    self.recognition_latency_s = median
+                    self.listener.on_recognition_latency(median)
         helper = self._assistant
         if helper is None:
             return

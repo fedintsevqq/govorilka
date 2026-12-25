@@ -988,6 +988,44 @@ def test_final_speech_reports_recognition_latency(app):
     assert events.latencies == [1.0] and c.recognition_latency_s == 1.0  # мусор — прежнее значение цело
 
 
+def test_recognition_latency_shows_median_of_recent_samples(app):
+    # LT-1 шаг 0: критерий — медиана замеров, а не последнее случайное значение:
+    # подпись обязана показывать медиану окна, а не «сколько вышло у этой фразы»
+    from types import SimpleNamespace
+
+    from govorilka.pipeline import TextEvent
+
+    c, events = app
+    now = [0.0]
+    c.session = SimpleNamespace(elapsed=lambda: now[0])
+
+    def final(end: float) -> None:
+        c._on_session_text(TextEvent("mic", "Я", "final", "фраза", end, end))
+
+    now[0] = 10.0
+    final(9.0)  # задержка 1 с
+    assert c.recognition_latency_s == 1.0 and events.latencies == [1.0]
+    now[0] = 20.0
+    final(10.0)  # задержка 10 с: медиана [1, 10] = 5.5, а не 10
+    assert c.recognition_latency_s == 5.5
+    now[0] = 12.0
+    final(10.0)  # задержка 2 с: медиана [1, 10, 2] = 2 — выброс 10 опустил хвост в одиночку
+    assert c.recognition_latency_s == 2.0 and events.latencies == [1.0, 5.5, 2.0]
+    # окно скользящее (20): серия ровных замеров вытесняет старые — медиана следует за свежими
+    for _ in range(25):
+        now[0] += 10.0
+        final(now[0] - 1.0)  # задержка 1 с
+    assert c.recognition_latency_s == 1.0
+    assert events.latencies[-1] == 1.0
+    assert len(c._latency_samples) == 20
+    # новая запись начинается с чистого окна: медиана прошлого созвона сюда не течёт
+    assert c.start_recording("Планёрка")
+    assert c._latency_samples == [] and c.recognition_latency_s == -1.0
+    assert wait_for(lambda: c.state == AppState.RECORDING)
+    c.stop_recording()
+    assert wait_for(lambda: c.state == AppState.IDLE)
+
+
 def test_recording_start_resets_recognition_latency(app):
     c, events = app
     c.recognition_latency_s = 2.5  # остаток прошлой записи
