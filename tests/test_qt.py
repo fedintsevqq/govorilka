@@ -3212,3 +3212,27 @@ def test_vox_command_flow(backend, qapp, tmp_path):
     assert ("vox", "вокс, начни запись") in calls
     assert backend.voxAnswer == "Записываю."
     assert backend.metaObject().indexOfMethod("toggleVox()") >= 0
+
+
+def test_brief_answers_for_a_meeting(backend, qapp, tmp_path):
+    # волна 2 (Q4): «Бриф» по встрече — текст и источники приходят в briefText/briefSources
+    from govorilka.brief import BriefAnswer
+    from govorilka.search import Match
+
+    call = tmp_path / "2026-03-10_10-00.md"
+    call.write_text("# Созвон\nДата: 10.03.2026 10:00\n**[0:05] Анна:** бюджет согласовали\n", encoding="utf-8")
+    assert backend.saveEvent({"title": "Созвон с Анной", "date": "21.12.2026",
+                              "startTime": "15:00", "endTime": "16:00"}) == ""
+    uid = backend.calendarEvents[0]["uid"]
+
+    def fake_brief(title, notes, when, on_status, cancelled=lambda: False):
+        assert title == "Созвон с Анной"
+        return BriefAnswer("Договорённость: бюджет согласован [10.03.2026 · 0:05].",
+                           (Match(call, "Созвон", "10.03.2026 10:00", "0:05", "Анна", "бюджет согласовали", 3),))
+
+    backend.controller.call_brief = fake_brief  # type: ignore[method-assign]
+    backend.makeBrief(uid)
+    assert pump(qapp, lambda: not backend.briefBusy)
+    assert backend.briefText.startswith("Договорённость")
+    assert backend.briefSources[0]["speaker"] == "Анна"
+    assert backend.metaObject().indexOfMethod("makeBrief(QString)") >= 0

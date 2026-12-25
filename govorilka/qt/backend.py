@@ -346,6 +346,8 @@ class Backend(QObject):
     memoryAskingChanged = Signal()  # noqa: N815
     _vox_in = Signal(int, str)  # волна 2 (Q5): поколение команды Vox, голосовой ответ
     voxChanged = Signal()  # noqa: N815
+    _brief_in = Signal(int, object, str)  # волна 2 (Q4): поколение брифа, {text, sources}, ошибка
+    briefChanged = Signal()  # noqa: N815
     feedFilterChanged = Signal()  # noqa: N815 — волна 3 (Q4): смысловой фильтр ленты
     summaryChanged = Signal()  # noqa: N815
     summarySpeakingChanged = Signal()  # noqa: N815 — волна 3: озвучка итогов стартовала/закончилась
@@ -494,6 +496,10 @@ class Backend(QObject):
         self._vox_expect = False  # нажали «выключить» и ждём распознанную фразу (фаза "" придёт раньше текста)
         self._vox_working = False
         self._vox_answer = ""
+        self._brief_generation = 0  # волна 2 (Q4): поколение брифа — ответы не по порядку не показываем
+        self._brief_text = ""
+        self._brief_sources: list[dict] = []
+        self._brief_busy = False
         self._feed_filter = ""  # волна 3 (Q4): пусто — вся лента, иначе один смысловой сорт реплик
         feed_timer = QTimer(self)
         feed_timer.setInterval(3_600_000)  # чужие календари живут своей жизнью — сверяемся раз в час
@@ -532,6 +538,7 @@ class Backend(QObject):
             (self._search_in, self._on_search_done),
             (self._memory_in, self._on_memory_done),
             (self._vox_in, self._on_vox_done),
+            (self._brief_in, self._on_brief_done),
             (self._model_progress_in, self._on_model_progress),
             (self._model_done_in, self._on_model_done),
             (self._translation_in, self._on_translation),
@@ -2260,6 +2267,75 @@ class Backend(QObject):
         self._vox_generation += 1
         self._vox_answer = ""
         self.voxChanged.emit()
+
+    # ---------- бриф перед созвоном (волна 2, Q4) ----------
+
+    briefText = Property(str, lambda self: self._brief_text, notify=briefChanged)  # noqa: N815
+    briefBusy = Property(bool, lambda self: self._brief_busy, notify=briefChanged)  # noqa: N815
+    briefSources = Property("QVariantList", lambda self: self._brief_sources, notify=briefChanged)  # noqa: N815
+
+    @Slot(str)
+    @safe_slot
+    def makeBrief(self, uid: str) -> None:  # noqa: N802
+        """Бриф перед встречей: договорённости и задачи с её людьми из прошлых созвонов — в фоне.
+
+        Модель та же, что у памяти (облако по ключу или локальная); ответ приходит в briefText
+        с источниками briefSources, устаревшие ответы выбрасываем по поколению.
+        """
+        if self._brief_busy:
+            self.toast.emit("Бриф ещё собирается", "notice")
+            return
+        event = self._calendar.get(uid) if isinstance(uid, str) else None
+        if event is None:
+            self.toast.emit("Встреча не нашлась — откройте календарь заново", "error")
+            return
+        self._brief_generation += 1
+        generation = self._brief_generation
+        self._brief_busy = True
+        self.briefChanged.emit()
+
+        def work() -> None:
+            try:
+                result = self.controller.call_brief(event.title, event.notes, event.start, lambda _text: None)
+                payload = {
+                    "text": result.text,
+                    "sources": [
+                        {"file": str(match.file), "title": match.title, "when": match.when,
+                         "stamp": match.stamp, "speaker": match.speaker, "text": match.text}
+                        for match in result.sources
+                    ],
+                }
+                self._brief_in.emit(generation, payload, "")
+            except summary.SummaryError as exc:
+                self._brief_in.emit(generation, {"text": "", "sources": []}, str(exc))
+            except Exception:  # noqa: BLE001 — человек должен узнать, что бриф не собрался
+                log.exception("Бриф перед созвоном не собрался")
+                self._brief_in.emit(generation, {"text": "", "sources": []},
+                                    "Бриф не собрался: подробности в журнале govorilka.log")
+
+        threading.Thread(target=work, name="call-brief", daemon=True).start()
+
+    def _on_brief_done(self, generation: int, payload: object, error: str) -> None:
+        if generation != self._brief_generation:
+            return
+        self._brief_busy = False
+        if error:
+            self.briefChanged.emit()
+            self.toast.emit(error, "error")
+            return
+        data = payload if isinstance(payload, dict) else {}
+        self._brief_text = data.get("text", "") if isinstance(data.get("text", ""), str) else ""
+        self._brief_sources = data.get("sources", []) if isinstance(data.get("sources", []), list) else []
+        self.briefChanged.emit()
+
+    @Slot()
+    @safe_slot
+    def clearBrief(self) -> None:  # noqa: N802
+        """Скрыть карточку брифа (запоздалый ответ старое не вернёт)."""
+        self._brief_generation += 1
+        self._brief_text = ""
+        self._brief_sources = []
+        self.briefChanged.emit()
 
     @Slot(str, str, int, str)
     @safe_slot

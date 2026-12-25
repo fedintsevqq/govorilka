@@ -195,6 +195,68 @@ ColumnLayout {
 
     Rectangle { Layout.fillWidth: true; height: 1; color: Theme.hairline }
 
+    Rectangle {   // волна 2 (Q4): карточка брифа — договорённости и задачи по прошлым созвонам
+        visible: backend.briefText !== "" || backend.briefBusy
+        Layout.fillWidth: true
+        implicitHeight: briefCol.implicitHeight + 20
+        radius: Theme.radiusCore
+        color: Theme.core
+        border.color: Theme.accent
+
+        ColumnLayout {
+            id: briefCol
+            anchors.fill: parent
+            anchors.margins: 10
+            anchors.leftMargin: 14
+            anchors.rightMargin: 14
+            spacing: 6
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Text {
+                    text: "Бриф перед созвоном"
+                    font.pixelSize: 14
+                    font.weight: Font.DemiBold
+                    color: Theme.text
+                }
+                Item { Layout.fillWidth: true }
+                Text {
+                    visible: backend.briefBusy
+                    text: "Собираю по прошлым разговорам…"
+                    font.pixelSize: Theme.fontMeta
+                    color: Theme.textTertiary
+                }
+                IconButton { iconName: "close"; size: 28; visible: !backend.briefBusy; tip: "Скрыть бриф"; onClicked: backend.clearBrief() }
+            }
+            Text {
+                visible: !backend.briefBusy
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: backend.briefText
+                font.pixelSize: Theme.fontBody
+                color: Theme.text
+            }
+            Repeater {
+                model: backend.briefSources || []
+                delegate: Text {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: (modelData.when ? modelData.when + " · " : "") + (modelData.stamp || "") + "  " +
+                          (modelData.speaker ? modelData.speaker + ": " : "") + modelData.text
+                    font.pixelSize: Theme.fontMeta
+                    color: Theme.accent
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: backend.openCallFile(parent.modelData.file)
+                    }
+                }
+            }
+        }
+    }
+
     RowLayout {
         Layout.fillWidth: true
         spacing: 8
@@ -242,6 +304,19 @@ ColumnLayout {
                         color: rowHover.hovered ? Qt.rgba(1, 0.5, 0, Theme.dark ? 0.10 : 0.06) : "transparent"
                         HoverHandler { id: rowHover }
                     }
+                    MouseArea {   // волна 2 (Q4): объявлена до RowLayout — кнопки строки (Бриф) получают клик первыми
+                        id: rowMouse
+                        anchors.fill: parent
+                        onClicked: (mouse) => {
+                            // клик ровно по ссылке — открываем страницу; по остальной строке — карточку встречи
+                            if (linkLabel.visible && linkLabel.isLink
+                                    && linkLabel.contains(linkLabel.mapFromItem(rowMouse, mouse.x, mouse.y))) {
+                                Qt.openUrlExternally(linkLabel.text)
+                            } else {
+                                sheet.ask(row.ev, panel.selected)
+                            }
+                        }
+                    }
                     RowLayout {
                         anchors.fill: parent
                         anchors.leftMargin: 10
@@ -278,18 +353,13 @@ ColumnLayout {
                             color: isLink ? Theme.accent : Theme.textTertiary
                             Layout.maximumWidth: 160
                         }
-                    }
-                    MouseArea {
-                        id: rowMouse
-                        anchors.fill: parent
-                        onClicked: (mouse) => {
-                            // клик ровно по ссылке — открываем страницу; по остальной строке — карточку встречи
-                            if (linkLabel.visible && linkLabel.isLink
-                                    && linkLabel.contains(linkLabel.mapFromItem(rowMouse, mouse.x, mouse.y))) {
-                                Qt.openUrlExternally(linkLabel.text)
-                            } else {
-                                sheet.ask(row.ev, panel.selected)
-                            }
+                        PillButton {   // волна 2 (Q4): бриф перед созвоном по прошлым разговорам
+                            text: "Бриф"
+                            iconName: "sparkle"
+                            implicitHeight: 30
+                            enabled: !backend.briefBusy
+                            tip: "Договорённости и открытые задачи с этими людьми из прошлых созвонов"
+                            onClicked: backend.makeBrief(row.ev.uid)
                         }
                     }
                 }

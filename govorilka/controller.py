@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 import shutil
 import subprocess
 import sys
@@ -25,7 +26,7 @@ from govorilka.audio import AudioError
 from govorilka.audio_base import PermissionDeniedError
 from urllib.parse import quote
 
-from govorilka import ai, assistant, desktop_apps, docx_export, export, features, glossary, hwpreset, memory, models, search, screenrec, secrets_store, summary, textclean, tts, updates, version, vox, words
+from govorilka import ai, assistant, brief, desktop_apps, docx_export, export, features, glossary, hwpreset, memory, models, search, screenrec, secrets_store, summary, textclean, tts, updates, version, vox, words
 from govorilka.claude_bridge import ClaudeNotFoundError, build_prompt, open_in_claude
 from govorilka.dictation import Dictation, SpeechGate
 from govorilka.config import FROZEN, DATA_DIR, SOURCE_MIC, SOURCE_SYSTEM, SPEAKER_FILE, SPEAKER_OTHERS, Settings, load_settings, save_settings
@@ -1151,7 +1152,27 @@ class Controller:
         Способ ответа тот же, что у итогов: облако по ключу, если включено в настройках, иначе модель
         на этом компьютере. SummaryError — с понятным текстом, как у make_summary.
         """
-        folder = self.settings.transcripts_path
+        with self._llm_chat(on_status, cancelled) as chat:
+            return memory.ask(question, self.settings.transcripts_path, chat)
+
+    def call_brief(self, title: str, notes: str, when: str, on_status: Callable[[str], None],
+                   cancelled: Callable[[], bool] = lambda: False) -> brief.BriefAnswer:
+        """Бриф перед созвоном (волна 2, Q4): договорённости и задачи с участниками из архива.
+
+        Модель та же, что у памяти и итогов: облако по ключу или локальная на этом компьютере.
+        """
+        with self._llm_chat(on_status, cancelled) as chat:
+            return brief.compose(title, notes, when, self.settings.transcripts_path,
+                                 self.settings.participant_names, chat)
+
+    @contextmanager
+    def _llm_chat(self, on_status: Callable[[str], None],
+                  cancelled: Callable[[], bool]) -> Iterator[Callable[..., str]]:
+        """Чат с моделью на время одного вопроса: облако по ключу или локальный сервер.
+
+        Ошибки облака и локальной модели переводятся в SummaryError с понятным текстом,
+        как принято у итогов; отмена человеком — «Отменено».
+        """
         if self.settings.summary_cloud:
             try:
                 endpoint = self.assistant_endpoint()
@@ -1159,11 +1180,12 @@ class Controller:
                 raise summary.SummaryError(f"{exc} — или выключите облачные итоги в настройках, раздел «Итоги»") from exc
             on_status("Спрашиваю нейросеть…")
             try:
-                return memory.ask(question, folder, assistant.ApiChat(endpoint, cancelled).chat)
+                yield assistant.ApiChat(endpoint, cancelled).chat
             except assistant.AssistantError as exc:
                 if cancelled():
                     raise summary.SummaryError("Отменено") from None
                 raise summary.SummaryError(str(exc)) from exc
+            return
         model = self.summary_model()
         verdict, note = summary.fit(model, summary.total_ram_gb())
         if verdict == "no":
@@ -1181,9 +1203,9 @@ class Controller:
                     server.stop()
                     return
 
-        threading.Thread(target=stop_on_cancel, name="memory-cancel", daemon=True).start()
+        threading.Thread(target=stop_on_cancel, name="llm-cancel", daemon=True).start()
         try:
-            return memory.ask(question, folder, server.chat)
+            yield server.chat
         except summary.SummaryError:
             if cancelled():
                 raise summary.SummaryError("Отменено") from None
