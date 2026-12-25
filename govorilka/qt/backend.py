@@ -3366,6 +3366,9 @@ class Backend(QObject):
             self._refresh_video()
         self.transcriptInfoChanged.emit()
         self.toast.emit(message, "success" if path else "info")
+        if path and self._window_hidden:
+            # окно спрятано в трей: статус и плашку не видно, а работа долгая — о завершении в трей
+            self.trayNotice.emit("Сохранено", message)
 
     # ---------- видео рядом с транскриптом (M2 шаг 1, FR-14) ----------
 

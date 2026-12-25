@@ -91,6 +91,23 @@ def test_vox_answer_reaches_the_tray_when_window_hidden_without_voice(backend):
     backend.setTrayMode(False)
 
 
+def test_finished_job_reaches_the_tray_when_the_window_is_hidden(backend, tmp_path):
+    # долгая фоновая работа (расшифровка файла, сохранение записи) при спрятанном окне:
+    # статус и плашка в окне не видны — о завершении обязано сказать уведомление в трее
+    notices: list[tuple[str, str]] = []
+    backend.trayNotice.connect(lambda title, text: notices.append((title, text)))
+    saved = tmp_path / "call.md"
+    backend._on_finished(saved, "Готово. Сохранено: call.md")
+    assert notices == []  # окно на виду — завершение покажет само окно
+    backend.setTrayMode(True)
+    backend._on_finished(saved, "Готово. Сохранено: call.md")
+    assert notices == [("Сохранено", "Готово. Сохранено: call.md")]
+    # отменённая пользователем расшифровка в трей не стучится: он отменил сам и знает
+    backend._on_finished(None, "Расшифровка отменена")
+    assert notices == [("Сохранено", "Готово. Сохранено: call.md")]
+    backend.setTrayMode(False)
+
+
 def test_calendar_slot_saves_edits_and_deletes(backend):
     assert backend.saveEvent({"title": "Планёрка", "date": "21.12.2026", "startTime": "15:00", "endTime": "16:00"}) == ""
     events = backend.calendarEvents
