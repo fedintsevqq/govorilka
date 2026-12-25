@@ -1149,6 +1149,14 @@ class Backend(QObject):
             source="local",
             calendar="local",
         )
+        # Подключён календарь по CalDAV — встреча создаётся сразу в нём и уходит на сервер:
+        # так задача видна и в телефоне/почте, а не только здесь. Без подключённого — локальная.
+        target = self._first_caldav_collection()
+        entry: dict | None = None
+        if target is not None:
+            entry, collection_url = target
+            event.calendar = f"caldav:{collection_url}"
+            event.source = "caldav"
         try:
             self._calendar.upsert(event)
         except OSError:
@@ -1156,6 +1164,51 @@ class Backend(QObject):
             return
         self.calendarChanged.emit()
         self.toast.emit(f"Задача в календаре: {moment:%d.%m.%Y в %H:%M} — {event.title}", "success")
+        if entry is not None:
+            self._send_new_task_event(event, entry)
+
+    def _first_caldav_collection(self) -> tuple[dict, str] | None:
+        """Первый подключённый CalDAV с найденными коллекциями: (запись подключения, адрес коллекции)."""
+        with self._caldav_lock:
+            entries = list(self._caldav)
+        for entry in entries:
+            collections = entry.get("collections") or []
+            if collections and isinstance(collections[0], dict):
+                url = collections[0].get("url")
+                if isinstance(url, str) and url:
+                    return entry, url
+        return None
+
+    def _send_new_task_event(self, event: CalEvent, entry: dict) -> None:
+        """Новая встреча из задачи уходит на сервер фоном.
+
+        Не как _caldav_send: для правок провал отправки откатывает локальную копию перечитыванием
+        сервера, а для только что созданной встречи это уничтожило бы саму задачу (на сервере её
+        нет — replace_calendar стёр бы локальную копию). Здесь провал → копия остаётся локальной.
+        """
+        password = secrets_store.get_secret(f"caldav:{entry['url']}")
+
+        def work() -> None:
+            try:
+                caldav.put_event(event, entry["user"], password)
+            except ValueError as exc:
+                self._new_task_send_failed(event, str(exc))
+            except Exception as exc:  # noqa: BLE001 — фоновая отправка не роняет приложение
+                log.warning("Отправка задачи в подключённый календарь не удалась: %s", exc)
+                self._new_task_send_failed(event, "сервер не ответил")
+
+        threading.Thread(target=work, name="caldav-task-send", daemon=True).start()
+
+    def _new_task_send_failed(self, event: CalEvent, reason: str) -> None:
+        """Встреча из задачи не ушла на сервер: та же встреча остаётся в локальном календаре."""
+        local = replace(event, calendar="local", source="local")
+        try:
+            self._calendar.upsert(local)
+            self.calendarChanged.emit()
+        except OSError:
+            log.warning("Не удалось оставить задачу в локальном календаре после неудачной отправки")
+        self._caldav_note_in.emit(
+            f"Задача не ушла в подключённый календарь: {reason}. Она осталась в календаре Говорилки")
 
     @Slot()
     @safe_slot
@@ -2088,6 +2141,13 @@ class Backend(QObject):
                 total = 0
                 for collection in collections:
                     events = caldav.fetch_events(collection, entry["user"], password)
+                    # Серверная копия побеждает локальную с тем же uid (один uid — одна встреча):
+                    # задача могла уйти на сервер, но локально остаться локальной после неудачной
+                    # отправки — без этого хранилище держало бы две копии до перезапуска
+                    fetched = {event.uid for event in events if isinstance(event, CalEvent)}
+                    for local in list(self._calendar.events()):
+                        if local.calendar == "local" and local.uid in fetched:
+                            self._calendar.delete(local.uid)
                     self._calendar.replace_calendar(f"caldav:{collection.url}", events)
                     total += len(events)
                 entry["collections"] = [{"url": item.url, "name": item.name} for item in collections]

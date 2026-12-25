@@ -3332,3 +3332,107 @@ def test_add_action_to_calendar_creates_one_event_on_due_date(backend):
     still = [e for e in backend._calendar.events() if e.uid.startswith("govorilka-task-")]
     assert len(still) == 1
     assert any(kind == "error" for _, kind in toasts)
+
+
+def _connected_caldav(backend, monkeypatch, put_event):
+    # подключённый CalDAV с одной коллекцией + синхронная отправка (поток выполняем сразу, как в тестах синх-плана)
+    from govorilka import caldav
+    from govorilka.qt import backend as backend_module
+
+    monkeypatch.setattr(caldav, "put_event", put_event)
+    monkeypatch.setattr(backend_module.secrets_store, "get_secret", lambda key: "pass")
+
+    class SyncThread:
+        def __init__(self, target=None, name=None, daemon=None):
+            self._target = target
+
+        def start(self):
+            if self._target is not None:
+                self._target()
+
+    monkeypatch.setattr(backend_module.threading, "Thread", SyncThread)
+    backend._caldav = [{"url": "https://dav.example", "user": "user",
+                        "collections": [{"url": "https://dav.example/cal/", "name": "Главная"}]}]
+
+
+def _action_transcript():
+    from govorilka.transcript import Transcript
+
+    transcript = Transcript(datetime(2026, 1, 1), "Планёрка")
+    transcript.summary = "### Задачи\n- Я — выслать счёт — завтра\n"
+    return transcript
+
+
+def test_action_goes_to_connected_caldav_when_present(backend, monkeypatch):
+    # подключён CalDAV: задача из итогов создаётся в его коллекции и уходит на сервер фоном
+    sent = []
+    _connected_caldav(backend, monkeypatch,
+                      lambda event, login, password, **kw: sent.append((event, login, password)))
+    transcript = _action_transcript()
+    backend.controller.transcript = transcript
+    backend._on_transcript(transcript, Path("a.md"))
+
+    backend.addActionToCalendar(0)
+    tasks = [e for e in backend._calendar.events() if e.uid.startswith("govorilka-task-")]
+    assert len(tasks) == 1
+    assert tasks[0].calendar == "caldav:https://dav.example/cal/" and tasks[0].source == "caldav"
+    assert [event.uid for event, _, _ in sent] == [tasks[0].uid]
+    assert sent[0][1:] == ("user", "pass")
+
+
+def test_action_falls_back_to_local_when_caldav_send_fails(backend, monkeypatch):
+    # отправка новой встречи отказала: задача остаётся в локальном календаре, а не откатывается
+    # перечитыванием сервера (на сервере её нет — так она потерялась бы); человек видит причину
+    def refused(event, login, password, **kw):
+        raise ValueError("Календарь не отвечает: сеть недоступна")
+
+    _connected_caldav(backend, monkeypatch, refused)
+    transcript = _action_transcript()
+    backend.controller.transcript = transcript
+    backend._on_transcript(transcript, Path("a.md"))
+    toasts = []
+    backend.toast.connect(lambda text, kind: toasts.append((text, kind)))
+
+    backend.addActionToCalendar(0)
+    tasks = [e for e in backend._calendar.events() if e.uid.startswith("govorilka-task-")]
+    assert len(tasks) == 1
+    assert tasks[0].calendar == "local" and tasks[0].source == "local"
+    assert any("не ушла в подключённый календарь" in text and "осталась в календаре Говорилки" in text
+               for text, _ in toasts)
+
+
+def test_caldav_fetch_replaces_local_copy_with_same_uid(backend, monkeypatch):
+    # сервер прислал встречу с uid локальной задачи: остаётся одна (серверная) копия, не две
+    from govorilka import caldav as caldav_mod
+    from govorilka.eventcal import CalEvent
+    from govorilka.qt import backend as backend_module
+
+    backend._calendar.upsert(CalEvent(
+        uid="govorilka-task-x", title="Локальная копия", start="2026-12-21T10:00:00+03:00",
+        end="2026-12-21T11:00:00+03:00", source="local", calendar="local"))
+    fetched = CalEvent(
+        uid="govorilka-task-x", title="Серверная копия", start="2026-12-21T10:00:00+03:00",
+        end="2026-12-21T11:00:00+03:00", source="caldav", calendar="caldav:https://dav.example/cal/")
+    monkeypatch.setattr(caldav_mod, "discover",
+                        lambda url, user, pw: [caldav_mod.CalCollection(url="https://dav.example/cal/",
+                                                                        name="Главная")])
+    monkeypatch.setattr(caldav_mod, "fetch_events", lambda collection, user, pw: [fetched])
+    monkeypatch.setattr(backend_module.secrets_store, "get_secret", lambda key: "pass")
+
+    class SyncThread:
+        def __init__(self, target=None, name=None, daemon=None):
+            self._target = target
+
+        def start(self):
+            if self._target is not None:
+                self._target()
+
+    monkeypatch.setattr(backend_module.threading, "Thread", SyncThread)
+    entry = {"url": "https://dav.example", "user": "u", "collections": []}
+    backend._caldav = [entry]
+    backend._load_caldav(entry)
+
+    remaining = [e for e in backend._calendar.events() if e.uid == "govorilka-task-x"]
+    assert len(remaining) == 1
+    assert remaining[0].title == "Серверная копия"
+    assert remaining[0].calendar == "caldav:https://dav.example/cal/"
