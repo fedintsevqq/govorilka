@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import functools
+import hashlib
 import json
 import re
 import logging
@@ -16,7 +17,7 @@ import os
 import sys
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from dataclasses import asdict, fields, replace
 from pathlib import Path
 from urllib.parse import urlencode, urlparse
@@ -1105,6 +1106,50 @@ class Backend(QObject):
             self.summaryChanged.emit()
         else:
             self.toast.emit("Не получилось отметить: файл не сохранился", "error")
+
+    @Slot(int)
+    @safe_slot
+    def addActionToCalendar(self, index: int) -> None:  # noqa: N802
+        """Задача из итогов → встреча в своём календаре на срок из пункта (волна 2).
+
+        Повторное нажатие не плодит дублей: uid детерминирован (созвон + задача),
+        upsert по нему. Срок не разобрался («скоро») — честный отказ плашкой, а не событие куда попало.
+        """
+        if not self._transcript or not self._transcript.summary:
+            return
+        if isinstance(index, bool) or not isinstance(index, int):
+            return
+        items = self._actions_list()
+        if not 0 <= index < len(items):
+            return
+        item = items[index]
+        moment = actions.due_moment(item.due, date.today())
+        if moment is None:
+            due_text = item.due or "—"
+            self.toast.emit(f"Не понял срок «{due_text}»: добавьте встречу в календаре вручную", "error")
+            return
+        owner = item.owner.strip()
+        title = f"{owner}: {item.text}" if owner and owner.casefold() != "я" else item.text
+        digest = hashlib.sha256(
+            f"{self._transcript.started_at.isoformat()}|{item.owner}|{item.text}|{item.due}".encode("utf-8")
+        ).hexdigest()[:12]
+        event = CalEvent(
+            uid=f"govorilka-task-{digest}",
+            title=title.strip()[:200],
+            start=moment.isoformat(),
+            end=(moment + timedelta(hours=1)).isoformat(),
+            notes=(f"Задача из итогов созвона «{self._transcript.title}» "
+                   f"({self._transcript.started_at:%d.%m.%Y}). Срок: {item.due}")[:2000],
+            source="local",
+            calendar="local",
+        )
+        try:
+            self._calendar.upsert(event)
+        except OSError:
+            self.toast.emit("Не получилось добавить в календарь: проверьте место на диске и права на папку данных", "error")
+            return
+        self.calendarChanged.emit()
+        self.toast.emit(f"Задача в календаре: {moment:%d.%m.%Y в %H:%M} — {event.title}", "success")
 
     @Slot()
     @safe_slot

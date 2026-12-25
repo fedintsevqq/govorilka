@@ -52,6 +52,12 @@ Item {
                         font.strikeout: modelData.done
                         wrapMode: Text.WordWrap
                     }
+                    PillButton {
+                        visible: modelData.due !== "" && !modelData.done
+                        text: "В календарь"
+                        tip: "Добавить задачу в календарь на её срок"
+                        onClicked: backend.addActionToCalendar(index)
+                    }
                 }
             }
             Item { Layout.preferredHeight: 6 }

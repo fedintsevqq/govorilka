@@ -3271,3 +3271,35 @@ def test_dictation_clipboard_restore_waits_for_slow_targets(backend, qapp, monke
     assert pump(qapp, lambda: clipboard.text() == "старый текст", timeout=5.0)
     assert time.monotonic() - started >= 1.5
     clipboard.setText("")  # буфер не должен держать QMimeData до teardown процесса
+
+
+def test_add_action_to_calendar_creates_one_event_on_due_date(backend):
+    # волна 2: задача из итогов → встреча в своём календаре; повторное нажатие не плодит дублей
+    from datetime import date, timedelta
+
+    from govorilka.transcript import Transcript
+
+    transcript = Transcript(datetime(2026, 1, 1), "Планёрка")
+    transcript.summary = ("### Задачи\n"
+                          "- Иван — подготовить стенды — до пятницы\n"
+                          "- Я — выслать счёт — скоро\n")
+    backend.controller.transcript = transcript
+    backend._on_transcript(transcript, Path("a.md"))
+    toasts = []
+    backend.toast.connect(lambda text, kind: toasts.append((text, kind)))
+
+    backend.addActionToCalendar(0)
+    backend.addActionToCalendar(0)  # второй клик — та же встреча, не дубль
+    events = [e for e in backend._calendar.events() if e.uid.startswith("govorilka-task-")]
+    assert len(events) == 1
+    event = events[0]
+    assert "подготовить стенды" in event.title and "Иван" in event.title
+    assert event.source == "local" and event.calendar == "local"
+    today = date.today()
+    friday = today + timedelta(days=(4 - today.weekday()) % 7)
+    assert datetime.fromisoformat(event.start).date() == friday
+
+    backend.addActionToCalendar(1)  # «скоро» не разбирается: отказ плашкой, события нет
+    still = [e for e in backend._calendar.events() if e.uid.startswith("govorilka-task-")]
+    assert len(still) == 1
+    assert any(kind == "error" for _, kind in toasts)

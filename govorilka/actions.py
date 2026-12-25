@@ -9,7 +9,9 @@
 from __future__ import annotations
 
 import re
+from calendar import monthrange
 from dataclasses import dataclass, replace
+from datetime import date, datetime, timedelta
 
 # разделы итогов, в которых живут задачи (все шаблоны summary.py)
 TASK_HEADINGS = ("задачи", "договорённости", "следующие шаги", "планы")
@@ -188,6 +190,99 @@ def extract(summary: str) -> list[ActionItem]:
         if cleaned and cleaned not in ("[ ]", "[x]", "[X]"):  # «— —» и пустой чекбокс «- [ ]» — не задачи
             items.append(ActionItem(body, owner, due, done, number))
     return items
+
+
+_MONTHS_BY_NAME = {
+    "января": 1, "январь": 1, "февраля": 2, "февраль": 2, "марта": 3, "март": 3,
+    "апреля": 4, "апрель": 4, "мая": 5, "май": 5, "июня": 6, "июнь": 6,
+    "июля": 7, "июль": 7, "августа": 8, "август": 8, "сентября": 9, "сентябрь": 9,
+    "октября": 10, "октябрь": 10, "ноября": 11, "ноябрь": 11, "декабря": 12, "декабрь": 12,
+}
+_WEEKDAY_STEMS = (
+    ("понедельн", 0), ("вторник", 1), ("сред", 2), ("четверг", 3),
+    ("пятниц", 4), ("суббот", 5), ("воскресень", 6),
+)
+_DATE_NUM = re.compile(r"\b(\d{1,2})\.(\d{1,2})(?:\.(\d{2,4}))?\b")
+_DATE_WORD = re.compile(r"\b(\d{1,2})\s+([а-яё]+)(?:\s+(\d{4}))?")
+_CLOCK = re.compile(r"\b(\d{1,2}):(\d{2})\b")
+
+
+def _roll_year(day: date, today: date, explicit_year: bool) -> date:
+    """Год не назван, а дата уже прошла — срок на следующий год, а не в прошлое."""
+    if explicit_year or day >= today:
+        return day
+    try:
+        return day.replace(year=day.year + 1)
+    except ValueError:  # 29 февраля в невисокосном году
+        return day.replace(year=day.year + 1, day=28)
+
+
+def due_moment(due: str, today: date) -> datetime | None:
+    """Текстовый срок задачи («до пятницы», «к 3 марта», «20.05») — в конкретный момент.
+
+    Время без явного часа — 10:00 (встреча-напоминание в день срока); упомянутый час берётся как есть.
+    Неразборчивый срок — None: вызывающий честно говорит человеку, а не ставит событие «куда-нибудь».
+    """
+    if not isinstance(due, str) or not isinstance(today, date):
+        return None
+    text = due.strip().lower().replace("ё", "е")
+    if not text:
+        return None
+    hour, minute = 10, 0
+    clock = _CLOCK.search(text)
+    if clock and int(clock.group(1)) < 24 and int(clock.group(2)) < 60:
+        hour, minute = int(clock.group(1)), int(clock.group(2))
+    day: date | None = None
+    if "послезавтра" in text:
+        day = today + timedelta(days=2)
+    elif "завтра" in text:
+        day = today + timedelta(days=1)
+    elif "сегодня" in text:
+        day = today
+    else:
+        numeric = _DATE_NUM.search(text)
+        wordy = _DATE_WORD.search(text) if numeric is None else None
+        if numeric:
+            dnum, mnum, yraw = int(numeric.group(1)), int(numeric.group(2)), numeric.group(3)
+            year = int(yraw) if yraw else today.year
+            if yraw and len(yraw) == 2:
+                year += 2000
+            try:
+                day = _roll_year(date(year, mnum, dnum), today, yraw is not None)
+            except ValueError:
+                return None
+        elif wordy and wordy.group(2) in _MONTHS_BY_NAME:
+            yraw = wordy.group(3)
+            year = int(yraw) if yraw else today.year
+            try:
+                base = date(year, _MONTHS_BY_NAME[wordy.group(2)], int(wordy.group(1)))
+            except ValueError:
+                return None
+            if "конц" in text:  # «в конце мая» — последний день месяца, а не названное число
+                base = date(year, base.month, monthrange(year, base.month)[1])
+            day = _roll_year(base, today, yraw is not None)
+        elif "конц" in text or "начал" in text:
+            month_name = next((name for name in _MONTHS_BY_NAME if name in text), None)
+            if month_name:
+                month = _MONTHS_BY_NAME[month_name]
+                base = date(today.year, month, monthrange(today.year, month)[1] if "конц" in text else 1)
+                day = _roll_year(base, today, False)
+        if day is None:
+            for stem, weekday in _WEEKDAY_STEMS:
+                if any(token.startswith(stem) for token in re.findall(r"[а-яё]+", text)):
+                    delta = (weekday - today.weekday()) % 7
+                    if delta == 0 and "следующ" in text:
+                        delta = 7
+                    day = today + timedelta(days=delta)
+                    break
+        if day is None and "недел" in text:
+            to_monday = (7 - today.weekday()) % 7 or 7  # понедельник следующей недели
+            day = today + timedelta(days=to_monday if "следующ" in text else to_monday - 7)
+            if day < today:
+                day = today
+    if day is None:
+        return None
+    return datetime.combine(day, datetime.min.time()).replace(hour=hour, minute=minute).astimezone()
 
 
 def toggle(summary: str, index: int) -> str:

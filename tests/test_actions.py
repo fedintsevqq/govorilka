@@ -240,3 +240,47 @@ def test_extract_and_to_markdown_survive_garbage():
     assert actions.to_markdown("строка") == "### Задачи\n"
     assert actions.to_markdown([object()], 123) == "### Задачи\n"
     assert actions.to_markdown([actions.ActionItem("дело", "", "", False, 0)], None) == "### Задачи\n- [ ] дело\n"
+
+
+def test_due_moment_relative_days_and_weekdays():
+    from datetime import date
+
+    from govorilka.actions import due_moment
+
+    saturday = date(2026, 12, 19)
+    assert due_moment("завтра", saturday).date() == date(2026, 12, 20)
+    assert due_moment("послезавтра", saturday).date() == date(2026, 12, 21)
+    assert due_moment("сегодня", saturday).date() == saturday
+    assert due_moment("до пятницы", saturday).date() == date(2026, 12, 25)
+    assert due_moment("в субботу", saturday).date() == saturday  # день назван — сегодня и срок
+    assert due_moment("к среде", saturday).date() == date(2026, 12, 23)
+    assert due_moment("до пятницы", saturday).hour == 10  # час не назван — встреча-напоминание утром
+
+
+def test_due_moment_explicit_dates_times_and_weeks():
+    from datetime import date
+
+    from govorilka.actions import due_moment
+
+    saturday = date(2026, 12, 19)
+    assert due_moment("25 декабря", saturday).date() == date(2026, 12, 25)
+    assert due_moment("к 3 марта", saturday).date() == date(2027, 3, 3)  # прошло — следующий год
+    assert due_moment("20.05.2027", saturday).date() == date(2027, 5, 20)
+    assert due_moment("20.05", saturday).date() == date(2027, 5, 20)
+    friday = due_moment("к пятнице 17:30", saturday)
+    assert (friday.date(), friday.hour, friday.minute) == (date(2026, 12, 25), 17, 30)
+    assert due_moment("на следующей неделе", saturday).date() == date(2026, 12, 21)
+    assert due_moment("в конце мая", saturday).date() == date(2027, 5, 31)
+
+
+def test_due_moment_unparseable_is_none():
+    from datetime import date
+
+    from govorilka.actions import due_moment
+
+    saturday = date(2026, 12, 19)
+    assert due_moment("скоро", saturday) is None
+    assert due_moment("", saturday) is None
+    assert due_moment("когда-нибудь", saturday) is None
+    assert due_moment(None, saturday) is None
+    assert due_moment("31.02", saturday) is None  # несуществующая дата — не событие, а отказ
