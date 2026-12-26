@@ -150,8 +150,9 @@ def _restore_case(token: str, term: str) -> str:
 def correct(text: str, terms: Iterable[str] | str | None) -> str:
     """Заменить токены текста ближайшими терминами проекта по фонетическому ключу.
 
-    Один проход re.sub по исходному тексту: замена не сканируется повторно (нет рекурсии
+    Один проход по токенам исходного текста: замена не сканируется повторно (нет рекурсии
     и каскадов), внутри слова правка не жирует (только целые токены), адреса/почты пропускаются.
+    Многословные термины («Р7 Офис») ищутся по последовательности токенов через пробелы.
     """
     if not isinstance(text, str):
         return text  # мусор на входе — как есть, не падаем
@@ -165,15 +166,26 @@ def correct(text: str, terms: Iterable[str] | str | None) -> str:
     if not entries:
         return text
 
-    def replace(match: re.Match[str]) -> str:
-        token = match.group()
-        start, end = match.start(), match.end()
+    exact_terms = {term for _key_text, term in entries}
+    # многословные термины («Р7 Офис»): распознавание диктует их двумя токенами через пробел —
+    # одиночный проход их никогда не видит, поэтому фразовый поиск идёт по последовательности токенов
+    phrases: dict[int, list[tuple[str, str]]] = {}
+    for key, term in entries:
+        count = len(term.split())
+        if count > 1:
+            phrases.setdefault(count, []).append((key, term))
+    max_words = max(phrases, default=0)
+
+    def guarded(match: re.Match[str]) -> bool:
         # внутри адреса или почты («govorilka.ru», «ютрек@mail.com») — не наш текст
-        if start > 0 and text[start - 1] in "/@._":
+        return ((match.start() > 0 and text[match.start() - 1] in "/@._")
+                or (match.end() < len(text) and text[match.end()] in "/@._"))
+
+    def single(match: re.Match[str]) -> str:
+        token = match.group()
+        if guarded(match):
             return token
-        if end < len(text) and text[end] in "/@._":
-            return token
-        if any(token == term for _term_key, term in entries):
+        if token in exact_terms:
             return token  # уже правильно написано — не трогаем
         has_separators = any(char in token for char in "/.+")
         # термин со спецсимволами («C++») матчится только с токеном со спецсимволами:
@@ -184,4 +196,42 @@ def correct(text: str, terms: Iterable[str] | str | None) -> str:
         term = _best_match(_key(token), usable, strict=has_separators)
         return _restore_case(token, term) if term is not None else token
 
-    return _TOKEN.sub(replace, text)
+    def phrase_at(tokens: list[re.Match[str]], position: int) -> tuple[int, str] | None:
+        """Многословный термин с позиции position: все зазоры — только пробелы, ключ — точный."""
+        first = tokens[position]
+        if guarded(first) or first.group() in exact_terms:
+            return None
+        for count in range(min(max_words, len(tokens) - position), 1, -1):
+            group = tokens[position:position + count]
+            if guarded(group[-1]):
+                continue
+            gaps = [text[group[i].end():group[i + 1].start()] for i in range(count - 1)]
+            if any(not gap or gap.strip() for gap in gaps):
+                continue  # пунктуация между словами («р7, офис») — не фраза
+            concat = "".join(_key(match.group()) for match in group)
+            for key, term in phrases.get(count, ()):
+                if key == concat:
+                    return count, term
+        return None
+
+    tokens = list(_TOKEN.finditer(text))
+    if not tokens:
+        return text
+    out: list[str] = []
+    cursor = 0
+    position = 0
+    while position < len(tokens):
+        token = tokens[position]
+        out.append(text[cursor:token.start()])
+        matched = phrase_at(tokens, position) if max_words >= 2 else None
+        if matched is not None:
+            count, term = matched
+            out.append(_restore_case(token.group(), term))
+            cursor = tokens[position + count - 1].end()
+            position += count
+        else:
+            out.append(single(token))
+            cursor = token.end()
+            position += 1
+    out.append(text[cursor:])
+    return "".join(out)

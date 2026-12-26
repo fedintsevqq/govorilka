@@ -157,3 +157,39 @@ def test_whisper_segments_redact_secrets():
     segments = tool.plan_segments(rows)
     assert "anna@corp.ru" not in segments[0]["text"]
     assert "916" not in segments[0]["text"]
+
+
+# ---------- второй проход: многословные термины глоссария ----------
+
+def test_glossary_multiword_term_matches_spoken_tokens():
+    assert project_glossary.correct("сервер р7 офис отвечает", ["Р7 Офис"]) == "сервер Р7 Офис отвечает"
+    assert project_glossary.correct("компания сбер банк репорт", ["Сбер Банк"]) == "компания Сбер Банк репорт"
+
+
+def test_glossary_multiword_term_wins_over_single_and_needs_space_gap():
+    terms = ["Р7", "Р7 Офис"]
+    assert project_glossary.correct("р7 офис отвечает", terms) == "Р7 Офис отвечает"
+    # запятая между словами — не фраза: остаются одиночные токены как были
+    assert project_glossary.correct("р7, офис отвечает", ["Р7-Офис"]) == "р7, офис отвечает"
+
+
+# ---------- второй проход: пустой датасет в обучении — понятный стоп до импорта torch ----------
+
+def test_train_summary_empty_dataset_stops_early(tmp_path):
+    import pytest
+
+    tool = load_tool("train_summary_lora")
+    empty = tmp_path / "empty.jsonl"
+    empty.write_text("", encoding="utf-8")
+    with pytest.raises(SystemExit, match="пуст"):
+        tool.main(["--data", str(empty)])
+
+
+def test_train_whisper_empty_manifest_stops_early(tmp_path):
+    import pytest
+
+    tool = load_tool("train_whisper_lora")
+    empty = tmp_path / "empty.jsonl"
+    empty.write_text("\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="пуст"):
+        tool.main(["--data", str(empty)])

@@ -71,12 +71,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--rank", type=int, default=16)
     args = parser.parse_args(argv)
 
-    import torch  # тяжёлые импорты — только после парсинга аргументов
+    rows = load_dataset(Path(args.data))  # датасет проверяем до тяжёлых импортов: пустой — понятный стоп, а не крах в Trainer
+    if not rows:
+        raise SystemExit(f"Датасет пуст или не читается: {args.data} (соберите его tools/export_summary_dataset.py)")
+
+    import torch  # тяжёлые импорты — только после парсинга аргументов и проверки датасета
     from peft import LoraConfig, get_peft_model
     from transformers import AutoModelForCausalLM, AutoTokenizer, Trainer, TrainingArguments
 
     device = "cuda" if torch.cuda.is_available() else "cpu"  # на ROCm torch видит карту как cuda
-    rows = load_dataset(Path(args.data))
     print(f"Примеров: {len(rows)}; устройство: {device}")
 
     tokenizer = AutoTokenizer.from_pretrained(args.base)

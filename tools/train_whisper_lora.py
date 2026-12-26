@@ -39,12 +39,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--rank", type=int, default=16)
     args = parser.parse_args(argv)
 
+    rows = load_manifest(Path(args.data))  # проверяем до тяжёлых импортов: пустой manifest — понятный стоп, а не крах в Trainer
+    if not rows:
+        raise SystemExit(f"Manifest пуст или не читается: {args.data} (соберите его tools/prepare_whisper_dataset.py)")
+
     import torch
     from datasets import Dataset
     from peft import LoraConfig, get_peft_model
     from transformers import Trainer, TrainingArguments, WhisperForConditionalGeneration, WhisperProcessor
 
-    rows = load_manifest(Path(args.data))
     print(f"Сегментов в обучении: {len(rows)}")
 
     processor = WhisperProcessor.from_pretrained(args.base)
