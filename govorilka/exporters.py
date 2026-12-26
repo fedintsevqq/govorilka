@@ -86,6 +86,7 @@ def tasks_to_ics(items: object, *, title: str = "", context: str = "", uid_seed:
         "VERSION:2.0",
         "PRODID:-//Govorilka//Tasks//RU",
     ]
+    seen_uids: dict[str, int] = {}  # одинаковые пункты чек-листа: UID обязан быть уникальным у каждого VTODO
     for item in items if isinstance(items, (list, tuple)) else []:
         if not isinstance(item, actions.ActionItem):
             continue  # пункт мусором в календарь не попадёт
@@ -98,9 +99,12 @@ def tasks_to_ics(items: object, *, title: str = "", context: str = "", uid_seed:
         notes = context.strip() if isinstance(context, str) else ""
         if due_text:
             notes = f"{notes}\nСрок: {due_text}" if notes else f"Срок: {due_text}"
+        base_uid = _uid(item, seed)
+        seen_uids[base_uid] = seen_uids.get(base_uid, 0) + 1
+        uid = base_uid if seen_uids[base_uid] == 1 else f"{base_uid}-{seen_uids[base_uid]}"
         lines += [
             "BEGIN:VTODO",
-            f"UID:{_uid(item, seed)}",
+            f"UID:{uid}",
             f"DTSTAMP:{stamp}",
             f"DUE:{_stamp(_due_moment(item, today))}",
             f"STATUS:{'COMPLETED' if item.done else 'NEEDS-ACTION'}",
@@ -230,7 +234,16 @@ def subtitle_blocks(utterances: object) -> list[tuple[float, float, str]]:
                 piece_end = min(max(piece_end, cursor), end)
             blocks.append((cursor, piece_end, prefix + piece))
             cursor = piece_end
-    return blocks
+    # конец блока не позже начала следующего: перекрывающиеся реплики (эхо, оценка конца)
+    # иначе дают перекрывающиеся cues, которые плееры склеивают или теряют
+    clamped: list[tuple[float, float, str]] = []
+    for index, (start, block_end, text) in enumerate(blocks):
+        new_end = block_end
+        if index + 1 < len(blocks):
+            following = blocks[index + 1][0]
+            new_end = min(block_end, following) if following >= start else start
+        clamped.append((start, max(new_end, start), text))
+    return clamped
 
 
 def to_srt(utterances: object) -> str:

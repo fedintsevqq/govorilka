@@ -329,7 +329,8 @@ def test_session_intercepts_mic_command_before_transcript():
     session._handle_text(TextEvent(SOURCE_MIC, "Я", "final", "Вокс, отметка", 10.0, 12.0))
     assert seen and seen[0][0].action == "mark"
     assert session.transcript.utterances == []  # служебная фраза в транскрипт не попала
-    assert events == []  # и в ленту/подсказки не ушла
+    # в ленту репликой не ушла: единственный сигнал наружу — discard, сбрасывающий partial-превью
+    assert len(events) == 1 and events[0].kind == "discard" and events[0].text == ""
 
     # собеседник не перехватывается: слушаем только свой микрофон
     seen.clear()

@@ -20,7 +20,7 @@ import re
 from collections.abc import Iterable
 
 MAX_TERMS = 200
-_TOKEN = re.compile(r"[0-9A-Za-zА-Яа-яЁё]+(?:-[0-9A-Za-zА-Яа-яЁё]+)*")
+_TOKEN = re.compile(r"[0-9A-Za-zА-Яа-яЁё]+(?:[-./+][0-9A-Za-zА-Яа-яЁё]+)*\+*")
 _SEPARATORS = re.compile(r"[,;\n]+")
 
 # Фонетическая транслитерация латиницы в русское звучание: сначала диграфы/триграф.
@@ -114,11 +114,15 @@ def _threshold(key_length: int) -> int:
     return 2
 
 
-def _best_match(token_key: str, entries: list[tuple[str, str]]) -> str | None:
-    """Ближайший термин по фонетическому ключу; None — ничего достаточно близкого."""
+def _best_match(token_key: str, entries: list[tuple[str, str]], *, strict: bool = False) -> str | None:
+    """Ближайший термин по фонетическому ключу; None — ничего достаточно близкого.
+
+    strict — токен со спецсимволами («CI/CD», «Node.js»): только точное совпадение ключа,
+    иначе домен или путь могли бы «исправиться» в чужой термин по сходству.
+    """
     if not token_key:
         return None
-    allowed = _threshold(len(token_key))
+    allowed = 0 if strict else _threshold(len(token_key))
     best: str | None = None
     best_distance = allowed + 1
     for term_key, term in entries:
@@ -171,7 +175,13 @@ def correct(text: str, terms: Iterable[str] | str | None) -> str:
             return token
         if any(token == term for _term_key, term in entries):
             return token  # уже правильно написано — не трогаем
-        term = _best_match(_key(token), entries)
+        has_separators = any(char in token for char in "/.+")
+        # термин со спецсимволами («C++») матчится только с токеном со спецсимволами:
+        # иначе предлог «к» превратился бы в «C++» по совпадению однобуквенного ключа
+        usable = entries if has_separators else [
+            entry for entry in entries if not any(char in entry[1] for char in "/.+")
+        ]
+        term = _best_match(_key(token), usable, strict=has_separators)
         return _restore_case(token, term) if term is not None else token
 
     return _TOKEN.sub(replace, text)

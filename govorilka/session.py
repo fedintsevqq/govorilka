@@ -434,6 +434,8 @@ class Session:
                     voice_handler(command, event)
                 except Exception:  # noqa: BLE001 — команда не должна ронять запись разговора
                     log.exception("Голосовая команда «Вокс» не исполнилась")
+                # partial-превью команды в UI иначе остаётся висеть live-текстом до следующей фразы
+                self._on_text(replace(event, kind="discard", text=""))
                 return
         utterance = Utterance(event.speaker, event.start, event.text, event.end, event.source, event.speaker,
                               marks=event.marks)

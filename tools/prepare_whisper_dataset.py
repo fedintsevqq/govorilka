@@ -21,6 +21,22 @@ from pathlib import Path
 
 _STAMP = re.compile(r"^[*_]*\[(\d+):(\d{2})(?::(\d{2}))?\]")
 
+# почты, телефоны и токены-секреты в обучающие транскрипты не пишем (тот же набор, что в export_summary_dataset)
+_EMAIL = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+_PHONE = re.compile(r"(?<!\d)(?:\+7|8)?\s*\(?\d{3}\)?[\s\-]?\d{3}[\s\-]?\d{2}[\s\-]?\d{2}(?!\d)")
+_SECRET = re.compile(
+    r"\bsk-[A-Za-z0-9_\-]{16,}\b|\bgh[pousr]_[A-Za-z0-9_]{20,}\b|\bgithub_pat_\S{20,}"
+    r"|\bAKIA[0-9A-Z]{16}\b|\bxox[baprs]-[A-Za-z0-9\-]{10,}\b"
+    r"|\beyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\b|\b[0-9a-fA-F]{32,}\b"
+)
+
+
+def redact(text: str) -> str:
+    """Почты, телефоны и похожие на секреты токены — заглушками; имена и суммы не трогаем."""
+    text = _SECRET.sub("[secret]", text)
+    text = _EMAIL.sub("[email]", text)
+    return _PHONE.sub("[phone]", text)
+
 
 def _seconds(g1: str, g2: str, g3: str | None) -> float:
     if g3 is not None:  # h:mm:ss
@@ -74,7 +90,7 @@ def plan_segments(rows: list[tuple[float, str, str, bool]]) -> list[dict]:
             end = following[0]
         start = rows[index][0]
         if end > start:
-            segments.append({"start": start, "end": end, "speaker": rows[index][1], "text": rows[index][2]})
+            segments.append({"start": start, "end": end, "speaker": rows[index][1], "text": redact(rows[index][2])})
     return segments
 
 
@@ -85,7 +101,11 @@ def cut_segments(audio: Path, segments: list[dict], out_dir: Path) -> list[dict]
     if ffmpeg is None:
         raise SystemExit("ffmpeg не найден в PATH (на Windows он идёт с Говорилкой; в WSL поставьте: sudo apt install ffmpeg)")
     manifest: list[dict] = []
-    for i, segment in enumerate(segments):
+    existing = [int(match.group(1)) for path in out_dir.glob("seg-*.wav")
+                if (match := re.fullmatch(r"seg-(\d+)\.wav", path.name))]
+    start_index = (max(existing) + 1) if existing else 0  # вторая партия не перезаписывает сегменты первой
+    for offset, segment in enumerate(segments):
+        i = start_index + offset
         target = out_dir / f"seg-{i:05d}.wav"
         duration = segment["end"] - segment["start"]
         subprocess.run(

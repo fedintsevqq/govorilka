@@ -13,7 +13,8 @@
 ```bash
 sudo apt update && sudo apt install -y python3-venv ffmpeg git
 python3 -m venv ~/ft-venv && source ~/ft-venv/bin/activate
-pip install torch --index-url https://download.pytorch.org/whl/rocm6.2   # версия под ваш ROCm
+hipconfig --version   # запомните вашу версию ROCm (например, 7.2.1)
+pip install torch --index-url https://download.pytorch.org/whl/rocm6.4   # индекс = МАКС. версия ROCm, которую поддерживает колесо (для ROCm 7.x — rocm7.0/rocm7.1, если есть); smoke-тест ниже — обязателен
 pip install transformers peft datasets accelerate soundfile
 python -c "import torch; print(torch.cuda.is_available(), torch.cuda.get_device_name(0))"
 ```

@@ -14,12 +14,31 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from govorilka import summary  # noqa: E402
+
+# почты, телефоны и похожие на секреты токены в обучающий датасет не попадают:
+# jsonl может уехать в логи/шару, а на обучение «anna@corp.ru» и ключи только вредят
+_EMAIL = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+_PHONE = re.compile(r"(?<!\d)(?:\+7|8)?\s*\(?\d{3}\)?[\s\-]?\d{3}[\s\-]?\d{2}[\s\-]?\d{2}(?!\d)")
+_SECRET = re.compile(
+    r"\bsk-[A-Za-z0-9_\-]{16,}\b|\bgh[pousr]_[A-Za-z0-9_]{20,}\b|\bgithub_pat_\S{20,}"
+    r"|\bAKIA[0-9A-Z]{16}\b|\bxox[baprs]-[A-Za-z0-9\-]{10,}\b"
+    r"|\beyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\b|\b[0-9a-fA-F]{32,}\b"
+)
+
+
+def redact(text: str) -> str:
+    """Вырезать из текста почты, телефоны и токены, похожие на секреты (имена и числа-суммы не трогаем)."""
+    text = _SECRET.sub("[secret]", text)
+    text = _EMAIL.sub("[email]", text)
+    return _PHONE.sub("[phone]", text)
+
 
 _TEMPLATE_HINTS = (
     ("standup", ("### Сделано", "### Блокеры")),
@@ -73,6 +92,7 @@ def records_from_file(path: Path) -> list[dict]:
     summary_text, talk = split_sections(text)
     if not summary_text or len(talk) < 20:
         return []  # без итогов учить не на чем; совсем крошечный разговор — шум, а не пример
+    summary_text, talk = redact(summary_text), redact(talk)
     template = detect_template(summary_text)
     fmt = summary.template_format(template)
     return [{
