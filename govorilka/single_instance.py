@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import socket
 import sys
 import tempfile
@@ -83,6 +84,30 @@ class InstanceLock:
                 pass
 
 
+def _fallback_folder() -> Path:
+    """Временная папка замка: ОДНА И ТА ЖЕ у всех запусков этого пользователя.
+
+    Случайная папка (mkdtemp) на каждый запуск ломала бы взаимное исключение: вторая копия
+    искала бы замок в своей папке, не находила — и обе Говорилки стартовали разом."""
+    suffix = ""
+    getuid = getattr(os, "getuid", None)
+    if callable(getuid):
+        suffix = str(getuid())
+    else:  # Windows: uid нет — в суффиксе достаточно имени пользователя
+        import getpass
+
+        try:
+            suffix = (getpass.getuser() or "").replace("\\", "_").replace("/", "_")
+        except Exception:  # noqa: BLE001 — имя не узнали: папка общая, замок всё равно лучше случайной
+            suffix = ""
+    folder = Path(tempfile.gettempdir()) / (f"govorilka-instance-{suffix}" if suffix else "govorilka-instance")
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return Path(tempfile.gettempdir())  # папку создать нельзя: замок — прямо в корне временной
+    return folder
+
+
 def acquire(
     on_show: Callable[[], None], folder: Path | None = None, notify_existing: bool = True
 ) -> InstanceLock | None:
@@ -102,8 +127,14 @@ def acquire(
         # папка данных оказалась файлом или недоступна: запуск не должен падать сырым FileExistsError —
         # замок переезжает во временную папку, вторая копия там же его и найдёт
         log.warning("Не получилось открыть папку данных %s: беру временную для замка от второй копии", folder)
-        folder = Path(tempfile.mkdtemp(prefix="govorilka-"))
-        handle = open(folder / LOCK_NAME, "a+b")  # noqa: SIM115
+        folder = _fallback_folder()
+        try:
+            handle = open(folder / LOCK_NAME, "a+b")  # noqa: SIM115
+        except OSError:
+            # и там замок открыть нельзя: анонимный файл — запуск не падает сырым OSError,
+            # вторая копия такой замок не увидит, но это лучше падения при старте
+            log.warning("Не получилось открыть замок и во временной папке %s: беру анонимный файл", folder)
+            handle = tempfile.TemporaryFile()  # noqa: SIM115
     if not _lock_with_retry(handle):
         handle.close()
         if notify_existing:

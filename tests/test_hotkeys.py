@@ -299,6 +299,25 @@ def test_background_second_instance_does_not_raise_the_window(tmp_path):
     first.close()
 
 
+def test_second_instance_blocked_even_when_data_folder_is_a_file(tmp_path, monkeypatch):
+    # папка данных оказалась файлом: замок переезжает во временную папку — но в одну и ту же
+    # для обоих запусков, иначе две копии стартуют разом и дерутся за горячую клавишу и микрофон
+    bad = tmp_path / "это не папка"
+    bad.write_text("файл вместо папки", encoding="utf-8")
+    temp_root = tmp_path / "temp"
+    temp_root.mkdir()
+    monkeypatch.setattr(single_instance.tempfile, "gettempdir", lambda: str(temp_root))
+    first = single_instance.acquire(lambda: None, folder=bad)
+    assert first is not None
+    second = single_instance.acquire(lambda: None, folder=bad)
+    try:
+        assert second is None
+    finally:
+        if second is not None:
+            second.close()
+        first.close()
+
+
 def test_foreign_program_on_the_old_port_does_not_block_startup(tmp_path):
     with socket.socket() as squatter:  # кто-то занял порт, который раньше был фиксированным
         squatter.bind(("127.0.0.1", 47653)) if _port_free(47653) else None
