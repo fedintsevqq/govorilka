@@ -1038,6 +1038,35 @@ Window {
                         onRemove: backend.deleteLlm(modelData.key)
                     }
                 }
+                Label { text: "Своя модель итогов (.gguf)" }
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: 42
+                    radius: 14
+                    color: Theme.core
+                    border.color: customLlmField.activeFocus ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.6) : Theme.shellLine
+                    TextField {
+                        id: customLlmField
+                        anchors.fill: parent
+                        leftPadding: 14
+                        color: Theme.text
+                        placeholderText: "Путь к файлу .gguf, например C:\\Models\\qwen3-ft-Q4_K_M.gguf"
+                        placeholderTextColor: Theme.textTertiary
+                        font.pixelSize: 13
+                        selectByMouse: true
+                        background: Item {}
+                        text: win.draft.summary_model_path || ""
+                        onEditingFinished: win.setValue("summary_model_path", text.trim())
+                    }
+                }
+                Text {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: "Свою модель можно дообучить на своём архиве созвонов (tools/FINETUNE.md). Если путь указан, итоги считает она — важнее выбора карточкой выше; пустое поле — обычная модель из каталога."
+                    font.pixelSize: 12
+                    lineHeight: 1.2
+                    color: Theme.textTertiary
+                }
                 StorageRow { kind: "llm" }
             }
 

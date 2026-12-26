@@ -285,6 +285,31 @@ def is_downloaded(model: LlmModel) -> bool:
     return path.is_file() and path.stat().st_size == model.size
 
 
+def custom_model(raw: str | Path | None) -> LlmModel | None:
+    """Своя GGUF-модель итогов по пути человека (например, дообученная локально, tools/FINETUNE.md).
+
+    Путь мусором, не .gguf или файла нет — None: вызывающий честно уходит на каталог,
+    а не роняет итоги. Размер берётся фактический, поэтому is_downloaded сразу True —
+    качать такую модель нечего и не откуда.
+    """
+    if not isinstance(raw, (str, Path)) or not str(raw).strip():
+        return None
+    try:
+        path = Path(raw).expanduser()
+        if path.suffix.casefold() != ".gguf" or not path.is_file():
+            return None
+        size = path.stat().st_size
+    except OSError:
+        return None
+    if size <= 0:
+        return None
+    absolute = str(path.absolute())
+    return LlmModel(
+        "custom", f"Своя модель: {path.name}", "Модель по своему пути (настройки «Своя модель итогов»)",
+        "", absolute, size, "", 4, 8, "custom",
+    )
+
+
 _LOCKS: dict[Path, threading.Lock] = {}
 _LOCKS_GUARD = threading.Lock()
 

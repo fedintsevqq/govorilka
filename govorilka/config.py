@@ -165,6 +165,7 @@ class Settings:
     assistant_voice: bool = False  # озвучивать ответы подсказок голосом (Piper, см. govorilka/tts.py)
     assistant_voice_id: str = "dmitri"  # голос: dmitri (мужской) или irina (женский)
     summary_model: str = ""  # локальная модель итогов: пусто — по памяти компьютера (см. govorilka/summary.py)
+    summary_model_path: str = ""  # своя GGUF-модель итогов файлом (например, дообученная на своём архиве): важнее выбора выше; пусто — каталог
     summary_template: str = ""  # шаблон итогов: "", standup, one_on_one, client (см. govorilka/summary.py)
     summary_length: str = "standard"  # длина итогов: short / standard / detailed (волна 3, Q6)
     summary_cloud: bool = False  # считать итоги нейросетью по ключу API: быстрее и точнее, но разговор уходит провайдеру

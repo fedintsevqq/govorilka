@@ -1155,7 +1155,10 @@ class Controller:
     # ---------- итоги на локальной модели ----------
 
     def summary_model(self) -> summary.LlmModel:
-        """Модель итогов: выбранная в настройках или по умолчанию — подходящая памяти этого компьютера."""
+        """Модель итогов: своя GGUF по пути из настроек, иначе выбранная или по умолчанию под память."""
+        custom = summary.custom_model(getattr(self.settings, "summary_model_path", ""))
+        if custom is not None:  # своя модель (например, дообученная) важнее каталога — человек так сказал явно
+            return custom
         return summary.CATALOG_BY_KEY.get(self.settings.summary_model) or summary.CATALOG_BY_KEY[summary.default_llm()]
 
     def make_summary(self, on_status: Callable[[str], None], cancelled: Callable[[], bool] = lambda: False) -> str:
