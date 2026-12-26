@@ -20,6 +20,7 @@ Popup {
     anchors.centerIn: parent
     width: 440
     modal: true
+    closePolicy: Popup.CloseOnEscape   // клик мимо окна не должен терять только что введённое
     focus: true
     padding: 0
     Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, Theme.dark ? 0.5 : 0.22) }
@@ -32,9 +33,15 @@ Popup {
     exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Theme.fast } }
     onOpened: { field.forceActiveFocus(); field.selectAll() }
 
+    // Esc при фокусе в поле: без этого лист не закрывался — Popup клавишу не видит
+    Shortcut {
+        sequences: ["Escape"]
+        enabled: sheet.opened
+        onActivated: sheet.close()
+    }
+
     function commit() {
-        if (row >= 0) backend.editMark(row, field.text)
-        close()
+        if (row >= 0 && backend.editMark(row, field.text)) close()
     }
 
     background: Bezel {}
@@ -95,7 +102,7 @@ Popup {
             Layout.rightMargin: 20
             Layout.topMargin: 4
             spacing: 8
-            PillButton { text: "Убрать отметку"; tip: "Удалить эту отметку из текста и из файла"; onClicked: { backend.deleteMark(sheet.row); sheet.close() } }
+            PillButton { text: "Убрать отметку"; tip: "Удалить эту отметку из текста и из файла"; onClicked: { if (backend.deleteMark(sheet.row)) sheet.close() } }
             Item { Layout.fillWidth: true }
             PillButton { text: "Отмена"; tip: "Закрыть, ничего не меняется"; onClicked: sheet.close() }
             PillButton { variant: "primary"; text: "Сохранить"; tip: "Сохранить подпись (Enter)"; iconName: "check"; onClicked: sheet.commit() }

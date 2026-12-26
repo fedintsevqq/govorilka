@@ -328,11 +328,42 @@ def test_empty_sections_and_thinking_are_removed_from_the_answer():
     assert "Нет" in summary.clean_answer("### Решения\nНет, так не пойдёт: нужно позже.")  # настоящий текст не трогаем
 
 
+def test_no_data_sections_are_removed_but_real_sentences_stay():
+    # «Нет данных.» — тот же пустой раздел, что «Нет»: раньше он оставался в итогах как смысловая секция
+    raw = "## Итоги\nНет данных.\n\n## Задачи\nСделать отчёт."
+    assert summary.clean_answer(raw) == "## Задачи\nСделать отчёт."
+    assert summary.clean_answer("## Итоги\nДанных нет.\n\n## Задачи\nСделать отчёт.") == "## Задачи\nСделать отчёт."
+    assert "В базе нет данных." in summary.clean_answer("## Итоги\nВ базе нет данных.\n\n## Задачи\nСделать отчёт.")
+    assert "по этому вопросу" in summary.clean_answer("## Итоги\nНет данных по этому вопросу.\n\n## Задачи\nСделать отчёт.")
+
+
 def test_model_text_is_shown_without_images_links_and_html():
     shown = summary.safe_markdown("См. ![x](https://evil/a.png?d=1) и [сайт](https://evil.com) <img src=x> "
                                   "https://evil.com/p **жирно**, 3 < 5 > 2")
     assert "evil/a.png" not in shown and "](" not in shown and "<img" not in shown and "https://" not in shown
     assert "**жирно**" in shown and "сайт" in shown and "3 < 5 > 2" in shown
+
+
+def test_safe_markdown_unwraps_reference_links():
+    # ссылочная ссылка: текст оставляем, определение с адресом в окно не показываем
+    shown = summary.safe_markdown("См. [план][1] и [пропавшая][9]\n\n[1]: https://example.com/plan")
+    assert "план" in shown and "example.com" not in shown and "[1]:" not in shown
+    assert "[пропавшая][9]" in shown  # определения нет — обычный текст, не трогаем
+
+
+def test_safe_markdown_drops_multiline_tags_comments_and_scripts():
+    # тег, развёрнутый на несколько строк, и HTML-комментарий раньше проходили в окно как есть
+    shown = summary.safe_markdown(
+        "Ввод <!-- служебное --> <img\nsrc=x onerror=alert(1)> <script>\nalert(2)\n</script> [текст](https://example.com/a(1)) хвост"
+    )
+    assert "onerror" not in shown and "<!--" not in shown and "alert" not in shown
+    assert "текст хвост" in shown  # адрес со скобкой внутри не оставлял хвостовую «)»
+
+
+def test_split_transcript_with_nonpositive_limit_does_not_hang():
+    # limit=0 раньше зацикливал _split_long_line навсегда: кусок пустой, строка та же
+    assert summary.split_transcript("ab cd", limit=0) == ["a", "b", "c", "d"]
+    assert summary.split_transcript("ab cd", limit=-3) == ["a", "b", "c", "d"]
 
 
 def test_garbage_from_the_model_is_recognised():
@@ -341,6 +372,28 @@ def test_garbage_from_the_model_is_recognised():
     garbage = "limp一经$）\r\n cruzأوضاعstants dictHSChooserVi之力 <![/hooks）"
     assert not summary.looks_like_text(garbage)
     assert not summary.looks_like_text("   ")
+
+
+def test_safe_markdown_looks_like_text_and_split_survive_garbage():
+    # текст/лимит мусором: пусто/«не текст», а не TypeError из re и сравнения
+    assert summary.safe_markdown(123) == ""
+    assert summary.safe_markdown(None) == ""
+    assert not summary.looks_like_text(123)
+    assert not summary.looks_like_text(None)
+    assert not summary.looks_like_text(b"bytes")
+    assert summary._split_long_line(123, 5) == []
+    assert summary._split_long_line("a b c", "x") == ["a", "b", "c"]  # лимит мусором — по одному слову
+
+
+def test_download_resumable_and_ensure_model_survive_garbage():
+    # файл мусором / модель мусором / модель без адресов: русский SummaryError, а не TypeError/IndexError
+    with pytest.raises(summary.SummaryError, match="файл"):
+        summary.download_resumable("https://github.com/x/f", 123, 0, "модель", ("github.com",), lambda s: None)
+    with pytest.raises(summary.SummaryError, match="модель"):
+        summary.ensure_model(123, lambda s: None)
+    no_urls = summary.LlmModel("k", "T", "b", "", "", 0, "", 1, 1, "MIT")
+    with pytest.raises(summary.SummaryError, match="адресов"):
+        summary.ensure_model(no_urls, lambda s: None)
 
 
 def test_server_with_broken_gpu_math_is_restarted_on_the_processor(monkeypatch, tmp_path):
@@ -576,6 +629,56 @@ def test_wait_ready_says_port_is_busy_not_engine_is_broken(tmp_path):
         server.wait_ready(timeout=1)
 
 
+def _chat_server(monkeypatch, payload, error=None):
+    """LlamaServer без процесса: chat() ходит в подменённый opener."""
+    import io
+    import json as _json
+
+    class _Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    class _Opener:
+        def open(self, request, timeout=None):  # noqa: ARG002
+            if error is not None:
+                raise error
+            return _Resp(_json.dumps(payload).encode("utf-8"))
+
+    server = summary.LlamaServer.__new__(summary.LlamaServer)
+    server._url = "http://127.0.0.1:9999"
+    server.api_key = "key"
+    monkeypatch.setattr(summary.net, "local_opener", lambda: _Opener())
+    return server
+
+
+def test_chat_malformed_answer_is_a_summary_error_not_a_crash(monkeypatch):
+    # движок ответил JSON не той формы: раньше из chat() вылетал TypeError мимо SummaryError
+    for payload in ({"choices": "строка"}, {"choices": [{"message": {"content": None}}]},
+                    [1, 2], {"error": "boom"}):
+        server = _chat_server(monkeypatch, payload)
+        with pytest.raises(summary.SummaryError):
+            server.chat("система", "пользователь")
+
+
+def test_chat_null_content_is_not_the_word_none(monkeypatch):
+    # content=None раньше превращался в текст «None» в итогах созвона
+    server = _chat_server(monkeypatch, {"choices": [{"message": {"content": None}}]})
+    with pytest.raises(summary.SummaryError, match="пустой ответ"):
+        server.chat("система", "пользователь")
+
+
+def test_chat_outage_is_explained_without_english(monkeypatch):
+    import errno
+
+    server = _chat_server(monkeypatch, None, error=OSError(errno.ECONNREFUSED, "Connection refused"))
+    with pytest.raises(summary.SummaryError) as caught:
+        server.chat("система", "пользователь")
+    assert "Connection refused" not in str(caught.value)
+
+
 def test_start_server_takes_another_port_when_the_free_one_was_seized(monkeypatch, tmp_path):
     """Между выбором свободного порта и запуском движка порт может занять любая программа.
 
@@ -617,3 +720,145 @@ def test_start_server_gives_up_clearly_when_every_port_is_seized(monkeypatch, tm
     monkeypatch.setattr(summary, "LlamaServer", Server)
     with pytest.raises(summary.SummaryError, match="свободный порт"):
         summary.start_server(tmp_path, tmp_path)
+
+
+def test_default_llm_survives_none_ram():
+    # неизвестная память (None) — модель по умолчанию, а не TypeError
+    assert summary.default_llm(None) in {model.key for model in summary.CATALOG}
+
+
+def test_fit_survives_garbage_ram():
+    # нечисловая/бесконечная память раньше роняла TypeError/OverflowError: неизвестно — значит, не блокируем
+    model = summary.CATALOG[0]
+    assert summary.fit(model, "16")[0] == "ok"
+    assert summary.fit(model, None)[0] == "ok"
+    assert summary.fit(model, float("inf"))[0] == "ok"
+    assert summary.fit(model, float("nan"))[0] == "ok"
+
+
+def test_log_says_port_busy_survives_garbage():
+    # нестрока из журнала движка — не «порт занят», а не AttributeError на lower
+    assert summary.log_says_port_busy(None) is False
+    assert summary.log_says_port_busy(123) is False
+
+
+def test_fit_and_is_downloaded_survive_none_model():
+    # модель не выбрана (None в каталоге) — не блокируем и не падаем на атрибутах
+    assert summary.fit(None, 8) == ("ok", "")
+    assert summary.is_downloaded(None) is False
+    assert summary.is_downloaded(123) is False
+
+
+def test_download_resumable_accepts_string_target(tmp_path):
+    # путь строкой — нормализуем в Path до .part; дальше отмена срабатывает раньше сети
+    target = str(tmp_path / "m.bin")
+    with pytest.raises(summary.SummaryError, match="Отменено"):
+        summary.download_resumable("https://huggingface.co/x", target, 0, "l", ("huggingface.co",),
+                                   lambda _s: None, cancelled=lambda: True)
+
+
+def test_fit_and_model_accessors_survive_garbage():
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    # модель мусором: не блокируем запуск и не падаем на чужих полях
+    assert summary.fit(object(), 8) == ("ok", "")
+    assert summary.is_downloaded(SimpleNamespace(path="строка", size=1)) is False
+    # поля модели мусором: размер 0, имя файла строкой, «зеркало» строкой не рассыпается в буквы
+    odd = replace(summary.CATALOG[0], size="мусор", file=123, mirrors="зеркало")
+    assert odd.size_mb == 0
+    assert odd.path.name == "123"
+    assert odd.urls == (odd.url,)
+
+
+def test_summarize_and_template_format_survive_garbage():
+    # сервер/текст/колбэки мусором: русский SummaryError или общий формат, а не сырые AttributeError/TypeError
+    with pytest.raises(summary.SummaryError):
+        summary.summarize(123, "текст", lambda s: None, lambda: False)
+    with pytest.raises(summary.SummaryError):
+        summary.summarize(None, None, 123, "x")
+    assert summary.template_format([]) == summary.FORMAT
+    assert summary.template_format(123) == summary.FORMAT
+    assert summary.template_format(None) == summary.FORMAT
+
+
+def test_split_transcript_and_clean_answer_survive_garbage():
+    # текст/лимит мусором: пустой разговор и умолчание, а не AttributeError/TypeError
+    assert summary.split_transcript(None) == []
+    assert summary.split_transcript(123) == []
+    assert summary.split_transcript("а\nб", limit="x") == ["а\nб"]
+    assert summary.split_transcript("а\nб", limit=None) == ["а\nб"]
+    assert summary.clean_answer(None) == ""
+    assert summary.clean_answer(123) == ""
+    assert summary.clean_answer([]) == ""
+
+
+def test_llama_server_ctor_rejects_garbage_paths(tmp_path, monkeypatch):
+    # пути движка мусором/отсутствуют: русский SummaryError, а не AttributeError/FileNotFoundError
+    monkeypatch.setattr(summary, "LLM_DIR", tmp_path)
+    with pytest.raises(summary.SummaryError):
+        summary.LlamaServer(123, 456)
+    with pytest.raises(summary.SummaryError):
+        summary.LlamaServer(tmp_path / "нет-движка", tmp_path / "нет-модели")
+
+
+# ---------- волна 3 (Q6): длина итогов ----------
+
+
+def test_length_instruction_variants_and_garbage():
+    # коротко/подробно — инструкции промпту; обычная длина и мусор — без инструкции
+    assert summary.length_instruction("standard") == ""
+    assert "очень коротко" in summary.length_instruction("short")
+    assert "подробно" in summary.length_instruction("detailed")
+    for junk in (None, 123, [], "марсианская"):
+        assert summary.length_instruction(junk) == ""
+
+
+def test_summarize_short_length_goes_to_the_prompt():
+    server = FakeServer()
+    summary.summarize(server, "[00:01] Я: Привет", length="short")
+    assert "очень коротко" in server.prompts[0]
+
+
+def test_summarize_default_length_adds_nothing():
+    server = FakeServer()
+    summary.summarize(server, "[00:01] Я: Привет")
+    assert "очень коротко" not in server.prompts[0] and "подробно" not in server.prompts[0]
+
+
+def test_long_summary_length_instruction_only_in_final_prompt():
+    # волна 3: в пошаговом чтении инструкция длины заметкам не мешает; она — в финальной сборке
+    server = FakeServer()
+    long_text = "\n".join(f"[{i:02d}:00] Я: строка номер {i} с обсуждением релиза и сроков" for i in range(2000))
+    assert len(summary.split_transcript(long_text)) > 1
+    summary.summarize(server, long_text, length="detailed")
+    assert len(server.prompts) > 2
+    assert all("подробно" not in prompt for prompt in server.prompts[:-1])  # заметки по частям — без длины
+    assert "подробно" in server.prompts[-1]
+
+
+def test_cloud_summary_honours_short_length_setting(tmp_path, monkeypatch):
+    # волна 3 (Q6): настройка длины итогов уходит в промпт и облачного пути
+    from govorilka import assistant
+    from govorilka.config import Settings
+    from govorilka.controller import Controller
+
+    sent = []
+
+    def fake_stream(endpoint, messages, on_delta, cancelled=lambda: False, max_tokens=0):
+        sent.append(messages)
+        return "### Кратко\nОбсудили релиз."
+
+    monkeypatch.setattr(assistant, "stream_chat", fake_stream)
+    controller = Controller(
+        _CloudListener(), Settings(transcripts_dir=str(tmp_path), summary_cloud=True, summary_length="short"),
+        hotkeys=_CloudHotkeys(),
+    )
+    monkeypatch.setattr(
+        controller, "assistant_endpoint", lambda: assistant.ChatEndpoint("https://api.openai.com/v1", "gpt-test", "key")
+    )
+    controller.transcript = Transcript(datetime(2026, 12, 19, 12, 0), "Планёрка")
+    controller.transcript.add(Utterance("Я", 1, "Обсудим релиз", 2, "mic"))
+    controller.last_file = tmp_path / "2026-12-19_12-00.md"
+    controller.make_summary(lambda _s: None)
+    assert "очень коротко" in sent[0][1]["content"]

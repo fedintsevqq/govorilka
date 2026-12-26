@@ -66,8 +66,21 @@ def test_recognizer_error_is_shown_as_is(fakes):
 
 
 def test_unexpected_error_is_explained(fakes):
-    fakes.fail = OSError("диск полон")
+    fakes.fail = OSError("disk full")
     with pytest.raises(RecognizerError) as caught:
         engines.load_engines("gigaam-v3-e2e-rnnt", lambda _s: None)
     message = str(caught.value)
-    assert "диск полон" in message and "интернет" in message and "свободное место" in message
+    assert "интернет" in message and "свободное место" in message
+    assert "disk full" not in message  # сырой английский текст — только в журнал
+
+
+def test_load_engines_survives_garbage_previous(fakes):
+    # «предыдущие движки» мусором: загрузка честно упала русской RecognizerError, а не AttributeError на recognizer
+    with pytest.raises(RecognizerError):
+        engines.load_engines("m", lambda _s: None, previous=object())
+
+
+def test_load_engines_survives_garbage_on_status(fakes):
+    # обработчик статуса мусором: тихий, а не TypeError «число не вызывается» ещё до первой модели
+    result = engines.load_engines("m", 123)
+    assert result.recognizer.model_name == "m"

@@ -29,14 +29,17 @@ class AudioSystem:
             try:
                 info = self._pa.get_default_input_device_info()
             except (OSError, LookupError) as exc:  # и OSError, и LookupError — «микрофона нет»
-                raise AudioError(f"Не нашёл микрофон: {exc}") from exc
+                log.warning("Не нашёл микрофон: %s", exc)  # английский текст PortAudio — только в журнал
+                raise AudioError("Не нашёл микрофон: устройство недоступно, подробности в журнале govorilka.log") from exc
         return _to_device(info)
 
     def default_loopback(self) -> DeviceInfo:
         try:
             return _to_device(self._pa.get_default_wasapi_loopback())
         except (OSError, LookupError) as exc:
-            raise AudioError(f"Не нашёл loopback-устройство для звука компьютера: {exc}") from exc
+            log.warning("Не нашёл loopback-устройство: %s", exc)
+            raise AudioError("Не нашёл loopback-устройство для звука компьютера: устройство недоступно, "
+                             "подробности в журнале govorilka.log") from exc
 
     def open_capture(self, device: DeviceInfo, out: queue.Queue[AudioChunk]) -> "Capture":
         return Capture(self._pa, device, out)
@@ -81,7 +84,8 @@ class Capture:
                 stream_callback=self._callback,
             )
         except OSError as exc:
-            raise AudioError(f"Не открыл устройство «{device.name}»: {exc}") from exc
+            log.warning("Не открыл устройство %s: %s", device.name, exc)
+            raise AudioError(f"Не открыл устройство «{device.name}»: подробности в журнале govorilka.log") from exc
 
     def _callback(self, in_data, frame_count, time_info, status):  # noqa: ANN001
         try:

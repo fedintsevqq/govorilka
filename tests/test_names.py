@@ -1,8 +1,10 @@
 from datetime import datetime
 
+import pytest
+
 from govorilka import lexicon
 from govorilka.names import known_name, suggest_names
-from govorilka.transcript import SOURCE_MARK, Transcript, Utterance
+from govorilka.transcript import SOURCE_MARK, SOURCE_NOTE, Transcript, Utterance
 
 
 def line(voice, start, text, source="system"):
@@ -27,6 +29,18 @@ def test_thanks_names_the_previous_speaker():
         line("Собеседник 1", 3, "Спасибо, Дима."),
         line("Собеседник 2", 6, "Сделаю отчёт."),
         line("Собеседник 1", 9, "Хорошо, Дима!"),
+    ]
+    assert suggest_names(items, {"system"}, {}) == {"Собеседник 2": "Дима"}
+
+
+def test_thanks_looks_past_a_note_to_the_previous_speaker():
+    # служебная пометка между репликами — не голос: раньше «спасибо» уезжало голосовому ярлыку «»
+    items = [
+        line("Собеседник 2", 0, "Я посмотрю логи."),
+        Utterance("", 3, "Пауза", 3, SOURCE_NOTE),
+        line("Собеседник 1", 4, "Спасибо, Дима."),
+        line("Собеседник 2", 7, "Сделаю отчёт."),
+        line("Собеседник 1", 10, "Хорошо, Дима!"),
     ]
     assert suggest_names(items, {"system"}, {}) == {"Собеседник 2": "Дима"}
 
@@ -121,6 +135,48 @@ def test_greeting_with_vsem_addresses_the_one_who_answers():
     assert suggest_names(twice, {"system"}, {}) == {"Собеседник 2": "Пётр"}
 
 
+@pytest.mark.parametrize("text", [
+    "я Олег",
+    "привет, я Олег",
+    "добрый день, я Олег, из команды",
+    "доброе утро, я Олег из поддержки",
+    "всем привет, я Олег",
+    "доброе утро, это Олег",
+])
+def test_self_introduction_without_final_punctuation(text):
+    # модель не всегда ставит точку в конце фразы, а приветствия бывают разными
+    assert suggest_names([line("Собеседник 1", 0, text)], {"system"}, {}) == {"Собеседник 1": "Олег"}
+
+
+def test_self_introduction_with_my_name_is_and_instrumental_case():
+    # «Моё имя — Дмитрий», «меня зовут Олегом» и «Олегом зовут» — те же представления
+    items = [
+        line("Собеседник 1", 0, "Моё имя — Дмитрий, я тимлид."),
+        line("Собеседник 2", 3, "А меня, кстати, Олегом зовут."),
+        line("Собеседник 3", 6, "Меня зовут Анной."),
+    ]
+    assert suggest_names(items, {"system"}, {}) == {"Собеседник 1": "Дмитрий", "Собеседник 2": "Олег", "Собеседник 3": "Анна"}
+    assert known_name("Олегом") == "Олег" and known_name("Игорем") == "Игорь" and known_name("Анны") == "Анна"
+    assert known_name("домом") is None and known_name("новой") is None
+
+
+def test_known_name_understands_diminutive_accusative():
+    # «Таню», «Аню» — винительный падеж уменьшительных имён из словаря: настоящее имя, а не осечка
+    assert known_name("Таню") == "Таня" and known_name("Аню") == "Аня" and known_name("Олю") == "Оля"
+    assert known_name("ана") is None  # а вот «Ана» именем не является: это осечка на «Анна»
+
+
+def test_self_introduction_ya_dash_and_govoritz():
+    # «Я — Анна», «Говорит Анна» и «Здравствуйте! Я Анна» — те же представления
+    assert suggest_names([line("Собеседник 1", 0, "Я — Анна, менеджер.")], {"system"}, {}) == {"Собеседник 1": "Анна"}
+    assert suggest_names([line("Собеседник 1", 0, "Говорит Анна.")], {"system"}, {}) == {"Собеседник 1": "Анна"}
+    assert suggest_names([line("Собеседник 1", 0, "Здравствуйте! Я Анна.")], {"system"}, {}) == {"Собеседник 1": "Анна"}
+
+
+def test_self_introduction_after_privetstvuyu():
+    assert suggest_names([line("Собеседник 1", 0, "Приветствую всех, я Анна.")], {"system"}, {}) == {"Собеседник 1": "Анна"}
+
+
 def test_self_introduction_in_reversed_word_order():
     # «На связи Дмитрий» и «Иван с вами» — те же представления, что «Дмитрий, на связи» и «с вами Иван»
     items = [
@@ -128,3 +184,49 @@ def test_self_introduction_in_reversed_word_order():
         line("Собеседник 2", 3, "Иван с вами, здравствуйте."),
     ]
     assert suggest_names(items, {"system"}, {}) == {"Собеседник 1": "Дмитрий", "Собеседник 2": "Иван"}
+
+
+def test_self_introduction_eto_ya_and_name_comma_role():
+    # «Это я, Анна» и «Анна, менеджер по продажам» — представления себя, а не обращение к чужому
+    items = [line("Собеседник 1", 0, "Это я, Анна")]
+    assert suggest_names(items, {"system"}, {}) == {"Собеседник 1": "Анна"}
+    items = [line("Собеседник 2", 0, "Анна, менеджер по продажам")]
+    assert suggest_names(items, {"system"}, {}) == {"Собеседник 2": "Анна"}
+
+
+def test_self_introduction_na_provode_bespokoit_and_posle_voprosa():
+    # «Анна на проводе» и «беспокоит Анна» — самопредставления; «это» после вопроса — начало фразы
+    items = [line("Собеседник 1", 0, "Анна на проводе")]
+    assert suggest_names(items, {"system"}, {}) == {"Собеседник 1": "Анна"}
+    items = [line("Собеседник 2", 0, "Вас беспокоит Анна")]
+    assert suggest_names(items, {"system"}, {}) == {"Собеседник 2": "Анна"}
+    items = [line("Собеседник 3", 0, "Меня слышно? Это Анна")]
+    assert suggest_names(items, {"system"}, {}) == {"Собеседник 3": "Анна"}
+
+
+def test_known_name_survives_non_string():
+    # None/число вместо слова — не имя, а не AttributeError на lower
+    assert known_name(None) is None
+    assert known_name(123) is None
+
+
+def test_lexicon_survives_non_string_input():
+    from govorilka import lexicon
+
+    # None/число вместо слова или текста — как раньше у соседних модулей: тихо, без падений
+    assert lexicon.distance_one(None, "а") is False
+    assert lexicon.distance_one("а", 1) is False
+    assert lexicon.correct(None, ["Анна"]) == ""
+
+
+def test_assign_and_suggest_survive_garbage_inputs():
+    # участники/голоса мусором: пустой результат, а не AttributeError посреди подписи реплик
+    from govorilka import names
+
+    assert names.assign_participants([], set(), None, []) == {}
+    assert names.assign_participants(None, None, None, None) == {}
+    assert names.assign_participants([], set(), {}, None) == {}
+    assert names.assign_participants([], set(), {}, [123, "Аня"]) == {}
+    assert names.assign_participants([object()], set(), {}, ["Аня"]) == {}
+    assert names.suggest_names(None, None, None) == {}
+    assert names.suggest_names([object()], None, None) == {}

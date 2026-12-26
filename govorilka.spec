@@ -33,8 +33,9 @@ def qt_qml_modules():
     # на Windows это PySide6/qml, на Mac — PySide6/Qt/qml: спрашиваем у самого Qt
     package = os.path.dirname(PySide6.__file__)
     base = QLibraryInfo.path(QLibraryInfo.LibraryPath.QmlImportsPath)
+    # QtMultimedia — плеер записанного видео в ленте (M2 шаг 2): без этого папка плагин QML в сборку не попадёт
     wanted = ["QtQml", "QtQuick/Window", "QtQuick/Layouts", "QtQuick/Shapes", "QtQuick/Effects", "QtQuick/Dialogs",
-              "QtQuick/Templates", "QtQuick/Controls/Basic", "QtQuick/Controls/impl"]
+              "QtQuick/Templates", "QtQuick/Controls/Basic", "QtQuick/Controls/impl", "QtMultimedia"]
     found = []
     for module in wanted:
         folder = os.path.join(base, *module.split("/"))
@@ -76,6 +77,10 @@ a = Analysis(
         "govorilka.selftest",
         "av",
         "onnxruntime",
+        "onnx_asr",  # импорты внутри функций: модели грузятся только когда нужна запись
+        "huggingface_hub",  # скачивание моделей из models.py
+        "requests",  # голоса Piper из tts.py
+        "certifi", "truststore",  # сертификаты из net.py: без них на Mac TLS не заработает
         "soxr",
         "pymorphy3",  # словарь русского языка: данные лежат в архиве govorilka/data/morph.tar.gz
         "dawg_python",
@@ -88,12 +93,13 @@ a = Analysis(
         "PySide6.QtQuickControls2",
         "PySide6.QtSvg",
         "PySide6.QtWidgets",
+        "PySide6.QtMultimedia",  # плеер видео (M2): Python его не импортирует — только QML, сам PyInstaller не догадается
     ],
     excludes=[
         "torch", "matplotlib", "IPython", "pytest", "tkinter", "PIL",
-        # из Qt нам нужен только QML, трей и SVG: остальное только раздувает приложение
+        # из Qt нам нужны QML, трей, SVG и Multimedia (плеер видео): остальное только раздувает приложение
         "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.Qt3DCore", "PySide6.QtCharts",
-        "PySide6.QtDataVisualization", "PySide6.QtMultimedia", "PySide6.QtPdf", "PySide6.QtDesigner",
+        "PySide6.QtDataVisualization", "PySide6.QtPdf", "PySide6.QtDesigner",
         "PySide6.QtSql", "PySide6.QtTest", "PySide6.QtBluetooth", "PySide6.QtNetworkAuth",
     ],
     noarchive=False,

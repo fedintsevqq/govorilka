@@ -51,11 +51,14 @@ def test_features_after_an_update_are_only_what_came_since_then():
     assert {f.key for f in new} >= {"dictation", "summary", "catalog", "update", "select", "autostart"}
     assert all(f.since == "0.3.3" for f in new if f.key not in {"search", "summary-api", "lexicon", "glossary", "clean-text", "hints-topic", "participants",
                                                                 "voice-hints", "edit-utterance", "glossary-editor", "search-filters", "summary-templates", "dictation-clean",
-                                                                "action-items", "confidence-marks", "live-transcript", "linux-recording"})
-    assert [f.key for f in features.new_since("0.4.0")] == ["action-items", "confidence-marks", "live-transcript", "linux-recording",
+                                                                "action-items", "confidence-marks", "live-transcript", "linux-recording", "window-participants",
+                                                                "recording-reminder", "calendar"})
+    assert [f.key for f in features.new_since("0.4.0")] == ["calendar", "recording-reminder", "window-participants",
+                                                             "action-items", "confidence-marks", "live-transcript", "linux-recording",
                                                              "voice-hints", "edit-utterance", "glossary-editor", "search-filters", "summary-templates", "dictation-clean",
                                                              "lexicon", "glossary", "clean-text", "hints-topic", "participants"]  # новое в 0.5.0–0.7.0
-    assert [f.key for f in features.new_since("0.3.3")] == ["action-items", "confidence-marks", "live-transcript", "linux-recording",
+    assert [f.key for f in features.new_since("0.3.3")] == ["calendar", "recording-reminder", "window-participants",
+                                                             "action-items", "confidence-marks", "live-transcript", "linux-recording",
                                                              "voice-hints", "edit-utterance", "glossary-editor", "search-filters", "summary-templates", "dictation-clean",
                                                              "lexicon", "glossary", "clean-text", "hints-topic", "participants", "summary-api", "search"]  # новое в 0.4.0–0.7.0
     assert len(features.new_since("0.0.0")) == len(features.FEATURES)
@@ -156,3 +159,16 @@ def test_running_from_the_dmg_says_why_install_is_unavailable(monkeypatch):
     monkeypatch.setattr(installer, "app_bundle", lambda: Path("/Volumes/Govorilka/Govorilka.app"))
     assert not installer.can_install()
     assert "перетащите" in installer.mac_location_problem(installer.app_bundle())
+
+
+def test_new_since_survives_none_previous():
+    # потерянная прошлая версия — всё новое, а не AttributeError
+    assert len(features.new_since(None)) == len(features.FEATURES)
+    assert len(features.new_since(123)) == len(features.FEATURES)
+
+
+def test_render_unknown_placeholder_stays_literal():
+    # незнакомый плейсхолдер в тексте возможности не должен ронять окно «Что нового» KeyError-ом
+    feat = features.Feature("fake", "0.7.0", "x", "T", "текст {незнакомое} и {hotkey}")
+    out = features.render(feat, "Ctrl+Space", "d", False)
+    assert "{незнакомое}" in out["body"]

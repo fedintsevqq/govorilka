@@ -196,3 +196,106 @@ def test_stream_resampler_passes_16k_through():
 
     data = np.linspace(-1, 1, 1600, dtype=np.float32)
     assert np.array_equal(StreamResampler(16_000).process(data), data)
+
+
+def test_claude_bridge_survives_none_inputs(tmp_path):
+    # None вместо шаблона/команды раньше ронял сборку команды TypeError/AttributeError
+    from govorilka import claude_bridge
+
+    assert claude_bridge.build_prompt(tmp_path / "t.md", None).startswith("\n\nФайл:")
+    assert claude_bridge.encode_command(None) == ""
+    assert claude_bridge.encode_command(123) == ""
+    assert 'do script ""' in claude_bridge.build_applescript(None)  # пустой скрипт, а не AttributeError
+
+
+def test_stream_resampler_survives_garbage():
+    # None/список вместо сэмплов раньше роняли AttributeError на astype
+    from govorilka.audio_base import StreamResampler
+
+    resampler = StreamResampler(48000)
+    assert resampler.process(None).size == 0
+    assert resampler.process([0.0] * 480).size >= 0
+
+
+def test_audio_base_survives_garbage_inputs():
+    # None вместо звука/частоты — пустой звук или русская ошибка про частоту, а не TypeError изнутри
+    from govorilka.audio_base import int16_to_mono, resample_mono, AudioError
+
+    assert int16_to_mono(None, 1).size == 0
+    assert int16_to_mono(b"\x00\x00\x00\x00", None).size == 2
+    assert resample_mono(None, 16000).size == 0
+    with pytest.raises(AudioError):
+        resample_mono(np.zeros(160, dtype=np.float32), None)
+
+
+def test_stream_resampler_survives_garbage_rate_and_chunk():
+    # частота не числом — русская AudioError (как для нуля), а не TypeError; битый кусок — пустой результат
+    from govorilka.audio_base import AudioError, StreamResampler
+
+    with pytest.raises(AudioError):
+        StreamResampler(None)
+    with pytest.raises(AudioError):
+        StreamResampler("мусор")
+    assert StreamResampler("16000").rate == 16000  # частота строкой-числом: приводим, а не падаем
+    with pytest.raises(AudioError):
+        StreamResampler(True)
+    resampler = StreamResampler(16000)
+    assert resampler.process("строка").size == 0
+    assert resampler.process(None).size == 0
+
+
+def test_resample_rate_nan_and_inf_are_audio_errors():
+    # частота NaN/inf раньше давала сырой английский ValueError/OverflowError из int()
+    from govorilka.audio_base import AudioError, StreamResampler, resample_mono
+
+    data = np.zeros(160, dtype=np.float32)
+    with pytest.raises(AudioError):
+        resample_mono(data, float("nan"))
+    with pytest.raises(AudioError):
+        resample_mono(data, float("inf"))
+    with pytest.raises(AudioError):
+        StreamResampler(float("inf"))
+
+
+def test_find_bundled_claude_survives_garbage_base(tmp_path):
+    # база строкой — нормальный случай; числом — «не нашлось», а не AttributeError на iterdir
+    from govorilka import claude_bridge
+
+    assert claude_bridge.find_bundled_claude(123) is None
+    assert claude_bridge.find_bundled_claude(str(tmp_path / "нет-папки")) is None
+    assert claude_bridge._version_key(None) == (0,)
+    assert claude_bridge._version_key("2.10.0") == (2, 10, 0)
+
+
+def test_npm_shim_check_survives_garbage_path():
+    # путь шима мусором: просто «не живой», а не AttributeError на parent
+    assert claude_bridge._npm_shim_is_alive("строка") is False
+    assert claude_bridge._npm_shim_is_alive(None) is False
+    assert claude_bridge._npm_shim_is_alive(123) is False
+
+
+def test_command_builders_survive_garbage_prompt(tmp_path):
+    # путь мусором: просто «не запускаемый», а не AttributeError на is_file
+    assert claude_bridge._is_runnable("строка") is False
+    assert claude_bridge._is_runnable(None) is False
+    # запрос числом: кавычки вокруг приведённого текста, а не TypeError на итерации
+    assert claude_bridge._ps_quote(123) == "'123'"
+    assert "'123'" in claude_bridge.build_command(tmp_path / "claude", tmp_path, 123)
+    assert "123" in claude_bridge.build_shell_command(tmp_path / "claude", tmp_path, 123)
+
+
+def test_int16_to_mono_survives_garbage_channels():
+    # число каналов NaN/Inf: int() на Inf ронял OverflowError мимо перехваченных TypeError/ValueError
+    from govorilka.audio_base import int16_to_mono
+
+    raw = b"\x00\x00" * 4
+    assert len(int16_to_mono(raw, float("nan"))) == 4  # как моно: один канал
+    assert len(int16_to_mono(raw, float("inf"))) == 4
+    assert len(int16_to_mono(raw, "x")) == 4
+
+
+def test_open_in_claude_survives_garbage_workdir(monkeypatch, tmp_path):
+    # рабочая папка мусором: понятный OSError до запуска, а не AttributeError на mkdir
+    monkeypatch.setattr(claude_bridge, "find_claude", lambda: tmp_path / "claude")
+    with pytest.raises(OSError, match="папку"):
+        claude_bridge.open_in_claude(tmp_path / "t.md", 123, "prompt")

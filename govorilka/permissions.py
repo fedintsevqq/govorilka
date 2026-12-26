@@ -25,6 +25,8 @@ def can_reset() -> bool:
 
 def reset_permission(service: str, bundle_id: str = BUNDLE_ID) -> str | None:
     """`tccutil reset <служба> <приложение>`. None — получилось, иначе текст ошибки."""
+    if not isinstance(service, str) or not isinstance(bundle_id, str):
+        return "Не указана служба или приложение для сброса доступа"  # иначе TypeError из subprocess ещё до tccutil
     command = ["tccutil", "reset", service, bundle_id]
     try:
         result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", timeout=15, check=False)
@@ -43,7 +45,7 @@ ALL_SERVICES = ("Microphone", "ScreenCapture", "ListenEvent", "Accessibility", "
 # строки «Конфиденциальность и безопасность»: id, раздел в ссылке, как это называется у человека, зачем
 ACCESS_ROWS = (
     ("microphone", "Microphone", "Микрофон", "ваш голос — реплики «Я»"),
-    ("screen", "ScreenCapture", "Запись экрана и системного звука", "голоса собеседников из Zoom, Teams, браузера"),
+    ("screen", "ScreenCapture", "Запись экрана и системного звука", "видео созвона рядом с транскриптом и голоса собеседников из Zoom, Teams, браузера"),
     ("input", "ListenEvent", "Мониторинг ввода", "горячая клавиша из любой программы"),
     ("accessibility", "Accessibility", "Универсальный доступ", "вставка разговора в поле ввода чата нейросети"),
 )
@@ -76,6 +78,8 @@ def decode_automation(code: int | None) -> bool | None:
 
 
 def _call_bool(library: str, function: str) -> bool | None:
+    if not isinstance(library, str) or not isinstance(function, str):
+        return None  # мусор вместо имён — «неизвестно», а не TypeError из ctypes
     try:
         fn = getattr(ctypes.CDLL(library), function)
     except (OSError, AttributeError):
@@ -233,8 +237,8 @@ REQUESTS = {
 def request(key: str) -> None:
     """Показывает системный запрос на доступ, если macOS его ещё не показывала (иначе ничего не делает). Блокирует до
     ответа человека: зовите из фонового потока. Ошибки проглатываются: дальше откроем нужный раздел настроек."""
-    if sys.platform != "darwin" or key not in REQUESTS:
-        return
+    if sys.platform != "darwin" or not isinstance(key, str) or key not in REQUESTS:
+        return  # ключ мусором: нехешируемый тип ронял проверку в словаре TypeError-ом
     try:
         REQUESTS[key]()
     except Exception:  # noqa: BLE001

@@ -41,7 +41,8 @@ def _load_pulse() -> ctypes.CDLL:
     try:
         lib = ctypes.CDLL(name)
     except OSError as exc:
-        raise AudioError(f"{NO_PULSE}: {exc}") from exc
+        log.warning("Не загрузил libpulse-simple: %s", exc)  # английский текст загрузчика — только в журнал
+        raise AudioError(NO_PULSE) from exc
     lib.pa_simple_new.restype = ctypes.c_void_p
     lib.pa_simple_new.argtypes = [
         ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_char_p,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import logging
 import os
 import sys
@@ -68,8 +69,27 @@ def enable_crash_trace() -> None:
 
 def startup_failure_text(exc: BaseException) -> str:
     """Что показать человеку, если программа не смогла запуститься."""
+    if not isinstance(exc, BaseException):
+        cause = "произошла ошибка при запуске"  # не исключение — честно без подробностей, а не «NoneType: None»
+    elif isinstance(exc, OSError):
+        # Самая частая причина — недоступная папка данных (сюда же падает первый экземпляр
+        # при правах или файле вместо папки). Английский strerror системы не показываем.
+        if exc.errno == errno.ENOSPC:
+            cause = "не хватило места на диске"
+        elif exc.errno in (errno.EACCES, errno.EPERM):
+            cause = "нет прав на папку данных"
+        elif exc.errno == errno.ENOTDIR:
+            cause = "место для данных занято файлом, а не папкой"
+        elif exc.errno == errno.ENOENT:
+            cause = "не нашлась папка данных"
+        else:
+            cause = "не получилось открыть папку данных"
+        if exc.filename:
+            cause += f" («{exc.filename}»)"
+    else:
+        cause = f"{type(exc).__name__}: {exc}"
     return ("Говорилка не смогла запуститься.\n\n"
-            f"{type(exc).__name__}: {exc}\n\n"
+            f"{cause}\n\n"
             "Чаще всего это занятое или недоступное место для данных: проверьте свободное место на диске, "
             "права на папку данных и переменную GOVORILKA_DATA_DIR.")
 

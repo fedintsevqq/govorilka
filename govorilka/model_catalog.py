@@ -90,7 +90,10 @@ def _engines(data: dict[str, Any]) -> tuple[str, dict[tuple[str, str], summary.E
         if (not _SHA.match(sha) or not isinstance(asset, str) or "/" in asset or "\\" in asset
                 or not isinstance(binary, str) or ".." in binary or binary.startswith(("/", "\\"))):
             raise CatalogError(f"движок {name}: нет SHA-256, архива или пути к программе")
-        urls = tuple(_allowed_url(u, summary.GITHUB + summary.MODEL_HOSTS) for u in item.get("urls") or [])
+        raw_urls = item.get("urls") or []
+        if not isinstance(raw_urls, list):  # числом/строкой вместо списка итерация роняла TypeError мимо CatalogError
+            raise CatalogError(f"движок {name}: адреса — список ссылок")
+        urls = tuple(_allowed_url(u, summary.GITHUB + summary.MODEL_HOSTS) for u in raw_urls)
         found[(system, arch)] = summary.EngineBuild(asset, sha, binary, urls)
     return build, found
 
@@ -112,6 +115,9 @@ def parse(data: object) -> tuple[list[summary.LlmModel], tuple[str, dict] | None
 def merge(builtin: list[summary.LlmModel], remote: list[summary.LlmModel]) -> list[summary.LlmModel]:
     """Записи из сети заменяют встроенные с тем же ключом; новые встают в конец. Если файл тот же (SHA-256 совпала),
     встроенные адреса остаются запасными. Описание и требования к памяти берутся из сети."""
+    # пустая сторона — просто другая, а не TypeError; мусорные записи пропускаем
+    builtin = [m for m in (builtin or []) if isinstance(m, summary.LlmModel)]
+    remote = [m for m in (remote or []) if isinstance(m, summary.LlmModel)]
     by_key = {m.key: m for m in remote}
     merged = []
     for model in builtin:
@@ -149,7 +155,7 @@ def _state() -> tuple:
 def load_cached() -> None:
     """При запуске: последний каталог из сети, если он есть и цел."""
     try:
-        apply(json.loads(cache_path().read_text(encoding="utf-8")))
+        apply(json.loads(cache_path().read_text(encoding="utf-8-sig")))
     except FileNotFoundError:
         return
     except (OSError, ValueError) as exc:
@@ -163,12 +169,13 @@ def refresh(url: str = CATALOG_URL) -> bool:
         installer._check_url(url, summary.GITHUB)  # noqa: SLF001
         request = urllib.request.Request(url, headers={"User-Agent": "Govorilka"})
         with urllib.request.urlopen(request, timeout=TIMEOUT_S, context=net.ssl_context()) as response:  # noqa: S310
+            installer._check_url(response.geturl(), summary.GITHUB)  # noqa: SLF001 — редирект не уводит на чужой хост (аудит A-07)
             raw = response.read(MAX_BYTES + 1)
         if len(raw) > MAX_BYTES:
             raise CatalogError("каталог слишком большой")
         data = json.loads(raw.decode("utf-8"))
         apply(data)
-    except (OSError, ValueError, installer.InstallError) as exc:
+    except (AttributeError, OSError, TypeError, ValueError, installer.InstallError) as exc:  # адрес мусором — тот же отказ, а не падение
         log.info("Каталог моделей из сети не обновлён: %s", exc)
         return False
     try:
@@ -191,6 +198,12 @@ def builtin_document() -> dict[str, Any]:
              "recommended": m.recommended, "urls": list(m.urls)}
             for m in BUILTIN_LLM
         ],
+        # LT-1 шаг 4: локальная модель перевода RU→EN. Ссылки и SHA-256 впишет шаг 0 (дообученный
+        # бандл); пока urls пуст, а sha — заглушка: parse_catalog такую запись отклоняет, и настройка
+        # честно говорит «модель пока не опубликована», а не предлагает битую ссылку.
+        "translation": {
+            "translation-ru-en": {"urls": [], "sha256": "0" * 64},
+        },
         "engine": {
             "build": BUILTIN_ENGINE_BUILD,
             "platforms": {

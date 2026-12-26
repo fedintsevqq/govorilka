@@ -173,12 +173,13 @@ def test_recording_works_and_tells_when_echo_cancellation_is_unavailable(monkeyp
     from govorilka import session as session_module
 
     def broken():
-        raise OSError("нет livekit_ffi")
+        raise OSError("native library exploded")
 
     monkeypatch.setattr(session_module, "EchoCanceller", broken)
     s, notices = _session(monkeypatch, tmp_path)
     assert s._canceller is None and len(s.device_names) == 2  # запись идёт
     assert any("Эхоподавление недоступно" in n for n in notices)
+    assert all("native library exploded" not in n for n in notices)  # английский текст — только в журнал
     s.stop()
 
 
@@ -214,3 +215,37 @@ def test_port_file_is_removed_on_exit(tmp_path):
     assert (tmp_path / single_instance.PORT_NAME).exists()
     lock.close()
     assert not (tmp_path / single_instance.PORT_NAME).exists()
+
+
+def test_process_survives_garbage_inputs():
+    # None/список вместо сэмплов и мусорное время — пустой выход, а не падение потока звука
+    canceller = EchoCanceller()
+    cleaned, _t = canceller.process(None, 0.0)
+    assert cleaned.size == 0
+    cleaned, _t = canceller.process([0.0] * 160, None)
+    assert isinstance(cleaned, np.ndarray)
+
+
+def test_add_reference_survives_garbage():
+    # образец колонок мусором: тихо пропущен, микрофон дальше очищается как раньше
+    canceller = EchoCanceller()
+    canceller.add_reference(None, 0.0)
+    canceller.add_reference(np.zeros(160, dtype=np.float32), "x")
+    canceller.add_reference("строка", 0.0)
+    cleaned, _t = canceller.process(np.zeros(160, dtype=np.float32), 0.0)
+    assert isinstance(cleaned, np.ndarray)
+
+
+def test_process_survives_garbage_time():
+    # момент мусором (NaN/Inf — round() на них падал ValueError-ом): считаем началом, очистка продолжается
+    canceller = EchoCanceller()
+    for bad_t in (float("nan"), float("inf"), float("-inf")):
+        cleaned, t_out = canceller.process(np.zeros(1600, dtype=np.float32), bad_t)
+        assert isinstance(cleaned, np.ndarray)
+        assert isinstance(t_out, float)
+
+
+def test_reference_tee_survives_broken_target():
+    # целевая очередь сломана (None): кусок молча пропущен, а не AttributeError на put_nowait
+    tee = ReferenceTee(None, EchoCanceller())
+    tee.put_nowait(object())

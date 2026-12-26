@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
+from math import isfinite
 from typing import Literal
 
 import numpy as np
@@ -27,6 +28,9 @@ class SegmentEvent:
     start: float  # время начала фразы, секунды (часы источника)
 
 
+GAP_RESET_S = 1.0  # разрыв между кусочками длиннее — звук до разрыва не относится к звуку после (аудит B-02)
+
+
 @dataclass(frozen=True)
 class SegmenterParams:
     silence_end_s: float = 0.7  # пауза, после которой фраза закончилась
@@ -39,6 +43,14 @@ class SegmenterParams:
     # с фразой (0.2 × длина): до 5 секунд — каждую секунду, на 20-й секунде — раз в 4 с.
     # На 20-секундном монологе это 88 секунд распознаваемого звука вместо 194.
     partial_growth: float = 0.2
+
+
+def _finite_or(value: object, default: float) -> float:
+    try:
+        number = float(value)  # type: ignore[arg-type] — поле параметров приходит любым от вызывающих
+    except (OverflowError, TypeError, ValueError):
+        return default
+    return number if isfinite(number) else default
 
 
 @dataclass(frozen=True)
@@ -55,13 +67,37 @@ class Segmenter:
         detector: SpeechDetector | None = None,
         sample_rate: int = SAMPLE_RATE,
     ) -> None:
-        self._p = params
-        self._detector = detector or EnergyDetector()
-        self._sr = sample_rate
-        self._frame = self._detector.frame_size
-        self._frame_s = self._frame / sample_rate
+        # части мусором (число вместо детектора/параметров): рабочие умолчания, а не падения в конструкторе
+        source = params if isinstance(params, SegmenterParams) else SegmenterParams()
+        self._p = SegmenterParams(  # числовые поля мусором — умолчания, а не TypeError на сравнениях в потоке фраз
+            silence_end_s=_finite_or(source.silence_end_s, 0.7),
+            max_segment_s=_finite_or(source.max_segment_s, 20.0),
+            cut_search_s=_finite_or(source.cut_search_s, 2.0),
+            min_speech_s=_finite_or(source.min_speech_s, 0.3),
+            preroll_s=_finite_or(source.preroll_s, 0.3),
+            partial_every_s=_finite_or(source.partial_every_s, 1.0),
+            partial_growth=_finite_or(source.partial_growth, 0.2),
+        )
+        if detector is None or not callable(getattr(detector, "is_speech", None)):
+            detector = EnergyDetector()
+        try:
+            frame_size = int(detector.frame_size)  # type: ignore[attr-defined]
+            if frame_size <= 0:
+                raise ValueError
+        except (AttributeError, OverflowError, TypeError, ValueError):
+            detector, frame_size = EnergyDetector(), EnergyDetector.frame_size
+        self._detector = detector
+        try:
+            self._sr = int(sample_rate)  # type: ignore[arg-type]
+            if self._sr <= 0:
+                self._sr = SAMPLE_RATE
+        except (OverflowError, TypeError, ValueError):
+            self._sr = SAMPLE_RATE
+        self._frame = frame_size
+        self._frame_s = self._frame / self._sr
         self._leftover = np.zeros(0, dtype=np.float32)
-        self._preroll: deque[_Frame] = deque(maxlen=max(1, int(params.preroll_s / self._frame_s)))
+        self._prev_end: float | None = None  # конец прошлого кусочка: разрыв длиннее GAP_RESET_S сбрасывает preroll
+        self._preroll: deque[_Frame] = deque(maxlen=max(1, int(self._p.preroll_s / self._frame_s)))
         self._reset_segment()
 
     def _reset_segment(self) -> None:
@@ -72,10 +108,27 @@ class Segmenter:
 
     def feed(self, samples: np.ndarray, t: float) -> list[SegmentEvent]:
         """Принимает кусок звука 16 кГц моно, t — время начала куска."""
-        data = np.concatenate([self._leftover, samples.astype(np.float32, copy=False)])
+        try:
+            samples = (np.asarray(samples, dtype=np.float32).reshape(-1) if samples is not None
+                       else np.zeros(0, dtype=np.float32))  # мусор вместо звука — пустой кусок, а не AttributeError
+        except (TypeError, ValueError):
+            samples = np.zeros(0, dtype=np.float32)  # строкой/словарем вместо массива: тот же пустой кусок
+        try:
+            t = float(t)
+        except (TypeError, ValueError):
+            t = 0.0
+        events: list[SegmentEvent] = []
+        if self._prev_end is not None and t - self._prev_end > GAP_RESET_S:
+            # Долгий разрыв (тишина loopback без пакетов, смена устройства): идём закрывать фразу
+            # до разрыва, а preroll/остаток кадра от до разрыва выбрасываем — иначе старт следующей
+            # фразы уезжает назад на preroll, а её звук начинается с чужой тишины (аудит B-02).
+            events.extend(self.flush())
+            self._preroll.clear()
+            self._leftover = np.zeros(0, dtype=np.float32)
+        self._prev_end = t + len(samples) / self._sr
+        data = np.concatenate([self._leftover, samples])
         base_t = t - len(self._leftover) / self._sr
         n_frames = len(data) // self._frame
-        events: list[SegmentEvent] = []
         for i in range(n_frames):
             chunk = data[i * self._frame : (i + 1) * self._frame]
             frame = _Frame(chunk, float(np.sqrt(np.mean(chunk * chunk))), self._detector.is_speech(chunk))

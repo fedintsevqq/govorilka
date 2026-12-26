@@ -163,3 +163,124 @@ def test_colon_after_owner_is_a_separator():
     assert (item.owner, item.text, item.due) == ("Собеседник 1", "позвонить клиенту", "завтра")
     # время с двоеточием — не исполнитель
     assert actions.extract("### Задачи\n- 10:30 созвон с командой\n")[0].owner == ""
+
+
+def test_bare_due_is_found_without_a_dash_between_text_and_date():
+    # срок в конце задачи без предлога и без тире: «созвониться в пятницу», «отчёт завтра»
+    assert actions._parse_line("Мария — созвониться в пятницу") == ("Мария", "созвониться", "в пятницу")
+    assert actions._parse_line("Иван — отправить отчёт к концу недели") == ("Иван", "отправить отчёт", "к концу недели")
+    assert actions._parse_line("Подготовить отчёт завтра") == ("", "Подготовить отчёт", "завтра")
+    assert actions._parse_line("Отправить смету 25 декабря") == ("", "Отправить смету", "25 декабря")
+    assert actions._parse_line("Сдать отчёт в конце мая") == ("", "Сдать отчёт", "в конце мая")
+    assert actions._parse_line("Позвонить клиенту послезавтра") == ("", "Позвонить клиенту", "послезавтра")
+
+
+def test_tasks_inside_code_fences_are_examples_not_tasks():
+    # «- [ ]» внутри ```-блока итогов — пример кода: как задача он попадал в чек-лист,
+    # а переключение отметки правило код вместо задачи
+    md = "## Задачи\n- [ ] настоящая задача\n```\n- [ ] это код\n```\n- [ ] вторая задача\n"
+    items = actions.extract(md)
+    assert [item.text for item in items] == ["настоящая задача", "вторая задача"]
+    toggled = actions.toggle(md, 1)
+    assert "- [ ] настоящая задача" in toggled
+    assert "- [x] вторая задача" in toggled
+    assert "- [ ] это код" in toggled  # код не тронут
+
+
+def test_nested_fence_inside_a_longer_fence_does_not_close_it():
+    # ограда из четырёх тиков: вложенные три тика — просто строка примера, блок ещё не закрыт
+    md = (
+        "## Задачи\n"
+        "````\n"
+        "- [ ] это тоже код\n"
+        "```\n"
+        "- [ ] код между оградами\n"
+        "````\n"
+        "- [ ] настоящая задача\n"
+    )
+    assert [item.text for item in actions.extract(md)] == ["настоящая задача"]
+
+
+def test_due_with_a_year_is_recognised():
+    items = actions.extract("## Задачи\n- [ ] Позвонить до 5 января 2027 года\n- [ ] Сдать отчёт 5 января 2027")
+    assert [(item.text, item.due) for item in items] == [("Позвонить", "до 5 января 2027 года"), ("Сдать отчёт", "5 января 2027")]
+
+
+def test_empty_checkboxes_are_not_tasks():
+    items = actions.extract("## Задачи\n- [ ]\n- [x]\n- [ ] Настоящая задача")
+    assert [item.text for item in items] == ["Настоящая задача"]
+
+
+def test_ownerless_item_with_dash_due_is_not_lost():
+    # «Позвонить — до пятницы» без исполнителя: раньше пункт исчезал целиком — срок без текста «не бывает»
+    (item,) = actions.extract("### Задачи\n\n- [ ] Позвонить — до пятницы\n")
+    assert item.text == "Позвонить" and item.due == "до пятницы" and item.done is False
+    # и круговой путь через to_markdown (без владельца) не должен терять пункт
+    (back,) = actions.extract(actions.to_markdown([item]))
+    assert back.text == "Позвонить" and back.due == "до пятницы"
+
+
+def test_toggle_survives_garbage_inputs():
+    # индекс/текст мусором: текст без изменений, а не TypeError посреди итогов
+    from govorilka import actions
+
+    assert actions.toggle("текст [ ] задача", None) == "текст [ ] задача"
+    assert actions.toggle("текст [ ] задача", "0") == "текст [ ] задача"
+    assert actions.toggle(None, 0) is None
+    assert actions.toggle_inplace("текст [ ] задача", None, 0) == []
+
+
+def test_extract_and_to_markdown_survive_garbage():
+    # итоги мусором: задач нет, а не AttributeError на splitlines
+    assert actions.extract(None) == []
+    assert actions.extract(123) == []
+    assert actions.extract([]) == []
+    # пункты мусором: заголовок по умолчанию, битые пункты пропущены, заголовок мусором — обычный
+    assert actions.to_markdown(None) == "### Задачи\n"
+    assert actions.to_markdown("строка") == "### Задачи\n"
+    assert actions.to_markdown([object()], 123) == "### Задачи\n"
+    assert actions.to_markdown([actions.ActionItem("дело", "", "", False, 0)], None) == "### Задачи\n- [ ] дело\n"
+
+
+def test_due_moment_relative_days_and_weekdays():
+    from datetime import date
+
+    from govorilka.actions import due_moment
+
+    saturday = date(2026, 12, 19)
+    assert due_moment("завтра", saturday).date() == date(2026, 12, 20)
+    assert due_moment("послезавтра", saturday).date() == date(2026, 12, 21)
+    assert due_moment("сегодня", saturday).date() == saturday
+    assert due_moment("до пятницы", saturday).date() == date(2026, 12, 25)
+    assert due_moment("в субботу", saturday).date() == saturday  # день назван — сегодня и срок
+    assert due_moment("к среде", saturday).date() == date(2026, 12, 23)
+    assert due_moment("до пятницы", saturday).hour == 10  # час не назван — встреча-напоминание утром
+
+
+def test_due_moment_explicit_dates_times_and_weeks():
+    from datetime import date
+
+    from govorilka.actions import due_moment
+
+    saturday = date(2026, 12, 19)
+    assert due_moment("25 декабря", saturday).date() == date(2026, 12, 25)
+    assert due_moment("к 3 марта", saturday).date() == date(2027, 3, 3)  # прошло — следующий год
+    assert due_moment("20.05.2027", saturday).date() == date(2027, 5, 20)
+    assert due_moment("20.05", saturday).date() == date(2027, 5, 20)
+    friday = due_moment("к пятнице 17:30", saturday)
+    assert (friday.date(), friday.hour, friday.minute) == (date(2026, 12, 25), 17, 30)
+    assert due_moment("на следующей неделе", saturday).date() == date(2026, 12, 21)
+    assert due_moment("в конце мая", saturday).date() == date(2027, 5, 31)
+
+
+def test_due_moment_unparseable_is_none():
+    from datetime import date
+
+    from govorilka.actions import due_moment
+
+    saturday = date(2026, 12, 19)
+    assert due_moment("скоро", saturday) is None
+    assert due_moment("", saturday) is None
+    assert due_moment("когда-нибудь", saturday) is None
+    assert due_moment(None, saturday) is None
+    assert due_moment("31.02", saturday) is None  # несуществующая дата — не событие, а отказ

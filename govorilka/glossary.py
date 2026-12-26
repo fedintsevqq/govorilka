@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from collections import Counter
@@ -23,6 +24,7 @@ log = logging.getLogger(__name__)
 
 BUILTIN_FILE = PACKAGE_DIR / "data" / "glossary.tsv"
 PERSONAL_FILE = DATA_DIR / "glossary.txt"
+FIXES_FILE = DATA_DIR / "word_fixes.json"  # счётчик ручных правок слов (волна 3, Q6): переживает рестарт
 
 # Русские окончания после варианта: «джирой», «гитхабом», «кубернетесе» находятся по «джире», «гитхабу», «кубернетесу».
 _ENDINGS = ("ами", "ями", "ого", "ому", "ыми", "ов", "ев", "ей", "ах", "ях", "ам", "ям",
@@ -37,8 +39,9 @@ def _read_pairs(path: Path) -> list[tuple[str, list[str]]]:
     """Строки файла словаря: «Написание<TAB>вариант, вариант». Пустые строки и комментарии — мимо."""
     pairs: list[tuple[str, list[str]]] = []
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError:
+        # путь строкой от вызывающего — нормализуем; мусором — пустой словарь, а не AttributeError
+        lines = Path(path).read_text(encoding="utf-8-sig").splitlines()  # BOM в начале испортила бы первую пару словаря
+    except (OSError, TypeError, ValueError):
         return pairs
     for raw in lines:
         line = raw.strip()
@@ -79,6 +82,14 @@ def _table() -> dict[str, str]:
     return _full()[0]
 
 
+def canonical_terms() -> list[str]:
+    """Канонические написания с латиницей (Kubernetes, Jira) из обоих словарей — для живого перевода (LT-1).
+
+    Длинные первыми: порядок важен, когда один термин — начало другого.
+    """
+    return sorted({c for c in _table().values() if re.search(r"[a-zA-Z]", c)}, key=len, reverse=True)
+
+
 def _invalidate() -> None:
     """Мы сами переписали личный словарь: кэш перестроится при следующем обращении."""
     global _full_cache
@@ -115,6 +126,8 @@ def _canonical(table: dict[str, str], token: str) -> str | None:
 
 def correct(text: str) -> str:
     """Заменяет варианты на каноническое написание. Формы слов, которых нет в словаре, не трогает."""
+    if not isinstance(text, str):
+        return ""
     table, pattern = _full()
     if not table:
         return text
@@ -129,6 +142,8 @@ def correct(text: str) -> str:
 
 def terms(text: str) -> list[str]:
     """Какие термины из словаря прозвучали в тексте — в порядке появления и в правильном написании."""
+    if not isinstance(text, str):
+        return []  # как у correct(): не текст — терминов нет, а не AttributeError на replace
     table, pattern = _full()
     if not table:
         return []
@@ -158,6 +173,8 @@ def _write_personal(pairs: list[tuple[str, str]]) -> None:
 
 def add_pair(variant: str, canonical: str) -> bool:
     """Добавляет пару в личный словарь: «как слышится» → «как правильно». Существующую переписывает."""
+    if not isinstance(variant, str) or not isinstance(canonical, str):
+        return False  # пара мусором в файл не попадёт, а не AttributeError на strip
     variant, canonical = norm(variant.strip()), canonical.strip()
     # таб, перевод строки и запятая ломали бы формат файла: варианты перечисляются через запятую,
     # «Сбер, банк» превратился бы в два варианта
@@ -174,6 +191,8 @@ def add_pair(variant: str, canonical: str) -> bool:
 
 def remove_pair(variant: str) -> bool:
     """Убирает вариант из личного словаря."""
+    if not isinstance(variant, str):
+        return False
     variant = norm(variant.strip())
     kept = [(c, v) for c, vs in _read_pairs(PERSONAL_FILE) for v in vs if v != variant]
     _write_personal(kept)
@@ -196,12 +215,18 @@ def suggest(lines: Iterable[str]) -> list[tuple[str, str]]:
     («теста»/«тесте» отсекаются стеммером). Канон — более частое написание, но только если слово в двух
     написаниях прозвучало в сумме достаточно раз, чтобы это не было случайностью.
     """
+    try:
+        iterator = iter(lines)
+    except TypeError:
+        return []  # строки мусором — подсказок нет, а не TypeError посреди разговора
     counts: Counter[str] = Counter()
     spellings: dict[str, Counter[str]] = {}
-    for line in lines:
+    for line in iterator:
+        if not isinstance(line, str):
+            continue
         for word in _WORDS.findall(line):
             low = norm(word)
-            if len(low) >= 4:
+            if len(low) >= 3:
                 counts[low] += 1
                 spellings.setdefault(low, Counter())[word] += 1
     from govorilka.names import known_name  # отложенный импорт: names → transcript → glossary
@@ -221,13 +246,16 @@ def suggest(lines: Iterable[str]) -> list[tuple[str, str]]:
             if not lexicon.distance_one(word, rare):
                 continue
             named, name_rare = known_name(word), known_name(rare)
-            if words.known(rare) and words.known(word):
-                continue  # два настоящих слова рядом — это не ошибка распознавания, а разные слова
+            if min(len(word), len(rare)) < 4 and not (named and not name_rare):
+                continue  # короткие пары без настоящего имени рядом — слишком много случайных совпадений
             if named and not name_rare:  # настоящее имя — истина в последней инстанции, даже если реже
-                # осечку рядом с именем ловим и по двум репликам: «марына» — не слово, «Марина» — имя
+                # осечку рядом с именем ловим и по двум репликам: «марына» — не слово, «Марина» — имя;
+                # «ана» при этом — слово словаря, но рядом с настоящим именем «Анна» это всё равно осечка
                 ok = rare_count + count >= (MIN_LEARN_COUNT if words.known(rare) else 2)
             elif name_rare and not named:
                 continue  # каноном должно быть имя, а не наоборот
+            elif words.known(rare) and words.known(word):
+                continue  # два настоящих слова рядом — это не ошибка распознавания, а разные слова
             else:
                 ok = count > rare_count and count >= MIN_LEARN_DOMINANT
             score = (count, word)
@@ -251,3 +279,88 @@ def learn(lines: Iterable[str]) -> list[tuple[str, str]]:
     _invalidate()
     log.info("Словарь запомнил написания: %s", pairs)
     return pairs
+
+
+def _read_fixes() -> dict[str, dict[str, object]]:
+    """Счётчик ручных правок из JSON; битый файл или мусорные записи — пустой словарь, а не падение."""
+    try:
+        data = json.loads(FIXES_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    fixes: dict[str, dict[str, object]] = {}
+    for key, entry in data.items():
+        if not isinstance(key, str) or not isinstance(entry, dict):
+            continue
+        count, canonical = entry.get("count"), entry.get("canonical")
+        if (isinstance(count, int) and not isinstance(count, bool) and count >= 1
+                and isinstance(canonical, str) and canonical):
+            fixes[key] = {"count": count, "canonical": canonical}
+    return fixes
+
+
+def _write_fixes(fixes: dict[str, dict[str, object]]) -> None:
+    """Переписывает счётчик правок целиком и атомарно: сбой записи не теряет прошлые правки."""
+    FIXES_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = FIXES_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(fixes, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+    tmp.replace(FIXES_FILE)
+
+
+def remember_fix(heard: object, fixed: object) -> bool:
+    """Запоминает ручную правку слова; со второй такой же пара уходит в личный словарь.
+
+    Возвращает True, когда пара только что легла в словарь (можно похвастаться тостом).
+    Одноразовые правки копятся в word_fixes.json рядом с личным словарём: счётчик переживает
+    рестарт программы. Передумал человек (другой вариант того же слова) — счёт с нуля.
+    """
+    if not isinstance(heard, str) or not isinstance(fixed, str):
+        return False
+    variant = norm(heard.strip())
+    canonical = re.sub(r"[\t\r\n]+", " ", fixed.strip()).strip()
+    if not variant or not canonical or norm(canonical) == variant:
+        return False  # пусто или то же слово с другим регистром: учить нечего
+    fixes = _read_fixes()
+    entry = fixes.get(variant)
+    prev = entry.get("count") if entry else None
+    if entry is not None and entry.get("canonical") == canonical and isinstance(prev, int) and not isinstance(prev, bool):
+        count = prev + 1
+    else:
+        count = 1
+    if count >= 2:
+        del fixes[variant]  # пара осела в словаре — счётчик её больше не хранит
+        _write_fixes(fixes)
+        return add_pair(heard.strip(), canonical)
+    fixes[variant] = {"count": count, "canonical": canonical}
+    _write_fixes(fixes)
+    return False
+
+
+def fix_suggestion(word: object) -> str | None:
+    """Наша прошлая правка этого слова — подсказка в клике по слову, даже до второй правки.
+
+    После второй правки запись из счётчика убрана, но слово уже в личном словаре — подсказка
+    читается оттуда: своя правка предлагается, пока словарь её помнит.
+    """
+    if not isinstance(word, str):
+        return None
+    key = norm(word.strip())
+    entry = _read_fixes().get(key)
+    canonical = entry.get("canonical") if entry else None
+    if isinstance(canonical, str) and canonical:
+        return canonical
+    return _table().get(key)
+
+
+def fix_pairs(old: object, new: object) -> list[tuple[str, str]]:
+    """Пары «было → стало» из ручной правки реплики целиком: слова по позициям, изменившиеся.
+
+    Вставки и удаления — не пары: число слов изменилось, сопоставлять нечего, словарь молчит.
+    """
+    if not isinstance(old, str) or not isinstance(new, str):
+        return []
+    before, after = _WORDS.findall(old), _WORDS.findall(new)
+    if len(before) != len(after):
+        return []
+    return [(a, b) for a, b in zip(before, after, strict=True) if norm(a) != norm(b)]

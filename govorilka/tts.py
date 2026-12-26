@@ -12,6 +12,7 @@ piper-tts озвучка просто показывает понятную по
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 import shutil
@@ -25,9 +26,13 @@ from govorilka.config import DATA_DIR
 
 log = logging.getLogger(__name__)
 
+# sha256 — контрольные суммы .onnx из репозитория rhasspy/piper-voices (аудит A-08:
+# раньше голос качался без проверки целостности, а битый файл навсегда оставался на диске)
 VOICES: dict[str, dict[str, str]] = {
-    "dmitri": {"label": "Дмитрий — мужской", "name": "ru_RU-dmitri-medium"},
-    "irina": {"label": "Ирина — женский", "name": "ru_RU-irina-medium"},
+    "dmitri": {"label": "Дмитрий — мужской", "name": "ru_RU-dmitri-medium",
+               "sha256": "9ed9941bac7373f2ec1be36627e0e71a349a59ca5522d4363fd50701db05193a"},
+    "irina": {"label": "Ирина — женский", "name": "ru_RU-irina-medium",
+              "sha256": "4b728cb782e535c3042df35a7f29c08a720e72ceb3ad681d5bc786db4011fadd"},
 }
 BASE_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/main/ru/ru_RU/{speaker}/medium/{name}.{ext}"
 DOWNLOAD_TIMEOUT = 60  # секунд на шаг скачивания
@@ -38,18 +43,24 @@ class TtsError(RuntimeError):
 
 
 def voice_dir(key: str) -> Path:
+    if not isinstance(key, str) or key not in VOICES:  # строка из настроек не должна уводить путь из папки голосов («../../»)
+        raise TtsError("Неизвестный голос")
     return DATA_DIR / "tts" / key
 
 
 def ensure_voice(key: str, on_status=lambda _: None, cancelled=lambda: False) -> Path:
     """Модель голоса на диске: скачивает пару файлов .onnx + .onnx.json, если их ещё нет."""
-    if key not in VOICES:
+    if not isinstance(key, str) or key not in VOICES:  # нестроковый ключ — тот же известный отказ, без TypeError на хэше
         raise TtsError("Неизвестный голос")
     name = VOICES[key]["name"]
     folder = voice_dir(key)
     folder.mkdir(parents=True, exist_ok=True)
     onnx = folder / f"{name}.onnx"
     config = folder / f"{name}.onnx.json"
+    expected = VOICES[key].get("sha256", "")
+    if onnx.exists() and expected and _sha256_of(onnx) != expected:
+        onnx.unlink(missing_ok=True)  # битый/подменённый голос не лечим вечно: качаем заново (аудит A-08)
+        config.unlink(missing_ok=True)
     if onnx.exists() and config.exists():
         return onnx
     for target, ext in ((onnx, "onnx"), (config, "onnx.json")):
@@ -57,12 +68,24 @@ def ensure_voice(key: str, on_status=lambda _: None, cancelled=lambda: False) ->
             continue
         url = BASE_URL.format(speaker=key, name=name, ext=ext)
         on_status(f"Скачиваю голос «{VOICES[key]['label'].split('—')[0].strip()}»: {target.name}…")
-        _fetch(url, target, cancelled)
+        _fetch(url, target, cancelled, expected if ext == "onnx" else "")
     return onnx
 
 
-def _fetch(url: str, target: Path, cancelled) -> None:  # noqa: ANN001 — колбэки везде одинаковые
-    """Докачка с обрывов: пишем в .part и переименовываем, когда файл целый."""
+def _sha256_of(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _fetch(url: str, target: Path, cancelled, sha256: str = "") -> None:  # noqa: ANN001 — колбэки везде одинаковые
+    """Докачка с обрывов: пишем в .part и переименовываем, когда файл целый.
+
+    sha256 задан — сверяем уже переименованный файл: не сошлась сумма, файл удаляем,
+    чтобы битая модель не осталась на диске (аудит A-08).
+    """
     import requests
 
     part = target.with_suffix(target.suffix + ".part")
@@ -82,6 +105,9 @@ def _fetch(url: str, target: Path, cancelled) -> None:  # noqa: ANN001 — ко�
                         raise TtsError("Отменено")
                     out.write(chunk)
     part.replace(target)
+    if sha256 and _sha256_of(target) != sha256.lower():
+        target.unlink(missing_ok=True)
+        raise TtsError("Контрольная сумма голоса не совпала: скачивание повреждено, попробуйте ещё раз")
 
 
 def _engine():
@@ -120,6 +146,9 @@ def unload() -> None:
 
 def plain(text: str) -> str:
     """Текст для чтения вслух: без разметки Markdown, кода и длинных списков."""
+    if not isinstance(text, str):  # пустой ответ подсказки — молчим, а не падаем TypeError-ом
+        return ""
+    text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)  # ссылка читается её текстом, а не адресом вслух
     text = re.sub(r"```.*?```", " ", text, flags=re.S)
     text = re.sub(r"^#+\s*", "", text, flags=re.M)
     text = re.sub(r"[*_`>|]", "", text)
@@ -134,7 +163,13 @@ def synthesize(text: str, key: str = "dmitri", on_status=lambda _: None, cancell
     text = plain(text)
     if not text:
         raise TtsError("Нечего озвучивать")
-    voice = _load(key, on_status, cancelled)
+    try:
+        voice = _load(key, on_status, cancelled)
+    except TtsError:
+        raise
+    except Exception as exc:  # noqa: BLE001 — английская деталь библиотеки только в журнал
+        log.exception("Голос не загрузился")
+        raise TtsError("Не получилось загрузить голос: подробности в govorilka.log") from exc
     handle, name = tempfile.mkstemp(suffix=".wav", prefix="govorilka-tts-")
     import os
 
@@ -145,7 +180,8 @@ def synthesize(text: str, key: str = "dmitri", on_status=lambda _: None, cancell
             voice.synthesize_wav(text, out)
     except Exception as exc:  # noqa: BLE001 — любая ошибка синтеза превращается в понятную подсказку
         wav.unlink(missing_ok=True)
-        raise TtsError(f"Голос не смог прочитать текст: {exc}") from exc
+        log.exception("Голос не смог прочитать текст")
+        raise TtsError("Голос не смог прочитать текст: подробности в govorilka.log") from exc
     return wav
 
 
@@ -162,10 +198,27 @@ def _play(wav: Path) -> None:
     try:
         subprocess.run([player, str(wav)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except (OSError, subprocess.CalledProcessError) as exc:  # check=True: проигрыватель мог упасть с кодом != 0
-        raise TtsError(f"Не получилось проиграть звук: {exc}") from exc
+        log.info("Проигрыватель звука не справился: %s", exc)  # строка команды — только в журнал
+        raise TtsError("Не получилось проиграть звук: подробности в govorilka.log") from exc
 
 
 _speaking = threading.Lock()
+
+
+def spoken_text(markdown: object) -> str:
+    """Markdown (итоги) — в текст для озвучки: разметку не произносим, слова оставляем.
+
+    Мусор — пустая строка: вызывать проще, чем проверять типы у каждого текста.
+    """
+    if not isinstance(markdown, str):
+        return ""
+    text = re.sub(r"```.*?```", " ", markdown, flags=re.DOTALL)  # блоки кода голосом не читаются
+    text = re.sub(r"`([^`]*)`", r"\1", text)
+    text = re.sub(r"^\s{0,3}#{1,6}\s*", "", text, flags=re.MULTILINE)  # заголовки — просто словами
+    text = re.sub(r"^\s*[-*+]\s+", "", text, flags=re.MULTILINE)  # списки — просто предложениями
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)  # ссылки — только подписанное
+    text = text.replace("**", "").replace("__", "")
+    return re.sub(r"\s+", " ", text).strip()
 
 
 def speak(text: str, key: str = "dmitri", on_status=lambda _: None, cancelled=lambda: False) -> None:

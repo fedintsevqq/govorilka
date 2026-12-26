@@ -19,6 +19,8 @@ _WORD = re.compile(r"[\wё]+", re.IGNORECASE)
 
 
 def words(text: str) -> set[str]:
+    if not isinstance(text, str):
+        return set()  # не текст — слов нет, а не TypeError из findall
     return {w.lower().replace("ё", "е") for w in _WORD.findall(text)}
 
 
@@ -27,12 +29,18 @@ def _overlaps(a: Utterance, b: Utterance) -> bool:
 
 
 def is_echo(mic: Utterance, others: Iterable[Utterance]) -> bool:
+    if not isinstance(mic, Utterance):
+        return False  # реплика не от транскрипта: эхом назвать нечего, а не AttributeError на text
+    if not isinstance(mic.text, str):  # реплика без текста эхом быть не может
+        return False
     mic_words = words(mic.text)
     if len(mic_words) < MIN_WORDS:
         return False
     nearby: set[str] = set()
-    for other in others:
-        if _overlaps(mic, other):
+    for other in others or []:
+        if not isinstance(other, Utterance):  # мусор в списке чужих реплик — пропускаем, а не падаем
+            continue
+        if _overlaps(mic, other) and isinstance(other.text, str):
             nearby |= words(other.text)
     if not nearby:
         return False

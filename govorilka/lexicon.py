@@ -20,15 +20,17 @@ MIN_NAME_LEN = 3  # короче не трогаем: «Я», «он» — эт�
 
 
 def _stem(word: str) -> str:
-    """Основа имени: тот же приём, что в поиске, но имена короткие — порог три буквы."""
+    """Основа имени: тот же приём, что в поиске, но имена короткие — порог две буквы."""
     for ending in ENDINGS:
-        if word.endswith(ending) and len(word) - len(ending) >= 3:
+        if word.endswith(ending) and len(word) - len(ending) >= 2:
             return word[: -len(ending)]
     return word
 
 
 def distance_one(left: str, right: str) -> bool:
     """Различаются одной правкой: заменой, вставкой или удалением буквы."""
+    if not isinstance(left, str) or not isinstance(right, str):
+        return False
     if left == right or abs(len(left) - len(right)) > 1:
         return False
     if len(left) == len(right):
@@ -49,7 +51,13 @@ def distance_one(left: str, right: str) -> bool:
 def known_forms(names: Iterable[str]) -> dict[str, str]:
     """Основа имени → написание, как назвал человек. Из «Ани Петровой» берутся слова «Аня» и «Петрова»."""
     found: dict[str, str] = {}
-    for name in names:
+    try:
+        iterator = iter(names) if names else iter(())  # None/пусто — как пустой список: вызывающие вправе не знать имён
+    except TypeError:
+        iterator = iter(())  # имена числом/мусором: перебирать нечего, а не TypeError
+    for name in iterator:
+        if not isinstance(name, str):
+            continue  # список имён мог прийти из битого файла настроек: не наши типы пропускаем молча
         for word in _LETTERS.findall(name):
             if len(norm(word)) < MIN_NAME_LEN:
                 continue
@@ -81,6 +89,8 @@ def _fix_word(match: re.Match[str], forms: dict[str, str]) -> str:
 
 def correct(text: str, names: Iterable[str]) -> str:
     """Поправляет слова с повреждённой основой имени. Остальной текст остаётся как есть."""
+    if not isinstance(text, str):
+        return ""
     forms = known_forms(names)
     if not forms:
         return text

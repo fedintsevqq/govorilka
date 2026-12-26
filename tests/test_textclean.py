@@ -38,10 +38,25 @@ def test_fraction_phrases_become_one_number():
     assert textclean.numbers("разделить с половиной") == "разделить с половиной"
 
 
+def test_repeating_thirds_are_rounded_not_printed_as_float():
+    assert textclean.numbers("два с третью литра") == "2,333 литра"
+    assert textclean.numbers("один с третью") == "1,333"
+    assert textclean.numbers("два с двумя третями") == "2,667"
+    assert textclean.numbers("двадцать три с третью процента") == "23,333%"
+
+
 def test_mixed_fractions_become_one_number():
     assert textclean.numbers("две целых пять десятых") == "2,5"
     assert textclean.numbers("две целых пять сотых") == "2,05"
     assert textclean.numbers("два целых стакана") == "2 целых стакана"
+
+
+def test_standalone_fractions_and_oblique_number_cases_become_digits():
+    assert textclean.numbers("пять десятых") == "0,5"
+    assert textclean.numbers("три сотых") == "0,03"
+    assert textclean.numbers("от двух до пяти") == "от 2 до 5"
+    assert textclean.numbers("к двум часам") == "к 2 часам"
+    assert textclean.numbers("полутора часов") == "1,5 часов"
 
 
 def test_dates_become_numeric():
@@ -124,3 +139,33 @@ def test_cardinal_before_ordinal_like_word_still_counts():
     assert textclean.numbers("двадцать пять") == "25"
     assert textclean.numbers("сто двадцать три") == "123"
     assert textclean.numbers("двадцать шестой год") == "двадцать шестой год"  # год остаётся словами
+
+
+def test_numbers_keep_leading_and_repeated_zeros():
+    # «ноль пять» — код 05, а не число 5: ведущие и повторные нули не теряются
+    assert textclean.numbers("ноль пять") == "0 5"
+    assert textclean.numbers("ноль ноль") == "0 0"
+    assert textclean.numbers("десять ноль ноль") == "10 0 0"
+    assert textclean.numbers("один ноль") == "1 0"
+
+
+def test_numbers_million_of_millions_multiplies():
+    # «один миллион миллионов» — 10^12, а не 2 000 000 (миллионы перемножаются)
+    assert textclean.numbers("один миллион миллионов") == "1000000000000"
+
+
+def test_caps_after_opening_quote_and_dash():
+    # начало реплики после ««» и «—» — заглавная: ««привет» мир», «— привет, сказал он»
+    assert textclean.caps("«привет» мир") == "«Привет» мир"
+    assert textclean.caps("— привет, сказал он") == "— Привет, сказал он"
+    assert textclean.clean("— привет, сказал он") == "— Привет, сказал он"
+
+
+def test_clean_tidy_numbers_dates_survive_none():
+    # None вместо текста раньше ронял чистку TypeError-ом в глубине (Transcript.add падал на пустой реплике)
+    assert textclean.clean(None) == ""
+    assert textclean.tidy(None) == ""
+    assert textclean.numbers(None) == ""
+    assert textclean.dates(None) == ""
+    assert textclean.remove_fillers(None) == ""
+    assert textclean.caps(123) == ""

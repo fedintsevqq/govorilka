@@ -61,6 +61,7 @@ def create_engine(backend: Backend, strict: bool = False) -> QQmlApplicationEngi
     engine.warnings.connect(lambda warnings: [log.warning("QML: %s", w.toString()) for w in warnings])
     engine.addImportPath(str(QML_DIR))
     engine.addImageProvider("icon", IconProvider())
+    engine.addImageProvider("thumbs", backend.thumb_provider)  # M2 шаг 3: кадры видео в ленте реплик
     engine.rootContext().setContextProperty("backend", backend)
     engine.load(QUrl.fromLocalFile(str(QML_DIR / "Main.qml")))
     if not engine.rootObjects():

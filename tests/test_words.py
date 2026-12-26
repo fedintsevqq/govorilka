@@ -50,6 +50,14 @@ def test_suggest_catches_a_name_misspelling_quickly():
     assert glossary.suggest(["Марына сказала", "марына пришла", "Марина ушла"]) == [("марына", "Марина")]
 
 
+def test_absurdly_long_token_does_not_hang_correction():
+    # мусорное «слово» из тысяч букв: перебор правок строил миллионы строк и вешал чистку текста
+    token = "а" * 5000
+    assert words.correction(token) is None
+    assert words.candidates(token) == []
+    assert words.correct(token) == token
+
+
 def test_unload_frees_the_dictionary_for_later():
     assert words.known("света")
     words.unload()          # модели выгружены — словарь отдыхает
@@ -120,3 +128,33 @@ def test_words_are_not_fixed_inside_links_and_addresses():
     assert words.correct("пишите на марына@mail.ru") == "пишите на марына@mail.ru"
     assert words.correct("смотри https://марына.рф") == "смотри https://марына.рф"
     assert words.correct("марына пришла") == "марина пришла"  # обычное слово по-прежнему правится
+
+
+def test_candidates_non_positive_limit_is_empty():
+    # limit=-1 срезом [:limit] раньше отдавал почти весь список вместо пустого
+    assert words.candidates("марына", 0) == []
+    assert words.candidates("марына", -1) == []
+
+
+def test_non_string_word_is_treated_as_empty():
+    # None/число вместо слова раньше роняли коррекцию TypeError-ом посреди фразы
+    assert words.correction(None) is None
+    assert words.correction(123) is None
+    assert words.known(None) is False
+    assert words.known(123) is False
+    assert words.normal(None) == ""
+    assert words.normal(123) == ""
+    assert words.candidates(None) == []
+    assert words.candidates(123) == []
+
+
+def test_correct_survives_none_text():
+    # None вместо фразы: пустая строка, а не TypeError из re
+    assert words.correct(None) == ""
+
+
+def test_candidates_survive_garbage_limit():
+    # лимит мусором: обычный (3), а не TypeError на сравнении/срезе
+    assert isinstance(words.candidates("марына", limit="мусор"), list)
+    assert isinstance(words.candidates("марына", limit=None), list)
+    assert len(words.candidates("марына", limit=2.5)) <= 2

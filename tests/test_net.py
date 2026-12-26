@@ -65,3 +65,67 @@ def test_redirect_is_not_followed_with_api_key():
     assert "evil.example" in caught.value.reason or "evil" in caught.value.reason
     assert caught.value.code == 302
     assert body.closed  # соединение не держим открытым до таймаута
+
+
+def test_unreachable_text_is_russian_and_specific():
+    # человеку — коротко по-русски, что не так; английский errno остаётся в журнале
+    import socket
+    import ssl
+
+    assert "отказал" in net.unreachable_text(ConnectionRefusedError())
+    assert "не находится адрес" in net.unreachable_text(socket.gaierror("Name or service not known"))
+    assert "не отвечает вовремя" in net.unreachable_text(TimeoutError())
+    assert "сертификат" in net.unreachable_text(ssl.SSLCertVerificationError("certificate verify failed"))
+    assert net.unreachable_text(OSError("Connection reset by peer")) == "нет соединения с сервером"
+
+
+def test_is_loopback_survives_non_string():
+    # число вместо адреса раньше роняло AttributeError внутри urlparse
+    assert net.is_loopback(123) is False
+    assert net.is_loopback(None) is False
+
+
+def test_api_opener_ignores_garbage_context():
+    # контекст мусором: не сохраняется в обработчик; настоящий контекст — сохраняется как есть.
+    # (на Python 3.12+ HTTPSHandler без контекста сам создаёт стандартный — проверяем именно «мусор не ушёл внутрь»)
+    import ssl
+
+    opener = net.api_opener("мусор")
+    handler = next(h for h in opener.handlers if type(h).__name__ == "HTTPSHandler")
+    assert handler._context != "мусор"  # noqa: SLF001 — смотрим именно хранимый контекст
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    opener = net.api_opener(context)
+    handler = next(h for h in opener.handlers if type(h).__name__ == "HTTPSHandler")
+    assert handler._context is context  # noqa: SLF001
+
+
+def _calendar_redirect(handler, url, newurl):
+    request = urllib.request.Request(url, headers={"Authorization": "Basic SECRET"})
+    return handler.redirect_request(request, None, 302, "Found", {}, newurl)
+
+
+def test_calendar_redirect_to_other_host_strips_authorization():
+    # аудит C-03: urllib переносит Authorization на новый адрес — пароль CalDAV уезжал бы чужому серверу
+    handler = net._CalendarRedirect()
+    moved = _calendar_redirect(handler, "https://cal.example.com/dav/", "https://other.example.net/dav/")
+    assert moved is not None
+    assert moved.get_header("Authorization") is None
+
+
+def test_calendar_redirect_same_host_keeps_authorization():
+    handler = net._CalendarRedirect()
+    moved = _calendar_redirect(handler, "https://cal.example.com/dav/", "https://cal.example.com/dav/other")
+    assert moved is not None
+    assert moved.get_header("Authorization") == "Basic SECRET"
+
+
+@pytest.mark.parametrize("newurl", [
+    "http://127.0.0.1/admin",
+    "http://169.254.169.254/latest/meta-data/",
+    "http://10.0.0.5/x",
+    "http://localhost:8080/x",
+    "http://[::1]/x",
+])
+def test_calendar_redirect_to_local_network_refused(newurl):
+    handler = net._CalendarRedirect()
+    assert _calendar_redirect(handler, "https://cal.example.com/dav/", newurl) is None

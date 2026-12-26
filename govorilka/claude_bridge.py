@@ -36,7 +36,11 @@ class ClaudeNotFoundError(RuntimeError):
 
 def _npm_shim_is_alive(shim: Path) -> bool:
     # от удалённого npm-пакета остаётся claude.ps1, который ведёт в никуда
-    return (shim.parent / "node_modules" / "@anthropic-ai" / "claude-code").is_dir()
+    try:
+        folder = Path(shim).parent  # путь строкой принимаем, а мусор — просто «не живой»
+    except (TypeError, ValueError):
+        return False
+    return (folder / "node_modules" / "@anthropic-ai" / "claude-code").is_dir()
 
 
 def find_claude() -> Path | None:
@@ -86,17 +90,26 @@ def bundled_base() -> Path:
 
 
 def _version_key(version_dir: str) -> tuple[int, ...]:
+    if not isinstance(version_dir, str):
+        return (0,)  # имя папки не строкой: самая старая версия, а не TypeError из regex
     match = _VERSION.search(version_dir)
     return tuple(int(part) for part in match.group().split(".")) if match else (0,)
 
 
 def _is_runnable(path: Path) -> bool:
-    return path.is_file() and (sys.platform == "win32" or os.access(path, os.X_OK))
+    try:
+        candidate = Path(path)  # путь строкой принимаем, а мусор — просто «не запускаемый»
+    except (TypeError, ValueError):
+        return False
+    return candidate.is_file() and (sys.platform == "win32" or os.access(candidate, os.X_OK))
 
 
 def find_bundled_claude(base: Path | None = None) -> Path | None:
     """Самая свежая встроенная копия. Версии сравниваем по числам: 2.10.0 новее 2.9.5, а не наоборот."""
-    base = base or bundled_base()
+    try:
+        base = Path(base) if base else bundled_base()  # путь строкой от вызывающего — нормализуем
+    except (TypeError, ValueError):
+        return None  # база мусором: встроенной копии не нашлось, а не AttributeError на iterdir
     try:
         version_dirs = [d for d in base.iterdir() if d.is_dir()]
     except OSError:
@@ -115,6 +128,8 @@ def find_bundled_claude(base: Path | None = None) -> Path | None:
 
 
 def build_prompt(transcript_file: Path, template: str) -> str:
+    if not isinstance(template, str):  # шаблон не строкой — пустой запрос, а не TypeError
+        template = ""
     if "{file}" in template:
         return template.replace("{file}", str(transcript_file))
     return f"{template}\n\nФайл: {transcript_file}"
@@ -126,6 +141,8 @@ _PS_SINGLE_QUOTES = "'‘’‚‛"
 
 def _ps_quote(value: str) -> str:
     """Строка в одинарных кавычках PowerShell: каждая кавычка внутри удваивается."""
+    if not isinstance(value, str):
+        value = str(value)  # запрос мусором приводим к тексту, а не падаем на итерации числа
     escaped = "".join(ch * 2 if ch in _PS_SINGLE_QUOTES else ch for ch in value)
     # PowerShell 5.1 съедает двойные кавычки в аргументах внешних программ
     return "'" + escaped.replace('"', "«") + "'"
@@ -136,16 +153,20 @@ def build_command(claude: Path, workdir: Path, prompt: str) -> str:
 
 
 def encode_command(command: str) -> str:
+    if not isinstance(command, str):  # не строка — пустая команда, а не AttributeError
+        return ""
     # -EncodedCommand ждёт base64 от UTF-16LE: так кириллица и кавычки доходят без искажений
     return base64.b64encode(command.encode("utf-16-le")).decode("ascii")
 
 
 def build_shell_command(claude: Path, workdir: Path, prompt: str) -> str:
-    return f"cd {shlex.quote(str(workdir))} && {shlex.quote(str(claude))} {shlex.quote(prompt)}"
+    return f"cd {shlex.quote(str(workdir))} && {shlex.quote(str(claude))} {shlex.quote(str(prompt))}"
 
 
 def build_applescript(shell_command: str) -> str:
     """Скрипт для Terminal.app: открыть новое окно и выполнить команду."""
+    if not isinstance(shell_command, str):
+        shell_command = ""
     escaped = shell_command.replace("\\", "\\\\").replace('"', '\\"')
     return f'tell application "Terminal"\n  activate\n  do script "{escaped}"\nend tell'
 
@@ -154,6 +175,10 @@ def open_in_claude(transcript_file: Path, workdir: Path, prompt: str) -> None:
     claude = find_claude()
     if claude is None:
         raise ClaudeNotFoundError(INSTALL_HINT)
+    try:
+        workdir = Path(workdir)  # путь строкой принимаем; мусором — понятный отказ, а не AttributeError на mkdir
+    except (TypeError, ValueError) as exc:
+        raise OSError("Не могу открыть папку для запуска Claude: папка не указана") from exc
     workdir.mkdir(parents=True, exist_ok=True)
     if IS_LINUX:
         # Claude Code — консольная программа: открываем терминал, как на Mac

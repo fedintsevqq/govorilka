@@ -87,8 +87,8 @@ def test_microphone_falls_back_to_portaudio(fake_pyaudio):
 
 def test_missing_microphone_is_explained(fake_pyaudio):
     with pytest.raises(AudioError) as caught:
-        system(_PA(wasapi=OSError("нет"), input_info=LookupError("нет"))).default_mic()
-    assert "Не нашёл микрофон" in str(caught.value)
+        system(_PA(wasapi=OSError("нет"), input_info=LookupError("secret-boom-123"))).default_mic()
+    assert "Не нашёл микрофон" in str(caught.value) and "secret" not in str(caught.value)
 
 
 def test_loopback_is_the_speakers(fake_pyaudio):

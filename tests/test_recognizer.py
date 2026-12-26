@@ -80,7 +80,7 @@ def test_mismatched_tokens_and_logprobs_are_dropped(make):
 def test_loading_error_names_the_model(make):
     monkeypatch = pytest.MonkeyPatch()
     try:
-        module = types.SimpleNamespace(load_model=lambda *a, **k: (_ for _ in ()).throw(OSError("нет файлов")))
+        module = types.SimpleNamespace(load_model=lambda *a, **k: (_ for _ in ()).throw(OSError("no such files")))
         monkeypatch.setitem(sys.modules, "onnx_asr", module)
         monkeypatch.setattr(recognizer.models, "ensure_downloaded", lambda *a, **k: None)
         monkeypatch.setattr(recognizer.asr_models, "parse", lambda name: types.SimpleNamespace(
@@ -88,7 +88,8 @@ def test_loading_error_names_the_model(make):
         monkeypatch.setattr(recognizer.asr_models, "display_name", lambda name: "GigaAM v3 RNNT")
         with pytest.raises(recognizer.RecognizerError) as caught:
             recognizer.Recognizer("gigaam-v3-e2e-rnnt")
-        assert "GigaAM v3 RNNT" in str(caught.value) and "нет файлов" in str(caught.value)
+        assert "GigaAM v3 RNNT" in str(caught.value) and "не получилось прочитать" in str(caught.value)
+        assert "no such files" not in str(caught.value)  # английский текст библиотеки — только в журнал
     finally:
         monkeypatch.undo()
 
@@ -112,3 +113,19 @@ def test_busy_counter_is_released_after_failure(make):
     with pytest.raises(RuntimeError):
         instance.transcribe_detailed(np.zeros(SAMPLE_RATE, np.float32))
     assert instance._busy == 0  # иначе черновики замолчали бы навсегда
+
+
+def test_transcribe_survives_garbage_audio(make):
+    # None/список вместо звука — пустой результат, как слишком короткий звук, а не AttributeError на size
+    recognizer = make(_Model())
+    result = recognizer.transcribe_detailed(None)
+    assert result is not None and result.text == ""
+    result = recognizer.transcribe_detailed([0.0] * 100)
+    assert result is not None and result.text == ""
+
+
+def test_garbage_tokens_and_logprobs_fall_back_to_text(make):
+    # tokens/logprobs от модели мусором: остаётся только текст, а не ValueError/TypeError наружу
+    speech = np.zeros(SAMPLE_RATE, np.float32)
+    result = make(_Model(tokens=123, logprobs=["x"])).transcribe_detailed(speech)
+    assert result.text == "привет" and result.tokens is None and result.logprobs is None

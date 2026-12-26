@@ -7,6 +7,7 @@ QML просит картинку по адресу `image://icon/<имя>/<цв
 from __future__ import annotations
 
 import logging
+import math
 
 from PySide6.QtCore import QByteArray, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QImage, QPainter
@@ -88,18 +89,40 @@ ICONS: dict[str, tuple[str, bool]] = {
     ),
     "power": ('<path d="M12 4v7"/><path d="M7.3 6.9a7 7 0 1 0 9.4 0"/>', False),
     "bolt": ('<path d="M13 3.5 5.5 13.2h5.8L10.6 20.5l7.9-10h-5.8z"/>', False),
+    "calendar": ('<rect x="4" y="5.5" width="16" height="14.5" rx="2.5"/><path d="M8 3.5v4M16 3.5v4M4 10h16"/>', False),
+    "translate": ('<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.3 2.3 3.4 5.1 3.4 8.5s-1.1 6.2-3.4 8.5c-2.3-2.3-3.4-5.1-3.4-8.5s1.1-6.2 3.4-8.5z"/>', False),  # живой перевод (LT-1): глобус
 }
 
 
 def svg(name: str, color: str, opacity: float = 1.0) -> bytes:
     """SVG Tiny (так его понимает QtSvg): цвет hex, прозрачность отдельным атрибутом."""
-    body, filled = ICONS[name]
-    style = (FILL if filled else STROKE).format(c=color, o=f"{opacity:.3f}")
+    entry = ICONS.get(name) if isinstance(name, str) else None
+    if entry is None:  # незнакомый значок — пустая картинка, а не KeyError в QML
+        return b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"></svg>'
+    body, filled = entry
+    try:
+        level = float(opacity)  # прозрачность мусором: полная, а не ValueError «Unknown format code» в провайдере
+    except (TypeError, ValueError, OverflowError):
+        level = 1.0
+    if not math.isfinite(level):
+        level = 1.0  # NaN/Inf в разметку не подставляем
+    level = min(1.0, max(0.0, level))
+    style = (FILL if filled else STROKE).format(c=color, o=f"{level:.3f}")
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g {style}>{body}</g></svg>'.encode()
 
 
 def render(name: str, color: QColor | str, size: int) -> QImage:
-    color = QColor(color)
+    try:
+        qcolor = QColor(color)
+        if not qcolor.isValid():
+            qcolor = QColor(255, 255, 255)  # цвет строкой-мусором: белый значок, а не молчаливый чёрный
+    except (TypeError, ValueError, RuntimeError):
+        qcolor = QColor(255, 255, 255)  # цвет мусором: белый по умолчанию, а не TypeError из PySide
+    color = qcolor
+    try:
+        size = int(size)  # размер мусором: обычный значок 24, а не TypeError у QImage/QRectF
+    except (OverflowError, TypeError, ValueError):
+        size = 24
     image = QImage(size, size, QImage.Format.Format_ARGB32_Premultiplied)
     image.fill(Qt.GlobalColor.transparent)
     renderer = QSvgRenderer(QByteArray(svg(name, color.name(QColor.NameFormat.HexRgb), color.alphaF())))

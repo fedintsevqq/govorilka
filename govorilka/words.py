@@ -40,13 +40,17 @@ def _data_dir() -> Path:
             names = tar.getnames()
             if any(name.startswith("/") or ".." in Path(name).parts for name in names):
                 raise RuntimeError("подозрительный архив словаря")
-            tar.extractall(target)  # noqa: S202 — имена сверены строкой выше
+            try:
+                tar.extractall(target, filter="data")  # без путей за пределы папки (Python 3.12+)
+            except TypeError:  # Python < 3.11.4 filter= не знает — имена сверены строкой выше
+                tar.extractall(target)  # noqa: S202
         log.info("Словарь русского языка распакован в %s", target)
     return target
 
 _CYRILLIC = "абвгдеёжзийклмнопрстуфхцчшщъыьэюя"
 _ALPHABET = _CYRILLIC + _CYRILLIC.upper()
 MIN_LEN = 4  # короткие слова не трогаем: «уд», «сад» править нельзя
+MAX_LEN = 64  # длиннее — не слово, а мусор распознавания: перебор правок строит O(n²) строк и вешает чистку
 
 # Замены, которые распознавание путает чаще всего: безударные о/а, ы/и после согласных, е/и/я.
 _CONFUSABLE = {frozenset(pair) for pair in (("ы", "и"), ("о", "а"), ("е", "и"), ("е", "я"), ("а", "я"), ("у", "ю"), ("э", "е"), ("ё", "е"))}
@@ -76,6 +80,8 @@ def _analyzer() -> Any:
 
 def known(word: str) -> bool:
     """Есть ли слово в языке. Заглавные буквы не важны: «Ольге» — да, «марына» — нет."""
+    if not isinstance(word, str):  # мусор вместо слова — не слово, а не TypeError посреди фразы
+        return False
     morph = _analyzer()
     if morph is None or len(word) < 2:
         return False
@@ -85,6 +91,8 @@ def known(word: str) -> bool:
 @lru_cache(maxsize=100_000)
 def normal(word: str) -> str:
     """Нормальная форма слова: «встречами» → «встреча». Незнакомые слова остаются как есть."""
+    if not isinstance(word, str):
+        return ""
     morph = _analyzer()
     if morph is None or len(word) < 2:
         return word.lower()
@@ -130,8 +138,10 @@ def correction(word: str) -> str | None:
     списка имён — главный; иначе — единственный кандидат; иначе — единственная правдоподобная
     по звучанию замена. Остальное не трогаем: лучше осечка, чем выдуманное слово.
     """
+    if not isinstance(word, str):
+        return None
     morph = _analyzer()
-    if morph is None or len(word) < MIN_LEN or not all(c in _ALPHABET for c in word):
+    if morph is None or not MIN_LEN <= len(word) <= MAX_LEN or not all(c in _ALPHABET for c in word):
         return None
     low = word.lower()
     if morph.word_is_known(low):
@@ -145,7 +155,7 @@ def correction(word: str) -> str | None:
         return None
     from govorilka.names import known_name  # отложенный импорт: names → transcript → words
 
-    named = [cand for cand in candidates if known_name(cand.capitalize())]
+    named = [cand for cand in candidates if known_name(cand.capitalize(), exact=True)]
     if word[:1].isupper() and len(named) == 1:  # имя с заглавной — почти наверняка это оно
         return _fits_case(named[0], word)
     if word[:1].isupper() and len(candidates) > 1:
@@ -169,8 +179,16 @@ def candidates(word: str, limit: int = 3) -> list[str]:
     В отличие от correction() не боится нескольких кандидатов: выбирать человеку,
     поэтому в подсказку идут и «почти подходит» (имена и звуковые пары — первыми).
     """
+    if not isinstance(word, str):
+        return []
     morph = _analyzer()
-    if morph is None or len(word) < MIN_LEN or not all(c in _ALPHABET for c in word):
+    try:
+        limit = int(limit)
+    except (TypeError, ValueError):
+        limit = 3  # лимит мусором — обычный, а не TypeError на сравнении и срезе
+    if limit <= 0:
+        return []  # «покажи минус один вариант» срезом [:limit] отдавал почти весь список вместо пустого
+    if morph is None or not MIN_LEN <= len(word) <= MAX_LEN or not all(c in _ALPHABET for c in word):
         return []
     low = word.lower()
     if morph.word_is_known(low):
@@ -184,7 +202,7 @@ def candidates(word: str, limit: int = 3) -> list[str]:
         return []
     from govorilka.names import known_name  # отложенный импорт: names → transcript → words
 
-    named = [c for c in found if known_name(c.capitalize())]
+    named = [c for c in found if known_name(c.capitalize(), exact=True)]
     confusable = [c for c, edit in found.items()
                   if (len(edit) == 2 and frozenset(edit) in _CONFUSABLE) or edit <= {"ь", "ъ"}]
     rest = sorted(c for c in found if c not in named and c not in confusable)
@@ -198,6 +216,8 @@ def candidates(word: str, limit: int = 3) -> list[str]:
 
 def correct(text: str) -> str:
     """Правит осечки распознавания в тексте. Настоящие слова и незнакомые термины не трогает."""
+    if not isinstance(text, str):  # не текст — пустая строка, а не TypeError из re
+        return ""
     import re
 
     out = text

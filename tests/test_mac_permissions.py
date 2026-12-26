@@ -85,6 +85,16 @@ def test_helper_that_dies_silently_is_not_blamed_on_permissions(fake_helper):
     assert "помощник завершился" in str(caught.value)
 
 
+def test_missing_helper_binary_is_explained_without_os_text(monkeypatch):
+    def boom(*_args, **_kwargs):
+        raise OSError("secret-boom-123")
+
+    monkeypatch.setattr(audio_mac.subprocess, "Popen", boom)
+    with pytest.raises(audio_mac.AudioError) as caught:
+        open_capture()
+    assert "Не запустил помощника" in str(caught.value) and "secret" not in str(caught.value)
+
+
 def test_working_helper_delivers_audio_chunks(fake_helper):
     samples = np.full(4800, 0.25, dtype=np.float32)
     process = fake_helper(FakeProcess(["ready"], audio=samples.tobytes()))
@@ -137,6 +147,14 @@ def test_reset_is_offered_only_for_the_packaged_mac_app(monkeypatch):
     monkeypatch.setattr(permissions, "FROZEN", True)
     monkeypatch.setattr(permissions.sys, "platform", "win32")
     assert not permissions.can_reset()
+
+
+def test_request_ignores_a_garbage_key(monkeypatch):
+    # ключ мусором (нехешируемый список ронял проверку в словаре): просто ничего не делаем
+    monkeypatch.setattr(permissions.sys, "platform", "darwin")
+    assert permissions.request([]) is None
+    assert permissions.request(123) is None
+    assert permissions.request(None) is None
 
 
 def test_bundle_id_matches_the_one_in_the_build_spec():

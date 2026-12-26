@@ -10,7 +10,11 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+import math
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+import shutil
+import statistics
 import subprocess
 import sys
 import threading
@@ -23,10 +27,11 @@ from govorilka.audio import AudioError
 from govorilka.audio_base import PermissionDeniedError
 from urllib.parse import quote
 
-from govorilka import ai, assistant, desktop_apps, features, glossary, models, search, secrets_store, summary, textclean, tts, updates, version, words
+from govorilka import ai, assistant, brief, desktop_apps, docx_export, export, exporters, features, glossary, hwpreset, memory, models, rag_index, search, screenrec, secrets_store, summary, textclean, tts, updates, version, voice_commands, vox, words
 from govorilka.claude_bridge import ClaudeNotFoundError, build_prompt, open_in_claude
 from govorilka.dictation import Dictation, SpeechGate
-from govorilka.config import FROZEN, DATA_DIR, SOURCE_SYSTEM, SPEAKER_FILE, SPEAKER_OTHERS, Settings, load_settings, save_settings
+from govorilka.wakeword import WakeCapture
+from govorilka.config import FROZEN, DATA_DIR, SOURCE_MARK, SOURCE_MIC, SOURCE_NOTE, SOURCE_SYSTEM, SPEAKER_FILE, SPEAKER_OTHERS, Settings, load_settings, save_settings
 from govorilka.engines import Engines, load_engines
 from govorilka.filejob import CANCELLED, FileJob
 from govorilka.hotkeys import (
@@ -42,13 +47,52 @@ from govorilka.pipeline import TextEvent
 from govorilka.refine import refine_transcript, remember_names
 from govorilka.recognizer import RecognizerError
 from govorilka.session import Session
-from govorilka.transcript import Transcript, write_atomic
+from govorilka.screenrec import recover_incomplete_videos
+from govorilka.transcript import Transcript, Utterance, organize_transcripts, prune_old_videos, write_atomic
+from govorilka.translate import CloudTranslator, TranslateError
 from govorilka.voices import VoiceBook
 
 log = logging.getLogger(__name__)
 
+_SCREEN_UNSET = object()  # источник экрана не выбирали: сессия возьмёт главный экран по умолчанию (M1 шаг 4)
+
 AUTO_CHECK_DELAY_S = 8.0  # даём окну и моделям спокойно запуститься
 AUTO_CHECK_EVERY_S = 24 * 3600
+RECORDING_FREE_MIN = 500 * 1024 * 1024  # запас места под запись: текст пишется весь созвон, место должно быть заранее
+RECOGNITION_DELAY_MAX_S = 300.0  # волна 0 шаг 3: дольше пяти минут «задержка» — уже не задержка, а неправда
+RECOGNITION_LATENCY_WINDOW = 20  # LT-1 шаг 0: подпись показывает медиану последних замеров, а не последнее случайное значение
+
+
+def recognition_delay_s(elapsed: object, end: object) -> float:
+    """Задержка «сказал → текст» (волна 0 шаг 3): сколько прошло от конца фразы до её появления.
+
+    Оба значения — секунды от начала записи (настенный таймлайн pipeline; пауза его не сдвигает:
+    во время паузы звука нет, и метки фраз после неё остаются честными).
+    -1.0 — «неизвестно»: мусорный тип, NaN/inf, метки сильно разошлись или задержка абсурдна.
+    Мелкое расхождение меток (текст пришёл формально раньше конца фразы) — 0.0, а не минус.
+    """
+    for value in (elapsed, end):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            return -1.0
+    delay = float(elapsed) - float(end)
+    if delay > RECOGNITION_DELAY_MAX_S or delay < -1.0:
+        return -1.0
+    return max(delay, 0.0)
+
+
+def _disk_room_error(folder: Path) -> str | None:
+    """Причина, по которой не стоит начинать из-за места на диске, — или None, если место есть.
+
+    Диск не узнали — не мешаем начинать: если место кончится по ходу, запись и так скажет об этом.
+    """
+    try:
+        free = shutil.disk_usage(folder).free
+    except (OSError, TypeError, ValueError):
+        return None  # папка не похожа на путь (None от вызывающего): диск не узнали — не мешаем начинать
+    if free >= RECORDING_FREE_MIN:
+        return None
+    return (f"Не хватает места на диске: свободно {free // 1024**2} МБ, нужно хотя бы 500 МБ — "
+            "сохранённый текст должен помещаться на диск. Освободите место и попробуйте ещё раз")
 
 
 class AppState(str, Enum):
@@ -66,6 +110,8 @@ class Listener:
     def on_state(self, state: AppState) -> None: ...
     def on_status(self, text: str) -> None: ...
     def on_text(self, event: TextEvent) -> None: ...
+    def on_translation(self, utterance: Utterance) -> None: ...  # LT-1: реплика получила живой перевод — обновить ленту
+    def on_recognition_latency(self, seconds: float) -> None: ...  # волна 0 шаг 3: задержка «сказал → текст»; < 0 — неизвестно
     def on_level(self, source: str, level: float) -> None: ...
     def on_transcript(self, transcript: Transcript, path: Path) -> None: ...
     def on_file_progress(self, value: float) -> None: ...
@@ -78,7 +124,12 @@ class Listener:
     def on_models_unloaded(self) -> None: ...  # сборку мусора надо делать в главном потоке: из фонового она трогает объекты Qt
     def on_dictation(self, phase: str) -> None: ...  # "loading" / "listening" / "recognizing" / "" — диктовка закончилась
     def on_dictation_text(self, text: str) -> None: ...  # распознанный текст: окно вставит его у курсора
+    def on_wake_word(self) -> None: ...  # wake-word «Вокс» услышан в простое: окно ждёт команду
+    def on_wake_command(self, text: str) -> None: ...  # фраза после wake-слова — команда Vox
+    def on_wake_expired(self) -> None: ...  # wake-скан остановлен или команда не пришла вовремя
     def on_assistant(self, kind: str, text: str) -> None: ...  # подсказки: ready / question / answer / done / error / status / off
+    def on_disk_low(self, free_bytes: int) -> bool:  # M1 шаг 7 (FR-9): True — человек освободил место, пишем дальше
+        return False  # диалог показывать некому: видео остановится само (AC-9.2)
 
 
 @dataclass
@@ -120,6 +171,7 @@ class Controller:
         self.state = AppState.IDLE
         self.engines: Engines | None = None
         self.session: Session | None = None
+        self._screen_source_pending: object = _SCREEN_UNSET  # выбор пикера экрана: действовал на одну запись
         self.file_job: FileJob | None = None
         self.transcript: Transcript | None = None
         self.last_file: Path | None = None
@@ -134,8 +186,16 @@ class Controller:
         self._probe_country = ai.probe_country  # подменяются в тестах: настоящие проверки ходят в сеть
         self._reachable = ai.reachable
         self._dictation_run: _DictationRun | None = None
+        self._hw_preset_light: str | None = None  # волна 0 шаг 2: лёгкая модель, выбранная пресетом при старте (для подсказки)
+        self.recognition_latency_s = -1.0  # волна 0 шаг 3 / LT-1 шаг 0: медиана окна замеров «сказал → текст»; -1 — ещё неизвестно
+        self._latency_samples: list[float] = []  # последние честные задержки этой записи (окно медианы)
         self._assistant: assistant.CallAssistant | None = None
+        self._voice_tasks: list[str] = []  # этап 1: задачи, надиктованные «Вокс, запиши задачу: …» в этой записи
+        self._voice_tasks_lock = threading.Lock()
         self._dictation_lock = threading.Lock()
+        self._wake_lock = threading.Lock()  # фоновая прослушка «Вокс» (wakeword.WakeCapture): живёт только в простое
+        self._wake: WakeCapture | None = None
+        self._wake_starting = False
         self.hotkeys = hotkeys or HotkeyWatcher(
             on_trigger=listener.on_hotkey,
             on_error=listener.on_status,
@@ -148,9 +208,98 @@ class Controller:
 
     # ---------- жизненный цикл ----------
 
+    def set_screen_source(self, source: object) -> None:
+        """Выбор экрана из пикера на следующую запись (M1 шаг 4): QtScreenSource, False — без видео."""
+        self._screen_source_pending = source
+
+    def _take_screen_source(self) -> object:
+        """Забирает выбор пикера: действует ровно на одну запись, дальше — умолчание сессии."""
+        pending, self._screen_source_pending = self._screen_source_pending, _SCREEN_UNSET
+        return None if pending is _SCREEN_UNSET else pending
+
+    def _disk_low_dialog(self, free_bytes: object) -> bool:
+        """Диалог «мало места» для рекордера экрана (M1 шаг 7, AC-9.1): слушатель решает синхронно.
+
+        Только явное True слушателя значит «место освободили, продолжаем»; всё остальное —
+        остановить видео (звук и транскрипт продолжаются в любом случае).
+        """
+        try:
+            return self.listener.on_disk_low(int(free_bytes)) is True  # type: ignore[arg-type]
+        except Exception:  # noqa: BLE001 — диалог не состоялся: видео остановится само
+            log.exception("Диалог о месте на диске не состоялся")
+            return False
+
     def start(self) -> None:
         self.hotkeys.start()
+        self._sync_wake_listener()  # простой на старте: если тумблер включён — скан стартует фоном
         self._schedule_update_check(AUTO_CHECK_DELAY_S)
+        self._maybe_cleanup_videos()  # M1 шаг 7: автоудаление устаревшего видео — в фоне, не чаще раза в сутки
+        threading.Thread(target=self._recover_videos_once, name="video-recovery", daemon=True).start()  # M1 шаг 9
+        self._apply_hw_preset_once()  # волна 0 шаг 2: пресет под железо — до предзагрузки, она читает settings.model
+        if self.settings.preload_models:  # волна 0 шаг 1: модели в фоне — диктовка не ждёт загрузки
+            threading.Thread(target=self._preload_models_once, name="model-preload", daemon=True).start()
+        if not self.settings.folders_migrated:  # M1 шаг 3: первый запуск — раскладываем старое по папкам в фоне
+            threading.Thread(target=self._migrate_folders_once, name="folders-migration", daemon=True).start()
+
+    def _migrate_folders_once(self) -> None:
+        """Один раз: плоские записи переезжают в папки созвонов; маркер — в настройках (AC-7.3).
+
+        Идёт в фоне: поиск читает обе раскладки, поэтому окно не ждёт. Сбой — только журнал:
+        миграцию повторим при следующем запуске, а не теряем записи.
+        """
+        try:
+            moved = organize_transcripts(self.settings.transcripts_path)
+        except Exception:  # noqa: BLE001 — раскладка не должна ронять запуск приложения
+            log.exception("Не разложил старые записи по папкам")
+            return
+        if moved:
+            log.info("Разложил по папкам созвонов %d старых записей", moved)
+        self.settings = replace(self.settings, folders_migrated=True)
+        save_settings(self.settings)
+
+    def _maybe_cleanup_videos(self) -> None:
+        """Автоудаление видео старше срока (M1 шаг 7, FR-8): при запуске и старте записи, не чаще раза в сутки.
+
+        День последней проверки хранится в настройках; сама чистка — отдельный поток: окно не ждёт,
+        а сбой — только журнал (видео человек удалит руками, транскрипт чистка не трогает никогда).
+        """
+        from govorilka.config import sanitize_keep_days
+
+        days = sanitize_keep_days(getattr(self.settings, "record_keep_days", 365))
+        if days <= 0:
+            return  # «никогда»: чистки нет, и день не отмечаем — срок включат позже
+        from datetime import datetime
+
+        today = datetime.now().date().isoformat()
+        if getattr(self.settings, "video_cleanup_on", "") == today:
+            return
+        self.settings = replace(self.settings, video_cleanup_on=today)
+        save_settings(self.settings)
+        threading.Thread(target=self._cleanup_videos, args=(days,), name="video-cleanup", daemon=True).start()
+
+    def _recover_videos_once(self) -> None:
+        """Восстановление видео после краша при запуске (M1 шаг 9, AC-16.2): в фоне, сбой — только журнал.
+
+        Восстановленное не теряем молча: человеку уходит статусная строка рядом с транскриптами.
+        """
+        try:
+            recovered = recover_incomplete_videos(self.settings.transcripts_path)
+        except Exception:  # noqa: BLE001 — восстановление не должно ронять запуск приложения
+            log.exception("Не восстановил недописанные видео")
+            return
+        if recovered:
+            log.info("Восстановил недописанных видео после сбоя: %d", recovered)
+            self.listener.on_status(
+                f"Восстановил запись экрана после сбоя: {recovered} видео теперь рядом с транскриптами")
+
+    def _cleanup_videos(self, days: int) -> None:
+        try:
+            removed = prune_old_videos(self.settings.transcripts_path, days)
+        except Exception:  # noqa: BLE001 — чистка не должна ронять запуск приложения
+            log.exception("Не почистил устаревшее видео")
+            return
+        if removed:
+            log.info("Удалил устаревшее видео: %d записей (транскрипты остались)", removed)
 
     # ---------- обновления ----------
 
@@ -182,9 +331,9 @@ class Controller:
             except updates.UpdateError as exc:
                 error = str(exc)
                 log.info("Проверка обновлений не удалась: %s", exc)
-            except Exception as exc:  # noqa: BLE001 — проверка обновлений не должна ничего ронять
+            except Exception:  # noqa: BLE001 — проверка обновлений не должна ничего ронять
                 log.exception("Сбой проверки обновлений")
-                error = str(exc)
+                error = "Не получилось проверить обновления"
             log.info("Проверка обновлений (%s): у вас %s, новее: %s", "вручную" if manual else "сама", version.VERSION,
                      info.version if info else error or "нет")
             if info is not None and not manual and info.version == self.settings.skipped_update:
@@ -286,11 +435,18 @@ class Controller:
             notices.append(
                 "Похоже, ещё работает старая версия Говорилки. Закройте её, иначе горячая клавиша сработает в обеих."
             )
+        if self._hw_preset_light:  # волна 0 шаг 2: пресет выбрал лёгкую модель при этом старте — честно сказать
+            notices.append(
+                f"Компьютер слабоват для полной модели распознавания: Говорилка выбрала лёгкую версию ({self._hw_preset_light}) — "
+                "она занимает вчетверо меньше места и заметно меньше памяти, точность чуть ниже. "
+                "Полную модель можно вернуть в настройках, раздел «Модель распознавания»."
+            )
         return notices
 
     def shutdown(self) -> None:
         """Выход: дописать запись и расшифровку, остановить опрос клавиш."""
         self._closing = True
+        self._sync_wake_listener()  # _closing=True — скан глушится первым делом
         self._stop_assistant()
         summary.stop_all()  # итоги и подсказки на локальной модели: процесс с гигабайтами памяти не переживёт выход
         if self._update_timer is not None:
@@ -312,6 +468,7 @@ class Controller:
     def _set_state(self, state: AppState) -> None:
         self.state = state
         self.listener.on_state(state)
+        self._sync_wake_listener()  # wake-скан живёт только в IDLE: старт/стоп записи его глушат/возвращают
 
     # ---------- модели ----------
 
@@ -321,6 +478,40 @@ class Controller:
         with self._engines_lock:  # запись, диктовка и файл одновременно: модели грузятся один раз, а не трижды
             self.engines = load_engines(self.settings.model, self.listener.on_status, self.engines)
             return self.engines
+
+    def _apply_hw_preset_once(self) -> None:
+        """Волна 0 шаг 2 (OQ-P4): первый запуск — пресет под железо, один раз за жизнь
+        приложения (флаг `hw_preset_done` в настройках). Слабый компьютер получает
+        лёгкую int8-модель вместо полной; своё уже не трогаем (hwpreset решает).
+        Решение фиксируем даже на сильном железе: другой компьютер — другой старт,
+        а внутри одной установки выбор модели у человека, не у пресета."""
+        if self.settings.hw_preset_done:
+            return
+        cores, ram_gb = hwpreset.probe_hardware()
+        light = hwpreset.light_model_for(cores, ram_gb, self.settings.model)
+        self.settings = replace(self.settings, hw_preset_done=True, model=light or self.settings.model)
+        self._hw_preset_light = light
+        save_settings(self.settings)
+
+    def _preload_models_once(self) -> None:
+        """Волна 0 шаг 1 (OQ-P4): выбранная модель — в память сразу при старте приложения,
+        чтобы диктовка по хоткею не показывала «Загружаю модель…». Ничего не качаем:
+        если хоть одной модели нет на диске, пропускаем — её скачает первая запись
+        или диктовка, штатно и с прогрессом на экране, а не молча в фоне при старте.
+        Сбой загрузки — только журнал: старт не страдает, модели подгрузятся позже."""
+        try:
+            downloaded = (
+                models.is_downloaded("asr", self.settings.model)
+                and models.is_downloaded("vad", models.VAD_NAME)
+                and models.is_downloaded("se", models.SPEAKER_REPO)
+            )
+            if downloaded:
+                self._ensure_engines()
+        except Exception:  # noqa: BLE001 — предзагрузка не должна ронять старт приложения
+            log.exception("Предзагрузка моделей при старте не удалась")
+            return
+        if self.state == AppState.IDLE and self.session is None and self._dictation_run is None:
+            self._schedule_unload()  # как после сессии: простой выгрузит модели по сроку
 
     # ---------- память: модели выгружаются, когда запись не идёт ----------
 
@@ -367,32 +558,56 @@ class Controller:
         stopping = self._stopping is not None and self._stopping.is_alive()
         return self.state in (AppState.STARTING, AppState.STOPPING, AppState.FILE) or stopping
 
-    def toggle_recording(self, title: str = "") -> None:
+    def toggle_recording(self, title: str = "") -> bool:
         if self.state in (AppState.RECORDING, AppState.PAUSED):
             self.stop_recording()
-        elif not self.busy:
-            self.start_recording(title)
+            return True
+        return self.start_recording(title)
 
     def start_recording(self, title: str = "") -> bool:
         if self.state != AppState.IDLE or self.busy:
+            # отказ должен быть виден: горячая клавиша и меню в этот момент молчали бы зря
+            reason = {
+                AppState.FILE: "Идёт расшифровка файла: дождитесь её конца — запись начнётся после",
+                AppState.STARTING: "Запись уже запускается: подождите секунду",
+                AppState.STOPPING: "Запись ещё останавливается: подождите мгновение",
+            }.get(self.state, "Сейчас занято: дождитесь конца текущей работы")
+            self.listener.on_status(reason)
             return False
+        self.recognition_latency_s = -1.0  # волна 0 шаг 3: задержка прошлой записи к новой не относится
+        self._latency_samples.clear()  # LT-1 шаг 0: окно медианы новой записи начинаем с нуля
+        self.listener.on_recognition_latency(-1.0)
         self._set_state(AppState.STARTING)
+        self._maybe_cleanup_videos()  # M1 шаг 7: на старте записи тоже проверяем срок видео (фоном)
         threading.Thread(target=self._start_worker, args=(title,), name="start-recording", daemon=True).start()
         return True
 
     def _start_worker(self, title: str) -> None:
         try:
+            no_room = _disk_room_error(self.settings.transcripts_path)
+            if no_room:
+                self._set_state(AppState.IDLE)
+                self.listener.on_error(no_room)
+                return
             engines = self._ensure_engines()
             if self._closing:  # пока грузились модели, программу закрыли: устройства уже не открываем
                 self._set_state(AppState.IDLE)
                 return
+            # LT-2: облачный движок перевода сессия получит лениво через фабрику при первом переводе;
+            # локальный — штатный путь самой сессии (None)
+            translator_factory = self._cloud_translator if self.settings.translate_engine == "cloud" else None
             session = Session(
                 self.settings,
                 engines,
                 title,
                 on_text=self._on_session_text,
+                on_translation=self._on_session_translation,
+                translator_factory=translator_factory,
                 on_level=self.listener.on_level,
                 on_notice=self.listener.on_status,
+                screen_source=self._take_screen_source(),
+                disk_low_dialog=self._disk_low_dialog,
+                on_voice_command=self._session_voice_command,
             )
             session.start()
         except PermissionDeniedError as exc:
@@ -403,13 +618,16 @@ class Controller:
             self._set_state(AppState.IDLE)
             self.listener.on_error(str(exc))
             return
-        except Exception as exc:
+        except Exception:
             log.exception("Не удалось начать запись")
             self._set_state(AppState.IDLE)
-            self.listener.on_error(f"Не удалось начать запись: {exc}")
+            self.listener.on_error("Не удалось начать запись: подробности в журнале govorilka.log. "
+                                   "Проверьте микрофон и папку с транскриптами")
             return
         self.session = session
         self.transcript = session.transcript
+        with self._voice_tasks_lock:  # этап 1: голосовые задачи — на эту запись, прошлые не тянутся
+            self._voice_tasks = []
         self.last_file = session.path
         self.listener.on_transcript(session.transcript, session.path)
         self._set_state(AppState.RECORDING)
@@ -435,9 +653,9 @@ class Controller:
             try:
                 saved = session.stop()
                 self._after_recording(session)
-            except Exception as exc:  # что бы ни случилось, приложение не должно остаться в «Сохраняю…» с мёртвыми кнопками
+            except Exception:  # что бы ни случилось, приложение не должно остаться в «Сохраняю…» с мёртвыми кнопками
                 log.exception("Ошибка при остановке записи")
-                failure = f"Запись остановилась с ошибкой: {exc}. Проверьте папку с транскриптами."
+                failure = "Запись остановилась с ошибкой, подробности в журнале govorilka.log. Проверьте папку с транскриптами."
             finally:
                 self._set_state(AppState.IDLE)
             if failure:
@@ -455,11 +673,36 @@ class Controller:
 
     # ---------- подсказки в звонке ----------
 
+    def _on_session_translation(self, utterance: Utterance) -> None:
+        """Фоновый перевод дошёл до реплики (LT-1): окно обновляет ленту вторым заходом."""
+        self.listener.on_translation(utterance)
+
     def _on_session_text(self, event: TextEvent) -> None:
         self.listener.on_text(event)
+        if event.kind == "final" and event.source in (SOURCE_MIC, SOURCE_SYSTEM):
+            # волна 0 шаг 3: это и есть момент «сказал → текст» — для незаконченных фраз
+            # и служебных строк задержка нечестна, мусорные метки прежнее значение не стирают
+            session = self.session
+            delay = recognition_delay_s(session.elapsed() if session is not None else None, event.end)
+            if delay >= 0.0:
+                # LT-1 шаг 0: подпись — медиана окна, а не последнее значение: один выброс
+                # (длинная фраза, пауза) не должен изображать лаг всего распознавания.
+                # Тот же замер пишем в журнал — медиану для проверки критерия видно и там.
+                self._latency_samples.append(delay)
+                del self._latency_samples[:-RECOGNITION_LATENCY_WINDOW]
+                median = statistics.median(self._latency_samples)
+                log.info("Задержка распознавания: последняя %.2f с, медиана %.2f с (замеров в окне: %d)",
+                         delay, median, len(self._latency_samples))
+                if median != self.recognition_latency_s:
+                    self.recognition_latency_s = median
+                    self.listener.on_recognition_latency(median)
         helper = self._assistant
-        if helper is not None and event.kind == "final":
+        if helper is None:
+            return
+        if event.kind == "final":
             helper.feed(event.speaker, event.text, from_other=event.source == SOURCE_SYSTEM)
+        elif event.kind == "discard" and event.text:
+            helper.retract(event.speaker, event.text)  # эхо, убранное задним числом из транскрипта
 
     def _start_assistant(self) -> None:
         settings = self.settings
@@ -518,6 +761,19 @@ class Controller:
             raise assistant.AssistantError("Введите ключ API в настройках, раздел «Подсказки в звонке»")
         return assistant.ChatEndpoint(url, model, key)
 
+    def _cloud_translator(self) -> CloudTranslator:
+        """Облачный движок живого перевода (LT-2): провайдер и ключ — те же, что у подсказок.
+
+        Нет ключа/адреса — TranslateError с человеческим текстом: сессия покажет одно уведомление
+        и запись пойдёт без перевода (AC-T1.2), в сеть фабрика сама не ходит.
+        """
+        try:
+            endpoint = self.assistant_endpoint()
+        except assistant.AssistantError as exc:
+            raise TranslateError(str(exc)) from exc
+        direction = self.settings.translate_direction if self.settings.translate_direction in ("ru-en", "en-ru") else "ru-en"
+        return CloudTranslator(endpoint, direction)
+
     def assistant_answer_last(self) -> bool:
         helper = self._assistant
         return helper is not None and helper.answer_last()
@@ -552,29 +808,132 @@ class Controller:
         self.listener.on_status("Момент отмечен ★")
         return True
 
-    def edit_mark(self, utterance: object, text: str | None) -> bool:
-        """Подписать отметку своими словами («обсуждали баг по оплате») или убрать её (text=None)."""
+    # ---------- голосовые команды «Вокс» в микрофоне (этап 1) ----------
+
+    @property
+    def voice_tasks(self) -> list[str]:
+        """Задачи, надиктованные голосом в этой записи (копия: список живёт под замком)."""
+        with self._voice_tasks_lock:
+            return list(self._voice_tasks)
+
+    def _session_voice_command(self, command: voice_commands.VoiceCommand, event: object) -> None:
+        """Обработчик сессии: исполнить команду и показать подтверждение человеку.
+
+        Приходит из потока распознавания: короткая фраза в статус — визуальное подтверждение,
+        что «Вокс» услышан (голосом те же слова произносит кнопочный путь Vox).
+        """
+        self.listener.on_status(self.handle_voice_command(command))
+
+    def handle_voice_command(self, command: voice_commands.VoiceCommand) -> str:
+        """Исполнить голосовую команду «Вокс»: отметка, задача голосом, подсказка по 2 минутам.
+
+        Возвращает короткую фразу человеку. Служебная фраза в транскрипт не попадает
+        (сессия перехватила её раньше), задача видна служебной строкой и уходит в итоги.
+        """
+        if not isinstance(command, voice_commands.VoiceCommand):
+            return voice_commands.HELP_TEXT
+        session = self.session
+        if command.action == "mark":
+            if session is None:
+                return "Отметка ставится во время записи."
+            session.add_mark(command.arg or "Отметка")
+            return "Отметил ★"
+        if command.action == "task":
+            task = command.arg.strip()
+            if not task:
+                return "Не расслышал задачу: скажите «Вокс, запиши задачу: …»."
+            with self._voice_tasks_lock:
+                self._voice_tasks.append(task)
+            if session is not None:
+                session.add_note(f"Задача голосом: {task}")
+            return "Записал задачу."
+        if command.action == "hint":
+            return self.ask_hint(command.arg)
+        if command.action == "wake":
+            return "Слушаю."
+        return voice_commands.HELP_TEXT
+
+    def ask_hint(self, question: object = "") -> str:
+        """«Вокс, подскажи»: последние две минуты разговора — в движок подсказок, ответ — в его окно.
+
+        Тема из фразы («Вокс, что решили про бюджет?») не выбрасывается: модель получает
+        именно её вместе с выдержками. Работает и при выключенных автоподсказках: помощник
+        на время записи уже запущен настройкой assistant_enabled, а вопрос задаёт сам пользователь.
+        """
+        helper = self._assistant
+        if helper is None:
+            return ("Подсказки выключены: включите их, и «Вокс, подскажи» станет отвечать "
+                    "по последним двум минутам разговора.")
+        lines = self._recent_lines(120.0)
+        topic = question.strip() if isinstance(question, str) else ""
+        prompt = (f"Вопрос по последним двум минутам разговора: {topic}. Отвечай коротко и только по выдержкам."
+                  if topic else "Что решили, о чём договорились в последние две минуты? Ответь коротко.")
+        helper.ask_context(prompt, lines)
+        return "Подсказка — в окне подсказок."
+
+    def _recent_lines(self, window_s: float) -> list[str]:
+        """Реплики последних window_s секунд записи («Кто: текст»): контекст голосовой подсказки."""
+        transcript = self.transcript
+        if transcript is None:
+            return []
+        utterances = transcript.utterances
+        if not utterances:
+            return []
+        now = max(u.end if u.end >= 0 else u.start for u in utterances)
+        return [f"{u.speaker}: {u.text}" for u in utterances
+                if u.text and u.source not in (SOURCE_MARK, SOURCE_NOTE) and (u.end if u.end >= 0 else u.start) >= now - window_s]
+
+    def with_voice_tasks(self, summary_text: str) -> str:
+        """Итоги + голосовые задачи разделом «Задачи»: в итоговый Markdown и в чек-лист.
+
+        Без голосовых задач текст как есть; уже вплетённые (пометка «создано голосом»)
+        второй раз не добавляются.
+        """
+        if not isinstance(summary_text, str):
+            return summary_text
+        tasks = self.voice_tasks
+        if not tasks or "создано голосом" in summary_text:
+            return summary_text
+        section = "## Задачи\n\n" + "\n".join(f"- [ ] {task} (создано голосом)" for task in tasks)
+        return summary_text.rstrip() + "\n\n" + section + "\n"
+
+    def edit_mark(self, utterance: object, text: str | None) -> tuple[bool, bool]:
+        """Подписать отметку своими словами («обсуждали баг по оплате») или убрать её (text=None).
+
+        Возвращает (изменено, записано в файл): окно не должно говорить «в файле тоже»,
+        когда запись не удалась.
+        """
         if not self.transcript:
-            return False
+            return False, False
         if self.state in (AppState.STOPPING, AppState.FILE, AppState.STARTING):
             self.listener.on_error("Идёт обработка записи. Измените отметку через секунду.")
-            return False
+            return False, False
         changed = self.transcript.edit_note(utterance, text)  # type: ignore[arg-type]
-        if changed and not self.save_now():
+        if not changed:
+            # отметку уже убрали или уточнение заменило реплики: молча не применять (как в edit_utterance)
+            self.listener.on_error("Отметку изменить не удалось: она уже изменилась или была убрана. Список обновится — попробуйте ещё раз")
+            return False, False
+        saved = changed and self.save_now()
+        if changed and not saved:
             self.listener.on_error("Отметка изменилась в ленте, но файл сохранить не получилось: проверьте место на диске.")
-        return changed
+        return changed, bool(saved)
 
-    def edit_utterance(self, utterance: object, text: str) -> bool:
-        """Поправить реплику вручную: текст сохранится в ленте и в файле транскрипта."""
+    def edit_utterance(self, utterance: object, text: str) -> tuple[bool, bool]:
+        """Поправить реплику вручную: текст — в ленту и в файл. Возвращает (изменено, записано в файл)."""
         if not self.transcript:
-            return False
+            return False, False
         if self.state in (AppState.STOPPING, AppState.FILE, AppState.STARTING):
             self.listener.on_error("Идёт обработка записи. Поправьте реплику через секунду.")
-            return False
+            return False, False
         changed = self.transcript.edit_utterance(utterance, text)  # type: ignore[arg-type]
-        if changed and not self.save_now():
+        if not changed:
+            # реплику уже заменили (уточнение распознавания): молча не применять — человек должен знать
+            self.listener.on_error("Эта реплика уже изменилась. Список обновится — попробуйте ещё раз")
+            return False, False
+        saved = changed and self.save_now()
+        if changed and not saved:
             self.listener.on_error("Реплика изменилась в ленте, но файл сохранить не получилось: проверьте место на диске.")
-        return changed
+        return changed, bool(saved)
 
     def elapsed(self) -> float:
         return self.session.elapsed() if self.session else 0.0
@@ -589,6 +948,11 @@ class Controller:
         return True
 
     def _file_worker(self, path: Path) -> None:
+        no_room = _disk_room_error(self.settings.transcripts_path)
+        if no_room:
+            self._set_state(AppState.IDLE)
+            self.listener.on_error(no_room)
+            return
         try:
             job = FileJob(
                 path,
@@ -601,7 +965,8 @@ class Controller:
         except Exception as exc:
             log.exception("Не удалось начать расшифровку")
             self._set_state(AppState.IDLE)
-            self.listener.on_error(str(exc) if isinstance(exc, RecognizerError) else f"Не удалось начать расшифровку: {exc}")
+            self.listener.on_error(str(exc) if isinstance(exc, RecognizerError)
+                                   else "Не удалось начать расшифровку: файл недоступен или повреждён, подробности в журнале govorilka.log")
             return
         self.file_job = job
         self.transcript = job.transcript
@@ -683,17 +1048,26 @@ class Controller:
                 note += f", по разговору: {', '.join(result.heard)}"
             self.listener.on_status(note)
 
-    def rename_speaker(self, voice_id: str, name: str) -> int:
-        """Подписывает говорящего именем во всём транскрипте. Возвращает число изменённых реплик."""
+    def rename_speaker(self, voice_id: str, name: str) -> tuple[int, bool]:
+        """Подписывает говорящего именем во всём транскрипте.
+
+        Возвращает (сколько реплик изменено, записано ли в файл).
+        """
         if not self.transcript:
-            return 0
+            return 0, False
         if self.state in (AppState.STOPPING, AppState.FILE, AppState.STARTING):
             # голоса как раз уточняются: имя встало бы между чтением и записью результата и пропало бы
             self.listener.on_error("Голоса ещё уточняются. Подпишите человека через секунду.")
-            return 0
+            return 0, False
+        if not any((u.voice_id or u.speaker) == voice_id for u in self.transcript.utterances):
+            # ярлык уже убрало уточнение голосов: имя некуда ставить — человек должен знать, а не гадать
+            self.listener.on_error("Этого говорящего уже нет в разговоре: список свежих голосов обновится")
+            return 0, True
         changed = self.transcript.rename_voice(voice_id, name)
+        saved = False
         if changed:
-            if not self.save_now():
+            saved = self.save_now()
+            if not saved:
                 self.listener.on_error("Имя встало в ленту, но файл сохранить не получилось: проверьте место на диске.")
             if self.session is None and self.file_job is None:  # созвон окончен: сразу запоминаем голос
                 book = self._voicebook()
@@ -703,7 +1077,7 @@ class Controller:
                     except Exception:
                         log.exception("Не сохранил память голосов")
                         self.listener.on_error("Имя подписано, но голос в память сохранить не получилось")
-        return changed
+        return changed, saved
 
     def known_voices(self) -> list[str]:
         return self._book().names
@@ -733,12 +1107,51 @@ class Controller:
                 return False
         return True
 
-    def save_as(self, target: Path) -> str:
+    def save_as(self, target: Path, obsidian: bool = False) -> str:
         if not self.transcript or not self.transcript.utterances:
             raise ValueError("Пока нечего сохранять")
-        text = self.transcript.to_plain_text() if target.suffix.lower() == ".txt" else self.transcript.to_markdown()
+        try:
+            target = Path(target)  # путь строкой от окна — нормальный; мусором — русская ошибка ниже
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Не указан файл для сохранения") from exc
+        if target.suffix.lower() not in (".txt", ".srt", ".vtt"):  # этап 1: голосовые задачи — в итоговый Markdown
+            self.transcript.summary = self.with_voice_tasks(self.transcript.summary)
+        if target.suffix.lower() == ".srt":  # этап 3: субтитры из тех же реплик с таймкодами
+            write_atomic(target, exporters.to_srt(self.transcript.utterances))
+            return f"Сохранено: {target}"
+        if target.suffix.lower() == ".vtt":
+            write_atomic(target, exporters.to_vtt(self.transcript.utterances))
+            return f"Сохранено: {target}"
+        if target.suffix.lower() == ".docx":  # Word: zip с XML внутри, обычной записью текста тут не обойтись
+            docx_export.write(target, self.transcript.to_markdown())
+            return f"Сохранено: {target}"
+        if target.suffix.lower() == ".zip":  # пакет созвона: транскрипт + Word + видео по sidecar (волна 3, Q5)
+            export.write_package(target, self.transcript, self._package_video())
+            return f"Сохранено: {target}"
+        if target.suffix.lower() == ".txt":
+            text = self.transcript.to_plain_text()
+        elif obsidian:  # волна 3 (Q6): Markdown для Obsidian/Notion — frontmatter и [[wikilinks]]
+            text = export.obsidian_markdown(self.transcript)
+        else:
+            text = self.transcript.to_markdown()
         write_atomic(target, text)
         return f"Сохранено: {target}"
+
+    def _package_video(self) -> Path | None:
+        """Видео текущего созвона для пакета: по sidecar рядом с файлом транскрипта, как в окне видео."""
+        if not self.last_file:
+            return None
+        try:
+            info = screenrec.read_sidecar(self.last_file)
+        except Exception:  # noqa: BLE001 — sidecar мусором: пакет просто без видео
+            return None
+        return info.path if info is not None and info.path.is_file() else None
+
+    def markdown_for_export(self) -> str:
+        """Markdown для PDF: рендерит Qt-слой (QPdfWriter). Пустой разговор — та же ошибка, что у save_as."""
+        if not self.transcript or not self.transcript.utterances:
+            raise ValueError("Пока нечего сохранять")
+        return self.transcript.to_markdown()
 
     def plain_text(self) -> str:
         return self.transcript.to_plain_text() if self.transcript else ""
@@ -746,7 +1159,10 @@ class Controller:
     # ---------- итоги на локальной модели ----------
 
     def summary_model(self) -> summary.LlmModel:
-        """Модель итогов: выбранная в настройках или по умолчанию — подходящая памяти этого компьютера."""
+        """Модель итогов: своя GGUF по пути из настроек, иначе выбранная или по умолчанию под память."""
+        custom = summary.custom_model(getattr(self.settings, "summary_model_path", ""))
+        if custom is not None:  # своя модель (например, дообученная) важнее каталога — человек так сказал явно
+            return custom
         return summary.CATALOG_BY_KEY.get(self.settings.summary_model) or summary.CATALOG_BY_KEY[summary.default_llm()]
 
     def make_summary(self, on_status: Callable[[str], None], cancelled: Callable[[], bool] = lambda: False) -> str:
@@ -766,7 +1182,7 @@ class Controller:
             raise summary.SummaryError("Отменено")
         if not result:
             raise summary.SummaryError("Модель вернула пустой ответ. Попробуйте ещё раз или выберите другую модель")
-        transcript.summary = result
+        transcript.summary = self.with_voice_tasks(result)
         if path is not None:
             try:
                 write_atomic(path, transcript.to_markdown())
@@ -776,9 +1192,12 @@ class Controller:
 
     def set_summary(self, text: str) -> bool:
         """Правка итогов вручную (например, отметка «сделано» у задачи): переписывает и файл тоже."""
+        if not isinstance(text, str):
+            return False  # итоги мусором прежние не заменяют, а не пишут число в транскрипт
         transcript = self.transcript
         if transcript is None:
             return False
+        previous = transcript.summary
         transcript.summary = text
         path = self.last_file
         if path is None:
@@ -786,6 +1205,7 @@ class Controller:
         try:
             write_atomic(path, transcript.to_markdown())
         except OSError:
+            transcript.summary = previous  # память не должна расходиться с файлом
             return False
         return True
 
@@ -798,7 +1218,8 @@ class Controller:
         on_status("Спрашиваю нейросеть…")
         try:
             return summary.summarize(assistant.ApiChat(endpoint, cancelled), text, on_status, cancelled,
-                                     template=self.settings.summary_template)
+                                     template=self.settings.summary_template, length=self.settings.summary_length,
+                                     glossary=self.settings.project_glossary)
         except assistant.AssistantError as exc:
             if cancelled():
                 raise summary.SummaryError("Отменено") from None
@@ -825,7 +1246,8 @@ class Controller:
 
         threading.Thread(target=stop_on_cancel, name="summary-cancel", daemon=True).start()
         try:
-            return summary.summarize(server, text, on_status, cancelled, template=self.settings.summary_template)
+            return summary.summarize(server, text, on_status, cancelled, template=self.settings.summary_template,
+                                     length=self.settings.summary_length, glossary=self.settings.project_glossary)
         except summary.SummaryError:
             if cancelled():
                 raise summary.SummaryError("Отменено") from None
@@ -845,9 +1267,146 @@ class Controller:
             return True
         return False
 
-    def search_calls(self, query: str, speaker: str = "", days: int = 0) -> list[search.Match]:
-        """Умный поиск по прошлым созвонам в папке сохранённых расшифровок. Фильтры: участник и период."""
-        return search.search(self.settings.transcripts_path, query, speaker=speaker, days=days)
+    def search_calls(self, query: str, speaker: str = "", days: int = 0, kind: str = "") -> list[search.Match]:
+        """Умный поиск по прошлым созвонам в папке сохранённых расшифровок.
+
+        Фильтры: участник, период и смысловой сорт реплики (kind: decision/deadline/money — волна 3, Q4).
+        """
+        return search.search(self.settings.transcripts_path, query, speaker=speaker, days=days, kind=kind)
+
+    def memory_ask(self, question: str, on_status: Callable[[str], None],
+                   cancelled: Callable[[], bool] = lambda: False) -> memory.MemoryAnswer:
+        """Вопрос по памяти прошлых созвонов: выдержки архива — в модель, ответ — человеку.
+
+        Этап 4: сначала локальный RAG-индекс (rag_index.RagIndex — SQLite BM25 по всему архиву,
+        топ-5 фрагментов, ответ со ссылками [1], [2]); индекс синхронизируется инкрементально
+        прямо перед вопросом. Любая проблема индекса — честный откат на прежний ranked-поиск
+        (memory.ask), человек разницы не заметит. Способ ответа тот же, что у итогов: облако
+        по ключу, если включено, иначе модель на этом компьютере.
+        """
+        with self._llm_chat(on_status, cancelled) as chat:
+            try:
+                index = self._rag_index()
+                index.sync(self.settings.transcripts_path)
+                result = index.ask(question, chat, limit=5)
+                return memory.MemoryAnswer(result.answer, result.sources)  # type: ignore[arg-type]
+            except Exception:  # noqa: BLE001 — индекс недоступен: прежний путь памяти надёжнее падения
+                log.warning("RAG-индекс не ответил, память переходит на обычный поиск", exc_info=True)
+                return memory.ask(question, self.settings.transcripts_path, chat)
+
+    def _rag_index(self) -> rag_index.RagIndex:
+        """Индекс созвонов на все случаи жизни контроллера (создаётся один раз, лениво)."""
+        index = getattr(self, "_rag", None)
+        if index is None:
+            index = rag_index.RagIndex(rag_index.default_db_path())
+            self._rag = index
+        return index
+
+    def call_brief(self, title: str, notes: str, when: str, on_status: Callable[[str], None],
+                   cancelled: Callable[[], bool] = lambda: False) -> brief.BriefAnswer:
+        """Бриф перед созвоном (волна 2, Q4): договорённости и задачи с участниками из архива.
+
+        Модель та же, что у памяти и итогов: облако по ключу или локальная на этом компьютере.
+        """
+        with self._llm_chat(on_status, cancelled) as chat:
+            return brief.compose(title, notes, when, self.settings.transcripts_path,
+                                 self.settings.participant_names, chat)
+
+    @contextmanager
+    def _llm_chat(self, on_status: Callable[[str], None],
+                  cancelled: Callable[[], bool]) -> Iterator[Callable[..., str]]:
+        """Чат с моделью на время одного вопроса: облако по ключу или локальный сервер.
+
+        Ошибки облака и локальной модели переводятся в SummaryError с понятным текстом,
+        как принято у итогов; отмена человеком — «Отменено».
+        """
+        if self.settings.summary_cloud:
+            try:
+                endpoint = self.assistant_endpoint()
+            except assistant.AssistantError as exc:
+                raise summary.SummaryError(f"{exc} — или выключите облачные итоги в настройках, раздел «Итоги»") from exc
+            on_status("Спрашиваю нейросеть…")
+            try:
+                yield assistant.ApiChat(endpoint, cancelled).chat
+            except assistant.AssistantError as exc:
+                if cancelled():
+                    raise summary.SummaryError("Отменено") from None
+                raise summary.SummaryError(str(exc)) from exc
+            return
+        model = self.summary_model()
+        verdict, note = summary.fit(model, summary.total_ram_gb())
+        if verdict == "no":
+            raise summary.SummaryError(note + ". Выберите модель полегче в настройках, раздел «Итоги»")
+        engine = summary.ensure_engine(on_status, cancelled)
+        weights = summary.ensure_model(model, on_status, cancelled)
+        self.unload_models()  # модели распознавания сейчас не нужны: отдаём их гигабайт модели итогов
+        on_status(f"Загружаю {model.title}…")
+        server = summary.start_server(engine, weights, cancelled)
+        done = threading.Event()
+
+        def stop_on_cancel() -> None:  # «Отменить» обрывает и долгий ответ модели, как в итогах
+            while not done.wait(0.3):
+                if cancelled():
+                    server.stop()
+                    return
+
+        threading.Thread(target=stop_on_cancel, name="llm-cancel", daemon=True).start()
+        try:
+            yield server.chat
+        except summary.SummaryError:
+            if cancelled():
+                raise summary.SummaryError("Отменено") from None
+            raise
+        finally:
+            done.set()
+            server.stop()
+
+    def vox_command(self, text: object, on_status: Callable[[str], None],
+                    cancelled: Callable[[], bool] = lambda: False) -> str:
+        """Голосовая команда Vox (волна 2, Q5): фраза — в действие, человеку — короткий голосовой ответ.
+
+        Разбор фразы — vox.parse; исполнение переиспользует те же методы, что кнопки и горячие клавиши:
+        запись, пауза, отметка, итоги и память созвонов. Длинные ответы (итоги, память) показываются
+        в окне; голосом их читает бэкенд.
+        """
+        # этап 1: новые голосовые команды (задача/подсказка) разбирает строгий разбор voice_commands;
+        # кнопочная фраза уже без разбудителя, полная — с ним: пробуем оба входа, остальное — vox.parse
+        spoken = voice_commands.detect(text) or voice_commands.parse_rest(text)
+        if spoken is not None and spoken.action in ("task", "hint"):
+            return self.handle_voice_command(spoken)
+        if spoken is not None and spoken.action == "mark" and spoken.arg:
+            return self.handle_voice_command(spoken)
+        cmd = vox.parse(text)
+        if cmd.action == "record_start":
+            if self.state in (AppState.RECORDING, AppState.PAUSED):
+                return "Запись уже идёт."
+            return "Записываю." if self.start_recording() else "Сейчас не могу начать запись."
+        if cmd.action == "record_stop":
+            if self.state not in (AppState.RECORDING, AppState.PAUSED):
+                return "Запись не идёт."
+            self.stop_recording()
+            return "Запись остановлена, сохраняю."
+        if cmd.action == "pause":
+            if self.state not in (AppState.RECORDING, AppState.PAUSED):
+                return "Запись не идёт — пауза не нужна."
+            self.toggle_pause()
+            return "Пауза." if self.state == AppState.PAUSED else "Запись продолжается."
+        if cmd.action == "mark":
+            return "Отметил ★." if self.add_mark() else "Отметка ставится во время записи."
+        if cmd.action == "summary":
+            try:
+                self.make_summary(on_status, cancelled)
+            except summary.SummaryError as exc:
+                return str(exc)
+            return "Итоги готовы."
+        if cmd.action == "memory":
+            try:
+                return self.memory_ask(cmd.arg, on_status, cancelled).answer
+            except summary.SummaryError as exc:
+                return str(exc)
+        if cmd.action == "help":
+            return vox.HELP
+        return vox.UNKNOWN
 
     def glossary_pairs(self) -> list[tuple[str, str]]:
         """Пары личного словаря для окна настроек: (вариант, написание)."""
@@ -858,6 +1417,18 @@ class Controller:
 
     def glossary_remove(self, variant: str) -> bool:
         return glossary.remove_pair(variant)
+
+    def remember_word_fix(self, heard: str, fixed: str) -> bool:
+        """Ручная правка слова: со второй такой же пара уходит в личный словарь (волна 3, Q6)."""
+        return glossary.remember_fix(heard, fixed)
+
+    def word_fix_pairs(self, old: str, new: str) -> list[tuple[str, str]]:
+        """Пары «было → стало» из правки реплики целиком — для того же счётчика правок."""
+        return glossary.fix_pairs(old, new)
+
+    def word_fix_suggestion(self, word: str) -> str | None:
+        """Прошлая правка этого слова — подсказка в клике по слову раньше словарной."""
+        return glossary.fix_suggestion(word)
 
     def open_call(self, file: str | Path) -> bool:
         """Открывает файл прошлого созвона в программе по умолчанию. Только из папки расшифровок."""
@@ -977,7 +1548,9 @@ class Controller:
         except ClaudeNotFoundError as exc:
             return ClaudeResult(False, str(exc), clipboard=prompt)
         except OSError as exc:
-            return ClaudeResult(False, f"Не запустил Claude Code: {exc}")
+            log.warning("Не запустил Claude Code: %s", exc)
+            return ClaudeResult(False, "Не запустил Claude Code: не удалось открыть программу в рабочей папке. "
+                                       "Проверьте папку в настройках и что Claude Code установлен")
         return ClaudeResult(True, f"Открыл Claude Code с файлом {self.last_file.name}")
 
     # ---------- настройки ----------
@@ -995,6 +1568,30 @@ class Controller:
                     self._stop_assistant()
                     if settings.assistant_enabled and self.session is not None:
                         self._start_assistant()
+            if before.noise_suppression != settings.noise_suppression and self.session is not None:
+                # волна 1: шумоподавление переключается на лету, запись звука и текста продолжается
+                apply_noise = getattr(self.session, "set_noise_suppression", None)
+                if callable(apply_noise):
+                    try:
+                        apply_noise(settings.noise_suppression)
+                    except Exception:  # noqa: BLE001 — переключение шумодава не должно ронять запись разговора
+                        log.exception("Не применил переключение шумоподавления на лету")
+            if before.voice_commands_enabled != settings.voice_commands_enabled and self.session is not None:
+                # этап 1: команды «Вокс» включаются/выключаются на лету, запись не прерывается
+                apply_voice = getattr(self.session, "set_voice_commands", None)
+                if callable(apply_voice):
+                    try:
+                        apply_voice(settings.voice_commands_enabled)
+                    except Exception:  # noqa: BLE001 — переключение команд не должно ронять запись разговора
+                        log.exception("Не применил переключение голосовых команд на лету")
+            if before.record_screen != settings.record_screen and self.session is not None:
+                # M1 шаг 6 (AC-13.2): чип/трей/настройки едины; выключение видео — сразу, включение — со следующей записи
+                apply_screen = getattr(self.session, "set_screen_enabled", None)
+                if callable(apply_screen):
+                    try:
+                        apply_screen(settings.record_screen)
+                    except Exception:  # noqa: BLE001 — переключение экрана не должно ронять запись разговора
+                        log.exception("Не применил переключение записи экрана на лету")
         saved = save_settings(settings)
         self.apply_hotkey()
         if settings.check_updates and not before.check_updates:  # включили проверку: первая — вскоре, не после перезапуска
@@ -1005,9 +1602,9 @@ class Controller:
             try:
                 if autostart_on != autostart.is_enabled():
                     autostart.set_enabled(autostart_on)
-            except OSError as exc:
+            except OSError:
                 log.exception("Не удалось изменить автозапуск")
-                problems.append(f"Не получилось изменить автозапуск: {exc}")
+                problems.append("Не получилось изменить автозапуск: система не дала записать его. Подробности в журнале govorilka.log")
         return problems
 
     def change_settings(self, **changes: object) -> None:
@@ -1015,6 +1612,7 @@ class Controller:
 
     def apply_hotkey(self) -> None:
         self._apply_dictation_hotkey()
+        self._sync_wake_listener()  # тумблер «Вокс» применяется здесь же, при живой смене настроек
         if not self.settings.hotkey_enabled:
             self.hotkeys.set_chord(None)
             return
@@ -1043,6 +1641,68 @@ class Controller:
             return
         set_dictation(chord)
 
+    # ---------- wake-word «Вокс» ----------
+
+    def _wake_call(self, method: str, *args: object) -> None:
+        """Событие wake-слова окну; слушатели без метода (тестовые подмены) пропускаем молча."""
+        handler = getattr(self.listener, method, None)
+        if callable(handler):
+            handler(*args)
+
+    def _sync_wake_listener(self) -> None:
+        """Фоновая прослушка «Вокс» живёт только в простое при включённом тумблере.
+
+        Запись созвона и диктовка микрофон занимают сами — там сканировать нечего и нельзя мешать.
+        Вызывается из каждого перехода состояния: `_set_state`, старт/финиш диктовки, применение
+        настроек, старт и выход. Останов захвата — в отдельном потоке: GUI-поток не ждёт дозаписи.
+        """
+        want = (bool(getattr(self.settings, "vox_wake_enabled", False))
+                and not getattr(self, "_closing", False)
+                and self.state == AppState.IDLE and self.session is None and self._dictation_run is None)
+        stale: WakeCapture | None = None
+        launch = False
+        with self._wake_lock:
+            if self._wake is not None and not want:
+                stale, self._wake = self._wake, None
+            elif want and self._wake is None and not self._wake_starting:
+                self._wake_starting = True
+                launch = True
+        if stale is not None:
+            self._wake_call("on_wake_expired")  # карточку «Слушаю» гасим сразу, микрофон закроется потоком ниже
+            try:
+                threading.Thread(target=stale.stop, name="wake-stop", daemon=True).start()
+            except RuntimeError:  # интерпретатор завершается — поток не стартует; синхронизация не падает (аудит D-04)
+                log.warning("Wake-прослушка: поток остановки не запустился", exc_info=True)
+        if launch:
+            try:
+                threading.Thread(target=self._start_wake_listener, name="wake-start", daemon=True).start()
+            except RuntimeError:  # флаг старта сбрасываем, иначе прослушка больше никогда не поднимется
+                log.warning("Wake-прослушка: поток старта не запустился", exc_info=True)
+                with self._wake_lock:
+                    self._wake_starting = False
+
+    def _start_wake_listener(self) -> None:
+        """Модели грузятся в фоне (как у диктовки): первый partial не должен ждать загрузки на GUI-потоке."""
+        wake: WakeCapture | None = None
+        try:
+            engines = self._ensure_engines()
+            wake = WakeCapture(
+                engines,
+                on_wake=lambda: self._wake_call("on_wake_word"),
+                on_command=lambda text: self._wake_call("on_wake_command", text),
+                on_expire=lambda: self._wake_call("on_wake_expired"),
+            )
+            wake.start()
+        except Exception:  # noqa: BLE001 — моделей ещё нет или нет микрофона: следующий _sync попробует снова
+            log.info("Wake-word «Вокс» не стартовал (модели или микрофон недоступны)", exc_info=True)
+            with self._wake_lock:
+                self._wake_starting = False
+            return
+        with self._wake_lock:
+            self._wake_starting = False
+            self._wake = wake
+        self._sync_wake_listener()  # пока грузились, могла начаться запись — тогда глушим только что поднятое
+
     # ---------- диктовка ----------
 
     def start_dictation(self) -> None:
@@ -1053,6 +1713,7 @@ class Controller:
             run = _DictationRun()
             self._dictation_run = run
         self.listener.on_dictation("listening")  # уровень микрофона виден сразу, модели догрузятся после
+        self._sync_wake_listener()  # микрофон теперь у диктовки: wake-скан глушится до её конца
         threading.Thread(target=self._open_dictation, args=(run,), name="dictation", daemon=True).start()
 
     def stop_dictation(self, cancelled: bool = False) -> None:
@@ -1092,7 +1753,8 @@ class Controller:
         except Exception as exc:  # noqa: BLE001 — нет микрофона, модели не скачались: человек должен узнать
             log.exception("Диктовка не началась")
             self._end_dictation(run)
-            self.listener.on_error(f"Диктовка не началась: {exc}")
+            self.listener.on_error(str(exc) if isinstance(exc, RecognizerError)
+                                   else "Диктовка не началась: проверьте микрофон, подробности в журнале govorilka.log")
             return
         with self._dictation_lock:
             run.dictation = dictation
@@ -1117,7 +1779,8 @@ class Controller:
         except Exception as exc:  # noqa: BLE001
             log.exception("Диктовка не распознана")
             self._end_dictation(run)
-            self.listener.on_error(f"Не получилось распознать диктовку: {exc}")
+            self.listener.on_error(str(exc) if isinstance(exc, RecognizerError)
+                                   else "Не получилось распознать диктовку: подробности в журнале govorilka.log")
             return
         wait_released = getattr(self.hotkeys, "wait_released", None)
         if wait_released is not None:
@@ -1132,6 +1795,7 @@ class Controller:
         self.listener.on_dictation("")
         if self.state == AppState.IDLE and self.session is None:
             self._schedule_unload()
+        self._sync_wake_listener()  # диктовка кончилась — простой: скан «Вокс» возвращается, если включён
 
     @staticmethod
     def autostart_enabled() -> bool:
@@ -1147,12 +1811,24 @@ class Controller:
 
 
 def open_path(path: Path) -> None:
-    """Открывает файл или папку программой по умолчанию."""
-    if sys.platform == "darwin":
-        subprocess.run(["open", str(path)], check=False)
-    elif sys.platform == "win32":
+    """Открывает файл или папку программой по умолчанию.
+
+    Не получилось — OSError по-русски: check=False прятал и отсутствие программы открытия,
+    и её отказ, а человек видел «ничего не произошло»."""
+    if sys.platform == "win32":
         import os
 
-        os.startfile(path)  # noqa: S606 — проводник или программа для .md
-    else:
-        subprocess.run(["xdg-open", str(path)], check=False)
+        try:
+            os.startfile(path)  # noqa: S606 — проводник или программа для .md
+        except OSError as exc:
+            raise OSError(f"Не удалось открыть файл: {exc.strerror or exc}") from exc
+        return
+    command = ["open", str(path)] if sys.platform == "darwin" else ["xdg-open", str(path)]
+    try:
+        result = subprocess.run(command, check=False, timeout=15)
+    except subprocess.TimeoutExpired as exc:
+        raise OSError("Программа открытия не ответила за 15 секунд: попробуйте открыть файл из проводника") from exc
+    except OSError as exc:
+        raise OSError(f"Не нашлась программа, чтобы открыть файл ({command[0]})") from exc
+    if result.returncode != 0:
+        raise OSError("Программа по умолчанию не открыла файл")

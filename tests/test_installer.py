@@ -44,6 +44,41 @@ def test_verify_accepts_the_published_file_and_rejects_anything_else(tmp_path):
         installer.verify(text, info_for(text.read_bytes()))
 
 
+def test_verify_and_download_survive_garbage_path_info_and_missing_file(tmp_path):
+    # путь/данные обновления мусором и потерянный файл: русский InstallError,
+    # а не TypeError/AttributeError/FileNotFoundError наружу
+    good = tmp_path / "new.exe"
+    good.write_bytes(EXE)
+    with pytest.raises(installer.InstallError, match="Не указан файл"):
+        installer.verify(123, info_for(EXE))
+    with pytest.raises(installer.InstallError, match="нет контрольной суммы"):
+        installer.verify(good, 123)
+    with pytest.raises(installer.InstallError, match="не нашёлся"):
+        installer.verify(tmp_path / "нет файла.exe", info_for(EXE))  # скачивание оборвалось молча
+    with pytest.raises(installer.InstallError, match="Не указан файл"):
+        installer.download("https://github.com/x/y.exe", 123, 0, lambda status: None)
+
+
+def test_designated_requirement_survives_missing_codesign(tmp_path):
+    # инструмента нет (или не ответил вовремя): отпечатка просто нет, а не английский FileNotFoundError
+    def broken(cmd):
+        raise OSError("нет инструмента")
+
+    def silent(cmd):
+        raise TimeoutError("не ответил")
+
+    assert installer.designated_requirement(tmp_path / "app", run=broken) == ""
+    assert installer.designated_requirement(tmp_path / "app", run=silent) == ""
+
+    def talking(cmd):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(stdout='designated => certificate leaf = H"AB12"', stderr="лог")
+
+    text = installer.designated_requirement(tmp_path / "app", run=talking)
+    assert 'certificate leaf = H"AB12"' in text and "лог" in text
+
+
 @pytest.fixture
 def server(tmp_path, monkeypatch):
     """Локальный HTTP-сервер вместо GitHub (проверка адреса отключена только в тесте)."""
@@ -92,11 +127,12 @@ def test_prepare_explains_a_folder_without_write_access(tmp_path, monkeypatch):
     current = tmp_path / "Govorilka.exe"
 
     def denied(self, *a, **k):
-        raise PermissionError("отказано")
+        raise PermissionError("Permission denied")
 
     monkeypatch.setattr(Path, "write_bytes", denied)
-    with pytest.raises(installer.InstallError, match="нельзя записывать"):
+    with pytest.raises(installer.InstallError, match="нельзя записывать") as caught:
         installer.prepare(info_for(EXE), current, lambda _s: None)
+    assert "Permission denied" not in str(caught.value)
 
 
 def run_script(tmp_path, *, lock=False, max_wait=20, script_dir=None):
@@ -246,7 +282,8 @@ def test_stage_from_dmg_copies_the_app_and_always_detaches(tmp_path):
 
 
 def test_mac_refuses_to_replace_itself_from_a_dmg_or_quarantine():
-    assert installer.app_bundle(PurePosixPath("/Applications/Govorilka.app/Contents/MacOS/Govorilka")) == PurePosixPath("/Applications/Govorilka.app")
+    # сравниваем строкой: на Windows app_bundle вернёт WindowsPath, и равенство с PurePosixPath там ложно
+    assert installer.app_bundle(PurePosixPath("/Applications/Govorilka.app/Contents/MacOS/Govorilka")).as_posix() == "/Applications/Govorilka.app"
     assert installer.app_bundle(PurePosixPath("/usr/bin/python3")) is None
     assert "образа" in installer.mac_location_problem(PurePosixPath("/Volumes/Govorilka/Govorilka.app"))
     assert "образа" in installer.mac_location_problem(PurePosixPath("/private/var/folders/x/AppTranslocation/ABC/d/Govorilka.app"))
@@ -343,3 +380,72 @@ def test_broken_connection_mid_download_is_a_clear_error_without_leftovers(tmp_p
         installer.download("https://github.com/a/b", target, 1000, lambda _: None, allowed=("github.com",))
     assert not target.exists()
     assert list(tmp_path.glob("*.part")) == []  # половинка файла не осталась
+
+
+def test_network_failure_is_explained_without_english_text(tmp_path, monkeypatch):
+    import urllib.error
+
+    from govorilka import installer
+
+    def refused(*a, **k):
+        raise urllib.error.URLError("Connection refused")
+
+    monkeypatch.setattr("urllib.request.urlopen", refused)
+    with pytest.raises(installer.InstallError) as caught:
+        installer.download("https://github.com/a/b", tmp_path / "f.exe", 100, lambda _: None, allowed=("github.com",))
+    message = str(caught.value)
+    assert "соединение с интернетом" in message and "Connection refused" not in message
+    assert list(tmp_path.glob("*.part")) == []
+
+
+def test_mac_location_problem_accepts_string_path():
+    # строка пути вместо Path раньше роняла AttributeError на .parent
+    assert installer.mac_location_problem("/Applications/Govorilka.app") != "Программа запущена не из .app"  # путь строкой принят, .parent не падал
+    assert installer.mac_location_problem(123) == "Программа запущена не из .app"
+
+
+def test_verify_and_sha256_survive_garbage_inputs(tmp_path):
+    # путь строкой — норма; нет данных о релизе — русская ошибка про проверку, а не AttributeError
+    f = tmp_path / "x.bin"
+    f.write_bytes(b"MZabc")
+    assert installer.sha256_of(str(f)) == installer.sha256_of(f)
+    with pytest.raises(installer.InstallError):
+        installer.verify(f, None)
+
+
+def test_bundle_and_hash_helpers_survive_garbage(tmp_path):
+    # исполняемый файл мусором: .app не найден, а не AttributeError на parents
+    assert installer.app_bundle(123) is None
+    assert installer.app_bundle("строка") is None
+    # отпечаток мусором: пустая строка, а не TypeError из re
+    assert installer.leaf_hash(None) == ""
+    assert installer.leaf_hash(123) == ""
+    # папка мусором или отсутствующая: честная InstallError «нет программы», а не AttributeError/FileNotFoundError
+    for folder in (123, "строка", tmp_path / "нет-папки"):
+        with pytest.raises(installer.InstallError):
+            installer.find_app(folder)
+
+
+def test_install_and_mac_backup_survive_garbage():
+    # данные обновления/путь мусором: русский InstallError, а не сырой AttributeError
+    with pytest.raises(installer.InstallError):
+        installer.install(123, 123)
+    with pytest.raises(installer.InstallError):
+        installer.mac_backup(123)
+
+
+def test_verify_app_signature_wraps_missing_codesign():
+    # инструмента проверки нет: русский InstallError, а не сырой FileNotFoundError
+    def missing(_args):
+        raise FileNotFoundError("codesign")
+
+    with pytest.raises(installer.InstallError, match="подписи"):
+        installer.verify_app_signature(123, None, run=missing)
+
+
+def test_command_and_bat_survive_garbage():
+    # части команды/текст мусором: приведены к строкам (None — пусто), а не TypeError/AttributeError
+    assert installer._command([123, None, "a b"]) == '123 None "a b"'
+    assert installer._command("строка") == ""
+    assert installer._bat(123) == "123"
+    assert installer._bat(None) == ""

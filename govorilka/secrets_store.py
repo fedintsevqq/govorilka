@@ -136,21 +136,38 @@ def _linux_delete(name: str) -> None:
 # ---------- общий вход ----------
 
 
+def _bad_name(name: object) -> bool:
+    """Имя ключа не строка или пустое: такое имя превратится в «Govorilka:None» и секрет уйдёт не туда."""
+    return not isinstance(name, str) or not name
+
+
 def set_secret(name: str, value: str) -> None:
-    """Сохраняет секрет; пустое значение удаляет его."""
+    """Сохраняет секрет; пустое значение удаляет его.
+
+    Отказ хранилища — SecretError с русской причиной: вызывающий (окно) показывает её человеку,
+    а не «всё сохранено» и не английский текст subprocess."""
+    if _bad_name(name):
+        raise SecretError("Не указано имя ключа в хранилище паролей")
     if not value:
-        delete_secret(name)
+        delete_secret(name, strict=True)
         return
-    if sys.platform == "win32":
-        _win_set(name, value)
-    elif sys.platform == "darwin":
-        _mac_set(name, value)
-    else:
-        _linux_set(name, value)
+    try:
+        if sys.platform == "win32":
+            _win_set(name, value)
+        elif sys.platform == "darwin":
+            _mac_set(name, value)
+        else:
+            _linux_set(name, value)
+    except SecretError:
+        raise
+    except Exception as exc:  # noqa: BLE001 — подпроцесс хранилища не ответил вовремя и т.п.
+        raise SecretError("Хранилище паролей не ответило: попробуйте ещё раз") from exc
 
 
 def get_secret(name: str) -> str:
     """Секрет или пустая строка, если его нет или хранилище недоступно."""
+    if _bad_name(name):
+        return ""
     try:
         if sys.platform == "win32":
             return _win_get(name)
@@ -165,7 +182,12 @@ def get_secret(name: str) -> str:
     return ""
 
 
-def delete_secret(name: str) -> None:
+def delete_secret(name: str, strict: bool = False) -> None:
+    """Удаляет секрет. strict — отказ не прячем: он нужен там, где человеку обещают «ключ удалён»."""
+    if _bad_name(name):
+        if strict:
+            raise SecretError("Не указано имя ключа в хранилище паролей")
+        return
     try:
         if sys.platform == "win32":
             _win_delete(name)
@@ -174,6 +196,10 @@ def delete_secret(name: str) -> None:
         else:
             _linux_delete(name)
     except SecretError as exc:
+        if strict:
+            raise
         log.info("Хранилище паролей недоступно: %s", exc)
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        if strict:
+            raise SecretError("Хранилище паролей не ответило: попробуйте ещё раз") from exc
         log.exception("Не удалил ключ из хранилища паролей")

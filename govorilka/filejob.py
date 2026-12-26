@@ -18,8 +18,10 @@ from pathlib import Path
 
 import numpy as np
 
-from govorilka.config import SAMPLE_RATE, SOURCE_FILE, SPEAKER_FILE, Settings
+from govorilka.chapters import boundaries as chapter_boundaries
+from govorilka.config import DATA_DIR, SAMPLE_RATE, SOURCE_FILE, SPEAKER_FILE, Settings
 from govorilka.engines import Engines
+from govorilka import project_glossary
 from govorilka.pipeline import PhraseProcessor, TextEvent
 from govorilka.segmenter import Segmenter
 from govorilka.speakers import Diarizer
@@ -62,9 +64,19 @@ def decode_audio(path: Path) -> DecodedAudio:
     import av
 
     try:
+        path = Path(path)
+    except (TypeError, ValueError) as exc:
+        raise FileJobError("Не нашёл файл: укажите аудиофайл на диске") from exc
+
+    try:
         container = av.open(str(path))
     except av.FFmpegError as exc:
-        raise FileJobError(f"Не открыл файл: {exc}") from exc
+        log.info("Не открыл %s: %s", path, exc)  # подробности ffmpeg — только в журнал, человеку — по-русски
+        if not path.exists():
+            raise FileJobError(f"Не нашёл файл «{path.name}»: возможно, его переместили или удалили") from exc
+        if path.is_dir():
+            raise FileJobError(f"«{path.name}» — это папка, а не аудиофайл") from exc
+        raise FileJobError("Не открыл файл: похоже, это не аудио и не видео, или файл повреждён") from exc
     if not container.streams.audio:
         container.close()
         raise FileJobError("В файле нет звуковой дорожки")
@@ -85,7 +97,8 @@ def decode_audio(path: Path) -> DecodedAudio:
                 yield DecodedChunk(samples, position / SAMPLE_RATE)
                 position += len(samples)
         except av.FFmpegError as exc:
-            raise FileJobError(f"Файл повреждён или не читается: {exc}") from exc
+            log.info("Чтение %s прервалось: %s", path, exc)
+            raise FileJobError("Файл повреждён или не читается до конца: что успели распознать, то сохраним") from exc
         finally:
             container.close()
 
@@ -104,11 +117,18 @@ class FileJob:
         on_progress: Callable[[float], None],
         on_done: Callable[[Path | None, str | None], None],
     ) -> None:
+        try:
+            path = Path(path)
+        except (TypeError, ValueError) as exc:
+            raise FileJobError("Не указан файл для расшифровки") from exc
         self.source_path = path
-        self.transcript = Transcript(datetime.now(), path.stem, settings.participant_names)
-        self.saver = AutoSaver(self.transcript, settings.transcripts_path)
+        # настройки мусором: умолчания полей, а не AttributeError в конструкторе
+        self.transcript = Transcript(datetime.now(), path.stem, getattr(settings, "participant_names", ()))
+        self.saver = AutoSaver(self.transcript, getattr(settings, "transcripts_path", None) or DATA_DIR)
         self._engines = engines
-        self._diarize = settings.split_speakers
+        self._diarize = bool(getattr(settings, "split_speakers", False))
+        # этап 3: термины проекта из настроек — та же фонетическая правка, что в живой записи
+        self._glossary_terms = project_glossary.parse_terms(getattr(settings, "project_glossary", ""))
         self._on_text = on_text
         self._on_progress = on_progress
         self._on_done = on_done
@@ -136,12 +156,17 @@ class FileJob:
             self._transcribe()
         except FileJobError as exc:
             error = str(exc)
-        except Exception as exc:
+        except Exception:
             log.exception("Ошибка расшифровки файла %s", self.source_path)
-            error = f"Ошибка расшифровки: {exc}"
+            # текст случайного исключения библиотеки человек не поймёт — подробности только в журнале
+            error = "Ошибка расшифровки: не получилось прочитать или распознать файл. Подробности в журнале govorilka.log"
         if self._cancel.is_set() and error is None:
             error = CANCELLED
         # даже при ошибке сохраняем всё, что успели расшифровать
+        try:  # волна 3 (Q5): длинный файл нарезаем на главы перед записью; сбой нарезки — просто без глав
+            self.transcript.chapters = chapter_boundaries(self.transcript.utterances)
+        except Exception:
+            log.exception("Не смог нарезать длинный файл на главы")
         saved = self.saver.save() if self.transcript.utterances else None
         if saved is None and self.transcript.utterances and error is None:
             error = f"Не смог сохранить транскрипт: {self.saver.path}"
@@ -160,7 +185,7 @@ class FileJob:
         self.diarizer = diarizer
         processor = PhraseProcessor(
             SOURCE_FILE, SPEAKER_FILE, self._engines.recognizer, self._collect, diarizer,
-            on_relabel=self.transcript.relabel,
+            on_relabel=self.transcript.relabel, glossary_terms=self._glossary_terms,
         )
         segmenter = Segmenter(detector=self._engines.vad.detector())
         reported = -1.0

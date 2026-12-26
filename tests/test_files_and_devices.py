@@ -153,6 +153,30 @@ def test_only_the_dead_source_is_reopened(session):
     assert "пропало" in notices[-1]
 
 
+def test_late_system_phrase_retracts_the_mic_echo_it_explains(monkeypatch, tmp_path):
+    # микрофон услышал колонки раньше, чем их фраза дошла из системного источника:
+    # поздняя реплика собеседника отзывает уже показанную реплику-эхо отдельным discard-событием
+    from govorilka.pipeline import TextEvent
+
+    monkeypatch.setattr(session_module, "AudioSystem", FakeAudio)
+    FakeAudio.signature = ("out-1", "in-1")
+    FakeAudio.opened = []
+    engines = type("E", (), {"recognizer": None, "vad": type("V", (), {"detector": lambda self: FakeDetector()})(),
+                             "speakers": type("S", (), {"embed": lambda self, a: a})()})()
+    events = []
+    s = session_module.Session(
+        Settings(transcripts_dir=str(tmp_path)), engines, "t", events.append, lambda *a: None
+    )
+    echo_text = "собака лает громко сегодня"
+    s._handle_text(TextEvent("mic", "Я", "final", echo_text, 0.0, 2.0))
+    s._handle_text(TextEvent("system", "Собеседник 1", "final", echo_text, 0.5, 2.5))
+    assert [u.source for u in s.transcript.utterances] == ["system"]
+    kinds = [(e.kind, e.text) for e in events]
+    assert kinds[0] == ("final", echo_text)
+    assert any(kind == "discard" and text.casefold() == echo_text for kind, text in kinds)
+    assert kinds[-1] == ("final", echo_text)  # discard эха приходит раньше самой фразы собеседника
+
+
 def test_nothing_happens_when_devices_are_the_same(session):
     s, notices = session
     s._check_devices()
@@ -221,3 +245,72 @@ def test_default_mic_falls_back_and_reports_a_missing_microphone_as_audio_error(
             sys.modules["pyaudiowpatch"] = previous
         else:
             sys.modules.pop("pyaudiowpatch", None)
+
+
+# ---------- участники созвона из окна приложения ----------
+
+
+def _session_for_names(monkeypatch, tmp_path, **settings_changes):
+    monkeypatch.setattr(session_module, "AudioSystem", FakeAudio)
+    monkeypatch.setattr(session_module, "WATCH_EVERY_S", 3600)
+    FakeAudio.signature = ("out-1", "in-1")
+    FakeAudio.opened = []
+    FakeAudio.loopback_ok = True
+    engines = type("E", (), {"recognizer": None, "vad": type("V", (), {"detector": lambda self: FakeDetector()})(),
+                             "speakers": type("S", (), {"embed": lambda self, a: a})()})()
+    notices: list[str] = []
+    settings = Settings(transcripts_dir=str(tmp_path), **settings_changes)
+    session = session_module.Session(settings, engines, "t", lambda e: None, lambda *a: None, notices.append)
+    return session, notices
+
+
+def test_participants_are_read_from_the_window_of_the_call(monkeypatch, tmp_path):
+    import time
+
+    monkeypatch.setattr(
+        session_module.windownames, "read", lambda budget_s=4.0: ("zoom.us", ["Аня Орлова", "Борис Ким"]),
+    )
+    session, notices = _session_for_names(monkeypatch, tmp_path)
+    session.start()
+    try:
+        end = time.monotonic() + 2
+        while time.monotonic() < end and not session.transcript.names:
+            time.sleep(0.01)  # чтение окна идёт в фоне: запись его не ждёт
+        assert session.transcript.names == ("Аня Орлова", "Борис Ким")
+        assert any("zoom.us" in note and "Аня Орлова" in note for note in notices)
+    finally:
+        session.stop()
+
+
+def test_names_from_settings_win_over_the_window(monkeypatch, tmp_path):
+    import time
+
+    calls: list[int] = []
+    monkeypatch.setattr(
+        session_module.windownames, "read",
+        lambda budget_s=4.0: (calls.append(1), ("zoom.us", ["Аня Орлова"]))[1],
+    )
+    session, notices = _session_for_names(monkeypatch, tmp_path, participants="Иван Иванов")
+    session.start()
+    try:
+        time.sleep(0.1)  # если бы поток читал окно, read() успел бы вызваться
+        assert calls == [] and session.transcript.names == ("Иван Иванов",) and notices == []
+    finally:
+        session.stop()
+
+
+def test_window_is_not_read_without_split_speakers(monkeypatch, tmp_path):
+    import time
+
+    calls: list[int] = []
+    monkeypatch.setattr(
+        session_module.windownames, "read",
+        lambda budget_s=4.0: (calls.append(1), ("zoom.us", ["Аня Орлова"]))[1],
+    )
+    session, _notices = _session_for_names(monkeypatch, tmp_path, split_speakers=False)
+    session.start()
+    try:
+        time.sleep(0.1)
+        assert calls == [] and session.transcript.names == ()
+    finally:
+        session.stop()

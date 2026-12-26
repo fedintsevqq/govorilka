@@ -124,6 +124,8 @@ def _windows_exe_on_any_drive(app: DesktopApp) -> str | None:
 def find(key: str) -> str | None:
     """Чем открывать приложение: путь, схема ссылок или идентификатор в меню «Пуск». None — не установлено.
     Результат запоминается: поиск в системе небыстрый."""
+    if not isinstance(key, str):
+        return None  # ключ мусором: нехешируемый тип ронял поиск в словаре TypeError-ом
     app = APPS.get(key)
     if app is None:
         return None
@@ -152,19 +154,25 @@ def installed(key: str) -> bool:
 
 def open_link(url: str) -> None:
     """Открывает ссылку приложения (claude://…)."""
-    if sys.platform == "win32":
-        os.startfile(url)  # type: ignore[attr-defined]  # noqa: S606 — ссылка собрана нами
-    elif sys.platform == "darwin":
-        subprocess.Popen(["open", url])
-    else:
-        subprocess.Popen(["xdg-open", url])
+    if not isinstance(url, str) or not url:
+        raise ValueError("Нужна ссылка приложения, например claude://claude.ai/new")
+    try:
+        if sys.platform == "win32":
+            os.startfile(url)  # type: ignore[attr-defined]  # noqa: S606 — ссылка собрана нами
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", url])
+        else:
+            subprocess.Popen(["xdg-open", url])
+    except OSError as exc:  # программы открытия нет: по-русски, а не английский FileNotFoundError
+        raise OSError("Не получилось открыть ссылку приложения") from exc
 
 
 def launch(key: str) -> None:
     """Запускает приложение (если уже открыто — выводит вперёд)."""
     target = find(key)
     if target is None:
-        raise OSError(f"{APPS[key].name} не установлен")
+        known = APPS[key].name if isinstance(key, str) and key in APPS else "Приложение"
+        raise OSError(f"{known} не установлен")  # неизвестный ключ — понятная ошибка, а не KeyError
     if sys.platform == "darwin":
         subprocess.Popen(["open", "-a", target])
     elif sys.platform == "win32":

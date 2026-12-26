@@ -130,3 +130,36 @@ def test_prefetch_returns_whether_it_downloaded(monkeypatch):
 
     monkeypatch.setattr(models, "missing", lambda name: [])
     assert models.prefetch("gigaam-v3-e2e-rnnt", statuses.append) is False
+
+
+def test_models_helpers_survive_garbage():
+    # None вместо счётчиков/путей раньше ронял TypeError/AttributeError в прогрессе загрузки
+    assert "Скачиваю" in models.format_progress("l", None, None)
+    assert models.folder_bytes(None) == 0
+    assert models.local_dir(None) == models.local_dir("")
+    assert all(kind != "asr" for kind, _, _ in models.missing(None))  # без имени не предлагаем качать asr
+
+
+def test_format_progress_survives_garbage_inputs():
+    # общий объём мусором — «просто мегабайты», а не TypeError на делении в статусе загрузки
+    from govorilka.models import format_progress
+
+    assert format_progress("модель", "x", "y").startswith("Скачиваю модель: 0 МБ")
+    assert format_progress(None, None, None).startswith("Скачиваю None: 0 МБ")
+    assert "из" not in format_progress("модель", 5, "мусор")
+
+
+def test_quantization_survives_garbage_name():
+    # имя мусором: квантизация неизвестна (None), а не ModelError из parse
+    assert models._quantization("asr", None) is None
+    assert models._quantization("asr", 123) is None
+    assert models._quantization("vad", None) is None
+    assert models._quantization("asr", "gigaam-v3-e2e-ctc") is None
+
+
+def test_ensure_downloaded_rejects_garbage_kind():
+    # вид модели мусором: русская ValueError, а не сырой KeyError из словаря резолверов
+    with pytest.raises(ValueError, match="Неизвестный вид модели"):
+        models.ensure_downloaded("мусор", 123, 123, 123)
+    with pytest.raises(ValueError, match="Неизвестный вид модели"):
+        models.ensure_downloaded(123, None, None, 123)

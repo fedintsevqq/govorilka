@@ -15,8 +15,9 @@ AbstractButton {
     readonly property int leftPad: trailing ? 20 : 14
     readonly property int rightPad: trailing ? 6 : 14
     readonly property int extras: (leadingIcon ? 18 + 8 : 0) + (trailing ? 10 + 32 : 0)
-    // ширина считается от текста; если раскладка дала меньше, подпись сокращается многоточием, а не вылезает
-    implicitWidth: leftPad + extras + label.implicitWidth + rightPad
+    // ширина считается от текста при обычном шрифте (образец probe, а не label — иначе петля:
+    // ширина кнопки влияет на подгонку шрифта, а подгонка — на ширину кнопки)
+    implicitWidth: leftPad + extras + probe.implicitWidth + rightPad
     focusPolicy: Qt.TabFocus
     hoverEnabled: true
     Accessible.name: text
@@ -60,13 +61,24 @@ AbstractButton {
                 size: 18
                 color: control.variant === "danger" ? Theme.record : Theme.text
             }
+            Text {   // невидимый образец: ширина подписи при обычном шрифте — чтобы подгонять размер без зацикливания
+                id: probe
+                visible: false
+                text: control.text
+                font.pixelSize: Theme.fontBody
+                font.weight: Font.DemiBold
+            }
             Text {
                 id: label
                 anchors.verticalCenter: parent.verticalCenter
-                width: Math.min(implicitWidth, Math.max(0, control.width - control.leftPad - control.extras - control.rightPad))
+                readonly property int avail: Math.max(0, control.width - control.leftPad - control.extras - control.rightPad)
+                width: Math.min(implicitWidth, avail)
                 elide: Text.ElideRight
                 text: control.text
-                font.pixelSize: Theme.fontBody
+                // подпись должна помещаться целиком: не влезает — шрифт чуть меньше, но не мельче11
+                font.pixelSize: probe.implicitWidth <= avail
+                    ? Theme.fontBody
+                    : Math.max(11, Math.floor(Theme.fontBody * avail / Math.max(1, probe.implicitWidth)))
                 font.weight: Font.DemiBold
                 color: control.primary ? Theme.fgAccent : (control.variant === "danger" ? Theme.record : Theme.text)
             }

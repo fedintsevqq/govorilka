@@ -59,6 +59,14 @@ def test_exec_with_spaces_stays_one_command(linux, monkeypatch):
     autostart.set_enabled(True)
     entry = autostart.registered_command()
     assert "Мои программы" in entry and entry.endswith("--background")
+    # формат .desktop понимает двойные кавычки XDG, а не shell-одинарные от shlex
+    assert entry == '"/home/user/Мои программы/govorilka" --background'
+
+
+def test_exec_line_doubles_percents_and_escapes_quotes():
+    assert autostart._linux_exec_line(["/путь/100%/gov", "--background"]) == '"/путь/100%%/gov" --background'
+    assert autostart._linux_exec_line(['/путь/"x"/gov']) == '"/путь/\\"x\\"/gov"'
+    assert autostart._linux_exec_line(["/usr/bin/gov"]) == "/usr/bin/gov"
 
 
 def test_refresh_repairs_a_stale_path(linux, monkeypatch):
@@ -110,3 +118,35 @@ def test_unknown_platform_is_refused(monkeypatch):
         autostart.set_enabled(True, ["/usr/local/bin/govorilka"])
     assert autostart.is_enabled() is False
     assert autostart.registered_command() is None
+
+
+def test_registered_command_tolerates_a_broken_launch_agent(tmp_path, monkeypatch):
+    # руками правленный LaunchAgent: корень plist — массив, а ProgramArguments — строка.
+    # Раньше: AttributeError (ронял проверку автозапуска), а строка превращалась в «/ b i n /…»
+    import plistlib
+
+    monkeypatch.setattr(autostart.sys, "platform", "darwin")
+    broken = tmp_path / "broken.plist"
+    broken.write_bytes(plistlib.dumps(["Не словарь"]))
+    assert autostart.registered_command(agent_path=broken) is None
+    broken.write_bytes(plistlib.dumps({"ProgramArguments": "/bin/echo"}))
+    assert autostart.registered_command(agent_path=broken) is None
+
+
+def test_exec_line_escapes_newline_inside_argument():
+    # перевод строки в аргументе рвал файл .desktop на две строки: вторая могла стать своей директивой
+    line = autostart._linux_exec_line(["govorilka", "первая\nExec=чужая программа"])
+    assert "\n" not in line and "\\n" in line
+
+
+def test_autostart_helpers_survive_garbage():
+    # None вместо пути/команды — «не из образа» и пустой plist, а не TypeError
+    assert autostart.unstable_location(None) is False
+    assert autostart.unstable_location(123) is False
+    assert autostart.launch_agent_plist(None) == autostart.launch_agent_plist([])
+
+
+def test_launch_agent_plist_survives_garbage_command():
+    # команда мусором: пустой список аргументов, а не TypeError и не буквы строки в plist
+    assert autostart.launch_agent_plist(123) == autostart.launch_agent_plist([])
+    assert autostart.launch_agent_plist("строка") == autostart.launch_agent_plist([])

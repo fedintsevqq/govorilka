@@ -67,6 +67,8 @@ def test_unknown_voice_is_refused(voices_dir):
     with pytest.raises(tts.TtsError) as caught:
         tts.ensure_voice("нет-такого")
     assert "Неизвестный голос" in str(caught.value)
+    with pytest.raises(tts.TtsError):  # папку из строки настроек не строим: «../» не должна уводить из tts/
+        tts.voice_dir("../../etc")
 
 
 def test_existing_voice_is_not_downloaded_again(voices_dir, monkeypatch):
@@ -75,6 +77,8 @@ def test_existing_voice_is_not_downloaded_again(voices_dir, monkeypatch):
     onnx = folder / "ru_RU-dmitri-medium.onnx"
     onnx.write_bytes(b"ready")
     (folder / "ru_RU-dmitri-medium.onnx.json").write_bytes(b"{}")
+    import hashlib
+    monkeypatch.setitem(tts.VOICES["dmitri"], "sha256", hashlib.sha256(b"ready").hexdigest())
     fake_requests(monkeypatch, _Response(fail=AssertionError("качать не должны")))
     assert tts.ensure_voice("dmitri") == onnx
 
@@ -83,6 +87,8 @@ def test_voice_download_writes_both_files(voices_dir, monkeypatch):
     statuses = []
     seen = []
     fake_requests(monkeypatch, _Response(b"weights"), seen)
+    import hashlib
+    monkeypatch.setitem(tts.VOICES["irina"], "sha256", hashlib.sha256(b"weights").hexdigest())
     onnx = tts.ensure_voice("irina", statuses.append)
     assert onnx.name == "ru_RU-irina-medium.onnx"
     assert onnx.read_bytes() == b"weights"
@@ -100,6 +106,8 @@ def test_download_resumes_from_part_file(voices_dir, monkeypatch):
     part.write_bytes(b"half")
     seen = []
     fake_requests(monkeypatch, _Response(b"-done", status=206), seen)
+    import hashlib
+    monkeypatch.setitem(tts.VOICES["dmitri"], "sha256", hashlib.sha256(b"half-done").hexdigest())
     onnx = tts.ensure_voice("dmitri")
     assert seen[0]["headers"]["Range"] == "bytes=4-"  # докачиваем с места обрыва
     assert onnx.read_bytes() == b"half-done"
@@ -110,6 +118,8 @@ def test_server_without_ranges_restarts_the_file(voices_dir, monkeypatch):
     folder.mkdir(parents=True)
     (folder / "ru_RU-dmitri-medium.onnx.part").write_bytes(b"half")
     fake_requests(monkeypatch, _Response(b"full", status=200))
+    import hashlib
+    monkeypatch.setitem(tts.VOICES["dmitri"], "sha256", hashlib.sha256(b"full").hexdigest())
     assert tts.ensure_voice("dmitri").read_bytes() == b"full"  # сервер не умеет докачку — начинаем заново
 
 
@@ -150,12 +160,24 @@ def test_no_text_to_speak(voices_dir):
 def test_synthesis_failure_is_explained(voices_dir, monkeypatch):
     class Voice:
         def synthesize_wav(self, text, out):
-            raise RuntimeError("нет данных")
+            raise RuntimeError("onnxruntime exploded")
 
     monkeypatch.setattr(tts, "_load", lambda key, on_status, cancelled: Voice())
     with pytest.raises(tts.TtsError) as caught:
         tts.synthesize("привет")
     assert "Голос не смог прочитать текст" in str(caught.value)
+    assert "onnxruntime exploded" not in str(caught.value)  # деталь библиотеки — только в журнал
+
+
+def test_voice_load_failure_hides_library_detail(voices_dir, monkeypatch):
+    def broken_load(key, on_status, cancelled):
+        raise OSError("No such file or directory: voice.onnx")
+
+    monkeypatch.setattr(tts, "_load", broken_load)
+    with pytest.raises(tts.TtsError) as caught:
+        tts.synthesize("привет")
+    assert "Не получилось загрузить голос" in str(caught.value)
+    assert "No such file" not in str(caught.value)
 
 
 def test_missing_player_is_reported(voices_dir, monkeypatch):
@@ -178,6 +200,7 @@ def test_player_failure_is_reported(monkeypatch):
     with pytest.raises(tts.TtsError) as caught:
         tts._play(Path("/tmp/voice.wav"))
     assert "Не получилось проиграть звук" in str(caught.value)
+    assert "returned non-zero" not in str(caught.value)  # строка команды проигрывателя человеку не нужна
 
 
 def test_speak_async_reports_errors_without_raising(monkeypatch):
@@ -186,3 +209,29 @@ def test_speak_async_reports_errors_without_raising(monkeypatch):
     thread = tts.speak_async("привет", on_error=errors.append)
     thread.join(timeout=5)
     assert errors == ["нет голоса"]  # интерфейс узнаёт причину, программа не падает
+
+
+def test_voice_checksum_mismatch_is_rejected(voices_dir, monkeypatch):
+    # аудит A-08: скачанный голос с чужой контрольной суммой на диске не остаётся
+    import hashlib
+
+    monkeypatch.setitem(tts.VOICES["dmitri"], "sha256", hashlib.sha256(b"good").hexdigest())
+    fake_requests(monkeypatch, _Response(b"evil"))
+    with pytest.raises(tts.TtsError) as caught:
+        tts.ensure_voice("dmitri")
+    assert "Контрольная сумма" in str(caught.value)
+    assert not (tts.voice_dir("dmitri") / "ru_RU-dmitri-medium.onnx").exists()
+
+
+def test_corrupt_existing_voice_is_downloaded_again(voices_dir, monkeypatch):
+    # аудит A-08: существующий .onnx с чужой суммой удаляется и качается заново
+    import hashlib
+
+    folder = tts.voice_dir("dmitri")
+    folder.mkdir(parents=True)
+    (folder / "ru_RU-dmitri-medium.onnx").write_bytes(b"stale")
+    (folder / "ru_RU-dmitri-medium.onnx.json").write_bytes(b"{}")
+    monkeypatch.setitem(tts.VOICES["dmitri"], "sha256", hashlib.sha256(b"fresh").hexdigest())
+    fake_requests(monkeypatch, _Response(b"fresh"))
+    onnx = tts.ensure_voice("dmitri")
+    assert onnx.read_bytes() == b"fresh"

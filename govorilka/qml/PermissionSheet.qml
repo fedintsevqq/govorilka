@@ -67,6 +67,13 @@ Popup {
             Layout.topMargin: 6
             spacing: 10
             PillButton { text: "Позже"; tip: "Закрыть. Без разрешения эта часть не заработает"; onClicked: sheet.close() }
+            PillButton {  // M1 шаг 8 (FR-11): действие ведёт точно в панель «Запись экрана», а не в корень настроек
+                visible: sheet.service === "ScreenCapture" && Qt.platform.os === "osx"
+                variant: "primary"
+                text: "Открыть настройки разрешений"
+                tip: "Откроет раздел «Запись экрана» в Системных настройках: включите там Говорилку и вернитесь — статус обновится сам"
+                onClicked: { sheet.close(); backend.openPrivacy("ScreenCapture") }
+            }
             PillButton {
                 visible: sheet.canReset
                 variant: "primary"

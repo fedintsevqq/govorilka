@@ -34,6 +34,7 @@ MB = 1024 * 1024
 
 
 def local_dir(name: str) -> Path:
+    name = name if isinstance(name, str) else ""  # не строка — папка по умолчанию, а не AttributeError
     return MODELS_DIR / name.replace("/", "--")
 
 
@@ -43,12 +44,20 @@ def _resolver(kind: str, name: str, offline: bool) -> Any:  # noqa: ANN401 — �
     if kind == "asr":  # модель распознавания может быть из каталога, с Hugging Face или из папки человека
         ref = asr_models.parse(name)
         return create_asr_resolver(ref.load_name, local_dir=ref.local_dir, offline=offline or ref.local_only)
-    factory = {"vad": create_vad_resolver, "se": create_se_resolver}[kind]
+    factories = {"vad": create_vad_resolver, "se": create_se_resolver}
+    factory = factories.get(kind) if isinstance(kind, str) else None
+    if factory is None:  # вид мусором: понятная ошибка, а не сырой KeyError из словаря
+        raise ValueError(f"Неизвестный вид модели: {kind}")
     return factory(name, local_dir=local_dir(name), offline=offline)
 
 
 def _quantization(kind: str, name: str) -> str | None:
-    return asr_models.parse(name).quantization if kind == "asr" else None
+    if kind != "asr":
+        return None
+    try:
+        return asr_models.parse(name).quantization
+    except asr_models.ModelError:
+        return None  # имя мусором — квантизация просто неизвестна, а не исключение наружу
 
 
 def is_downloaded(kind: str, name: str) -> bool:
@@ -80,6 +89,10 @@ def _expected_bytes(resolver: Any, quantization: str | None = None) -> int | Non
 
 
 def folder_bytes(folder: Path) -> int:
+    try:
+        folder = Path(folder)
+    except (TypeError, ValueError):
+        return 0
     total = 0
     for path in folder.rglob("*"):
         try:
@@ -91,6 +104,8 @@ def folder_bytes(folder: Path) -> int:
 
 
 def format_progress(label: str, done: int, total: int | None) -> str:
+    done = int(done) if isinstance(done, (int, float)) and not isinstance(done, bool) else 0
+    total = int(total) if isinstance(total, (int, float)) and not isinstance(total, bool) and total > 0 else 0
     if total:
         pct = min(100, done * 100 // total)
         return f"Скачиваю {label}: {done // MB} из {total // MB} МБ ({pct}%)"
@@ -142,6 +157,7 @@ DOWNLOADED = "Модели скачаны: дальше Говорилка ра�
 
 
 def _download(kind: str, name: str, label: str, on_status: StatusCallback) -> None:
+    on_status = on_status if callable(on_status) else (lambda _s: None)  # статус мусором: тихий, а не TypeError в потоке загрузки
     resolver = _resolver(kind, name, offline=False)
     quantization = _quantization(kind, name)
     folder = asr_models.parse(name).local_dir if kind == "asr" else local_dir(name)

@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import QtQuick.Layouts
 
 // Вкладка «Итоги»: краткое содержание, решения, задачи и открытые вопросы созвона. Считает локальная модель
@@ -9,6 +10,16 @@ Item {
     readonly property var model: backend.summaryModel
     readonly property bool hasText: backend.summaryText !== ""
     signal openSettings()
+
+    // этап 2: задачи одним файлом .ics в любой календарь
+    FileDialog {
+        id: icsDialog
+        title: "Сохранить задачи в календарь"
+        fileMode: FileDialog.SaveFile
+        nameFilters: ["Календарь (*.ics)"]
+        defaultSuffix: "ics"
+        onAccepted: backend.exportActionsIcs(selectedFile)
+    }
 
     function sizeLabel(mb) { return mb >= 1000 ? (mb / 1024).toFixed(1).replace(".", ",") + " ГБ" : mb + " МБ" }
 
@@ -52,6 +63,12 @@ Item {
                         font.strikeout: modelData.done
                         wrapMode: Text.WordWrap
                     }
+                    PillButton {
+                        visible: modelData.due !== "" && !modelData.done
+                        text: "В календарь"
+                        tip: "Добавить задачу в календарь на её срок"
+                        onClicked: backend.addActionToCalendar(index)
+                    }
                 }
             }
             Item { Layout.preferredHeight: 6 }
@@ -79,6 +96,29 @@ Item {
         }
         RowLayout {
             Layout.fillWidth: true
+            Layout.leftMargin: 24
+            Layout.topMargin: 8
+            spacing: 8
+            RowLayout {   // волна 3 (Q6): длина итогов — параметр следующей сборки («Сделать заново» подхватит)
+                spacing: 8
+                Text { text: "Длина:"; font.pixelSize: 12; color: Theme.textTertiary }
+                ChipToggle { exclusive: true; text: "Коротко"; checked: backend.settings.summary_length === "short"; onClicked: backend.setOption("summary_length", "short") }
+                ChipToggle { exclusive: true; text: "Обычно"; checked: backend.settings.summary_length !== "short" && backend.settings.summary_length !== "detailed"; onClicked: backend.setOption("summary_length", "standard") }
+                ChipToggle { exclusive: true; text: "Подробно"; checked: backend.settings.summary_length === "detailed"; onClicked: backend.setOption("summary_length", "detailed") }
+            }
+        }
+        RowLayout {   // этап 2: тип встречи — шаблон следующей сборки («Сделать заново» подхватит)
+            Layout.fillWidth: true
+            Layout.leftMargin: 24
+            Layout.topMargin: 2
+            spacing: 8
+            Text { text: "Тип встречи:"; font.pixelSize: 12; color: Theme.textTertiary }
+            ChipToggle { exclusive: true; text: "Продуктовая"; checked: backend.settings.summary_template === ""; onClicked: backend.setOption("summary_template", "") }
+            ChipToggle { exclusive: true; text: "Дейлик"; checked: backend.settings.summary_template === "standup"; onClicked: backend.setOption("summary_template", "standup") }
+            ChipToggle { exclusive: true; text: "1-на-1"; checked: backend.settings.summary_template === "one_on_one"; onClicked: backend.setOption("summary_template", "one_on_one") }
+        }
+        RowLayout {
+            Layout.fillWidth: true
             Layout.margins: 12
             spacing: 8
             PillButton { text: "Копировать"; iconName: "copy"; onClicked: backend.copySummary() }
@@ -89,7 +129,22 @@ Item {
                 tip: "Чек-листом: с отметками сделанного"
                 onClicked: backend.copyActions()
             }
+            PillButton {
+                visible: backend.summaryActions.length > 0
+                text: "В календарь (.ics)"
+                iconName: "calendar"
+                tip: "Все задачи одним календарным файлом: срок из текста задачи, без срока — следующий рабочий день в 10:00"
+                onClicked: icsDialog.open()
+            }
+            PillButton {
+                visible: backend.summaryActions.length > 0
+                text: "Для трекера"
+                iconName: "copy"
+                tip: "Невыполненные задачи списком для YouTrack/Jira, с контекстом встречи и ссылкой на протокол"
+                onClicked: backend.copyActionsTracker()
+            }
             PillButton { text: "Сделать заново"; iconName: "sparkle"; tip: "Посчитать итоги ещё раз (например, после того как подписали людей)"; onClicked: backend.makeSummary() }
+            PillButton { text: backend.summarySpeaking ? "Стоп" : "Слушать"; iconName: backend.summarySpeaking ? "pause" : "play"; tip: "Озвучить итоги голосом (волна 3)"; onClicked: backend.toggleSummarySpeech() }
             Item { Layout.fillWidth: true }
             Text { text: "Модель: " + root.model.title; font.pixelSize: 12; color: Theme.textTertiary }
         }
@@ -169,6 +224,22 @@ Item {
             text: root.model.note
             font.pixelSize: 12
             color: root.model.fit === "no" ? Theme.danger : Theme.pause
+        }
+        RowLayout {   // волна 3 (Q6): длина итогов — параметр следующей сборки («Сделать заново» подхватит)
+            anchors.horizontalCenter: parent.horizontalCenter
+            spacing: 8
+            Text { text: "Длина:"; font.pixelSize: 12; color: Theme.textTertiary }
+            ChipToggle { exclusive: true; text: "Коротко"; checked: backend.settings.summary_length === "short"; onClicked: backend.setOption("summary_length", "short") }
+            ChipToggle { exclusive: true; text: "Обычно"; checked: backend.settings.summary_length !== "short" && backend.settings.summary_length !== "detailed"; onClicked: backend.setOption("summary_length", "standard") }
+            ChipToggle { exclusive: true; text: "Подробно"; checked: backend.settings.summary_length === "detailed"; onClicked: backend.setOption("summary_length", "detailed") }
+        }
+        RowLayout {   // этап 2: тип встречи перед первой сборкой
+            anchors.horizontalCenter: parent.horizontalCenter
+            spacing: 8
+            Text { text: "Тип встречи:"; font.pixelSize: 12; color: Theme.textTertiary }
+            ChipToggle { exclusive: true; text: "Продуктовая"; checked: backend.settings.summary_template === ""; onClicked: backend.setOption("summary_template", "") }
+            ChipToggle { exclusive: true; text: "Дейлик"; checked: backend.settings.summary_template === "standup"; onClicked: backend.setOption("summary_template", "standup") }
+            ChipToggle { exclusive: true; text: "1-на-1"; checked: backend.settings.summary_template === "one_on_one"; onClicked: backend.setOption("summary_template", "one_on_one") }
         }
         Row {
             anchors.horizontalCenter: parent.horizontalCenter

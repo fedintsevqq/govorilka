@@ -12,8 +12,10 @@
 from __future__ import annotations
 
 import logging
+import os
 import socket
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable
@@ -82,13 +84,57 @@ class InstanceLock:
                 pass
 
 
+def _fallback_folder() -> Path:
+    """Временная папка замка: ОДНА И ТА ЖЕ у всех запусков этого пользователя.
+
+    Случайная папка (mkdtemp) на каждый запуск ломала бы взаимное исключение: вторая копия
+    искала бы замок в своей папке, не находила — и обе Говорилки стартовали разом."""
+    suffix = ""
+    getuid = getattr(os, "getuid", None)
+    if callable(getuid):
+        suffix = str(getuid())
+    else:  # Windows: uid нет — в суффиксе достаточно имени пользователя
+        import getpass
+
+        try:
+            suffix = (getpass.getuser() or "").replace("\\", "_").replace("/", "_")
+        except Exception:  # noqa: BLE001 — имя не узнали: папка общая, замок всё равно лучше случайной
+            suffix = ""
+    folder = Path(tempfile.gettempdir()) / (f"govorilka-instance-{suffix}" if suffix else "govorilka-instance")
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return Path(tempfile.gettempdir())  # папку создать нельзя: замок — прямо в корне временной
+    return folder
+
+
 def acquire(
     on_show: Callable[[], None], folder: Path | None = None, notify_existing: bool = True
 ) -> InstanceLock | None:
     """Замок, если мы первый экземпляр. None — уже запущена другая копия (ей отправлено «покажись»)."""
+    if not callable(on_show):
+        def on_show() -> None:  # обработчик «покажись» мусором: замок наш, поток не умрёт от вызова числа
+            return None
     folder = folder or DATA_DIR
-    folder.mkdir(parents=True, exist_ok=True)
-    handle = open(folder / LOCK_NAME, "a+b")  # noqa: SIM115 — держим открытым, пока живёт программа
+    try:
+        folder = Path(folder)  # путь строкой от вызывающего — нормализуем, а не падаем на mkdir
+    except (TypeError, ValueError):
+        folder = DATA_DIR
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        handle = open(folder / LOCK_NAME, "a+b")  # noqa: SIM115 — держим открытым, пока живёт программа
+    except OSError:
+        # папка данных оказалась файлом или недоступна: запуск не должен падать сырым FileExistsError —
+        # замок переезжает во временную папку, вторая копия там же его и найдёт
+        log.warning("Не получилось открыть папку данных %s: беру временную для замка от второй копии", folder)
+        folder = _fallback_folder()
+        try:
+            handle = open(folder / LOCK_NAME, "a+b")  # noqa: SIM115
+        except OSError:
+            # и там замок открыть нельзя: анонимный файл — запуск не падает сырым OSError,
+            # вторая копия такой замок не увидит, но это лучше падения при старте
+            log.warning("Не получилось открыть замок и во временной папке %s: беру анонимный файл", folder)
+            handle = tempfile.TemporaryFile()  # noqa: SIM115
     if not _lock_with_retry(handle):
         handle.close()
         if notify_existing:
@@ -113,10 +159,12 @@ def acquire(
 
 def _ask_to_show(folder: Path) -> None:
     try:
-        port = int((folder / PORT_NAME).read_text(encoding="ascii").strip())
+        port = int((Path(folder) / PORT_NAME).read_text(encoding="ascii").strip())  # путь строкой — норма; мусором — TypeError ниже в общий отказ
+        if not 0 < port < 65536:
+            raise ValueError(f"порт вне диапазона: {port}")  # мусор в файле: OverflowError ронял второй запуск
         with socket.create_connection(("127.0.0.1", port), timeout=1.0) as conn:
             conn.sendall(SHOW)
-    except (OSError, ValueError):
+    except (OSError, TypeError, ValueError, OverflowError):
         log.info("Другая копия запущена, но не ответила на просьбу показать окно")
 
 
@@ -132,7 +180,10 @@ def _serve(server: socket.socket, on_show: Callable[[], None], stop: threading.E
             try:
                 conn.settimeout(1.0)
                 if conn.recv(16).startswith(b"show"):
-                    on_show()
+                    try:
+                        on_show()
+                    except Exception:  # noqa: BLE001 — окно не поднялось: канал «покажись» не должен умирать
+                        log.exception("Не показал окно по просьбе второй копии")
             except (OSError, TimeoutError):
                 continue
 
@@ -144,6 +195,8 @@ LEGACY_PORT = 47653
 
 
 def legacy_instance_suspected(port: int = LEGACY_PORT) -> bool:
+    if isinstance(port, bool) or not isinstance(port, int) or not 0 <= port <= 65535:
+        return False  # порт мусором/вне диапазона: старого экземпляра нет, а не TypeError/OverflowError из bind
     probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
         probe.bind(("127.0.0.1", port))

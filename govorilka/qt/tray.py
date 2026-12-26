@@ -43,7 +43,10 @@ class Tray(QObject):
     def __init__(self, backend: Backend, show_window, open_settings, quit_app, parent: QObject | None = None) -> None:  # noqa: ANN001
         super().__init__(parent)
         self._backend = backend
-        self._show_window, self._open_settings, self._quit = show_window, open_settings, quit_app
+        # колбэки мусором: тихие заглушки, а не TypeError при клике по меню
+        self._show_window = show_window if callable(show_window) else (lambda: None)
+        self._open_settings = open_settings if callable(open_settings) else (lambda: None)
+        self._quit = quit_app if callable(quit_app) else (lambda: None)
         self._icon = QSystemTrayIcon(tray_icon("idle"), self)
         self._icon.setToolTip("Говорилка")
         self._menu = QMenu()
@@ -51,9 +54,19 @@ class Tray(QObject):
         self._icon.setContextMenu(self._menu)
         self._icon.activated.connect(self._on_activated)
         self._hint_shown = False
-        backend.stateChanged.connect(self._on_state)
-        backend.hiddenToTray.connect(self._explain_once)
-        backend.elapsedChanged.connect(self._update_tooltip)
+        # сигналы бэкенда мусором: без подписки, а не AttributeError в конструкторе
+        for signal_name, slot in (
+            ("stateChanged", self._on_state),
+            ("hiddenToTray", self._explain_once),
+            ("trayNotice", self._show_notice),
+            ("elapsedChanged", self._update_tooltip),
+        ):
+            connect = getattr(getattr(backend, signal_name, None), "connect", None)
+            if callable(connect):
+                try:
+                    connect(slot)
+                except (RuntimeError, TypeError):
+                    log.warning("Трей: не подписался на %s", signal_name)
         self._rebuild()
 
     @staticmethod
@@ -71,27 +84,60 @@ class Tray(QObject):
     def _action(self, text: str, slot, enabled: bool = True) -> QAction:  # noqa: ANN001
         action = QAction(text, self._menu)
         action.setEnabled(enabled)
-        action.triggered.connect(lambda _checked=False: slot())
+
+        def run() -> None:
+            try:
+                slot()
+            except Exception:  # действие мусором/сбоем не роняет приложение из слота Qt
+                log.exception("Трей: действие «%s» не выполнилось", text)
+
+        action.triggered.connect(lambda _checked=False: run())
         self._menu.addAction(action)
         return action
 
+    def _screen_enabled(self) -> bool:
+        """Запись экрана по настройкам бэкенда (мусором — выключена): единый источник с чипом и настройками."""
+        settings = getattr(self._backend, "settings", None)
+        return isinstance(settings, dict) and settings.get("record_screen") is True
+
+    def _add_screen_action(self) -> None:
+        """Пункт «Записывать экран» (M1 шаг 6, FR-13): тот же record_screen, что чип и настройки."""
+        action = QAction("Записывать экран", self._menu)
+        action.setCheckable(True)
+        action.setChecked(self._screen_enabled())
+
+        def run(checked: bool = False) -> None:
+            try:
+                value = checked if isinstance(checked, bool) else not self._screen_enabled()
+                self._backend.setOption("record_screen", value)
+            except Exception:  # noqa: BLE001 — пункт меню не должен ронять приложение
+                log.exception("Трей: не переключил запись экрана")
+
+        action.triggered.connect(run)
+        self._menu.addAction(action)
+
     def _rebuild(self) -> None:
-        state = self._backend.state
+        # бэкенд мусором/неполный: меню собирается из того, что есть, а не падает на атрибутах
+        state = getattr(self._backend, "state", None)
         live = state in ("recording", "paused")
         idle = state == "idle"
         self._menu.clear()
         self._action("Остановить запись" if live else "Начать запись", lambda: self._backend.toggleRecording(""), idle or live)
         if live:
-            self._action("Продолжить" if state == "paused" else "Пауза", self._backend.togglePause)
-            self._action("Поставить отметку ★", self._backend.addMark)
+            self._action("Продолжить" if state == "paused" else "Пауза", getattr(self._backend, "togglePause", None) or (lambda: None))
+            self._action("Поставить отметку ★", getattr(self._backend, "addMark", None) or (lambda: None))
+        self._add_screen_action()
         self._menu.addSeparator()
-        target = self._backend.aiTarget
+        target = getattr(self._backend, "aiTarget", None)
+        if not isinstance(target, dict):
+            target = {}
+        target_name = target.get("name") if isinstance(target.get("name"), str) and target.get("name") else "нейросеть"
         self._action(
-            "Скопировать для нейросети" if target["id"] == "clipboard" else f"Отправить в {target['name']}",
-            self._backend.sendToAi,
+            "Скопировать для нейросети" if target.get("id") == "clipboard" else f"Отправить в {target_name}",
+            getattr(self._backend, "sendToAi", None) or (lambda: None),
         )
-        self._action("Открыть транскрипт", self._backend.openTranscript)
-        self._action("Папка с транскриптами", self._backend.openFolder)
+        self._action("Открыть транскрипт", getattr(self._backend, "openTranscript", None) or (lambda: None))
+        self._action("Папка с транскриптами", getattr(self._backend, "openFolder", None) or (lambda: None))
         self._menu.addSeparator()
         self._action("Показать окно", self._show_window)
         self._action("Настройки…", self._open_settings)
@@ -101,14 +147,14 @@ class Tray(QObject):
     # ---------- состояние ----------
 
     def _on_state(self) -> None:
-        state = self._backend.state
+        state = getattr(self._backend, "state", None)
         self._icon.setIcon(tray_icon(state))
         self._update_tooltip()
 
     def _update_tooltip(self) -> None:
-        state = self._backend.state
-        label = {"recording": "Запись", "paused": "Пауза"}.get(state)
-        self._icon.setToolTip(f"Говорилка — {label} {self._backend.elapsed}" if label else "Говорилка")
+        state = getattr(self._backend, "state", None)
+        label = {"recording": "Запись", "paused": "Пауза"}.get(state) if isinstance(state, str) else None
+        self._icon.setToolTip(f"Говорилка — {label} {getattr(self._backend, 'elapsed', '')}" if label else "Говорилка")
 
     def _on_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
         if not IS_MAC and reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
@@ -126,3 +172,7 @@ class Tray(QObject):
             QSystemTrayIcon.MessageIcon.Information,
             6000,
         )
+
+    def _show_notice(self, title: str, text: str) -> None:
+        """Уведомление в трей: напоминание о записи или готовые итоги — видно, даже когда окно спрятано."""
+        self._icon.showMessage(title, text, QSystemTrayIcon.MessageIcon.Information, 10_000)

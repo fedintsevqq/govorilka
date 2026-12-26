@@ -129,6 +129,12 @@ def test_relevant_lines_respects_limit_and_prefers_recent_lines():
     assert picked == list(reversed(lines[-3:]))  # все равны — важнее свежие, они идут первыми
 
 
+def test_relevant_lines_with_nonpositive_limit_returns_nothing():
+    # отрицательный limit резал список с конца («все, кроме последней»), а не отключал выдачу
+    assert relevant_lines("проект", ["проект один", "проект два"], limit=0) == []
+    assert relevant_lines("проект", ["проект один", "проект два"], limit=-1) == []
+
+
 def test_relevant_lines_ignores_words_missing_from_lines():
     assert relevant_lines("отчёт", ["Тут ничего про это"], limit=5) == []
     assert relevant_lines("", ["Что угодно"], limit=5) == []
@@ -209,3 +215,192 @@ def test_minus_before_a_quoted_phrase_excludes_it():
     assert line_matches('бюджет -«смета в конце»', "бюджет на следующий квартал")  # ёлочки тоже
     # а фраза без минуса по-прежнему требуется
     assert line_matches('бюджет "смета в конце"', "бюджет со сметой в конце месяца")
+
+
+def test_search_survives_none_query(tmp_path):
+    # None вместо запроса — пустой результат, а не TypeError из разбора запроса
+    assert search(tmp_path, None) == []
+
+
+def test_relevant_lines_survives_garbage():
+    # None вместо запроса/строк раньше ронял TypeError: пустой запрос — пусто, битые строки пропускаются
+    assert relevant_lines(None, ["текст"]) == []
+    assert relevant_lines("текст", None) == []
+    assert relevant_lines("текст", [None, "текст про дело"]) == ["текст про дело"]
+
+
+def test_search_entry_survives_garbage_inputs(tmp_path):
+    # папка числом, спикер None, дни/лимит строками: поиск продолжается, а не TypeError посреди окна поиска
+    from datetime import datetime
+
+    (tmp_path / "2026-12-18_12-00.md").write_text(
+        "# Созвон\nДата: 18.12.2026 12:00\n**[0:05] Аня:** привет мир\n", encoding="utf-8")
+    now = datetime(2026, 12, 19, 12, 0)
+    assert search(123, "привет", now=now) == []
+    assert len(search(tmp_path, "привет", speaker=None, now=now)) == 1
+    assert len(search(tmp_path, "привет", days="7", now=now)) == 1
+    assert len(search(tmp_path, "привет", limit=None, now=now)) == 1
+    assert len(search(tmp_path, "привет", limit="5", now=now)) == 1
+    # момент мусором при фильтре по дням: поиск продолжается от сегодняшнего дня, а не AttributeError на replace
+    assert isinstance(search(tmp_path, "привет", days=1, now=123), list)
+    assert isinstance(search(tmp_path, "привет", days=7, now="x"), list)
+
+
+def test_relevant_lines_and_parse_when_survive_garbage():
+    # лимит мусором — умолчание; строки числом — пропуск; дата None — None, а не TypeError из strptime
+    from govorilka.search import _parse_when
+
+    assert relevant_lines("привет", ["привет мир"], limit=None)
+    assert relevant_lines("привет", ["привет мир"], limit="8")
+    assert relevant_lines("привет", 123) == []
+    assert _parse_when(None) is None
+    assert _parse_when(123) is None
+
+
+def test_line_helpers_survive_garbage():
+    from govorilka.search import norm, stem
+
+    # запрос/строка мусором: просто «не совпало», а не TypeError из re
+    assert line_matches(123, "текст") is False
+    assert line_matches("текст", None) is False
+    assert line_matches(None, None) is False
+    assert words(123) == []
+    assert words(None) == []
+    assert stem(None) == ""
+    assert stem(123) == ""
+    assert norm([]) == ""
+
+
+def test_search_finds_english_translation_and_attaches_it(tmp_path):
+    # LT-1 шаг 6: строка > EN: — часть реплики: находится по-английски, спикер/время — от реплики, дублей нет
+    from datetime import datetime
+
+    from govorilka import search
+    from govorilka.transcript import Transcript, Utterance
+
+    t = Transcript(datetime(2026, 12, 19, 10, 0), "Созвон")
+    t.add(Utterance("Я", 5.0, "бюджет принят", 7.0, "mic", translation="The budget was approved"))
+    (tmp_path / "2026-12-19_10-00.md").write_text(t.to_markdown(), encoding="utf-8")
+
+    found = search.search(tmp_path, "budget")
+    assert len(found) == 1
+    assert found[0].speaker == "Я" and found[0].stamp == "00:05"
+    assert found[0].translation == "The budget was approved"
+    # фильтр по говорящему работает и для английского совпадения
+    assert search.search(tmp_path, "budget", speaker="Аня") == []
+    assert len(search.search(tmp_path, "approved", speaker="я")) == 1
+
+
+def test_search_reads_meeting_folders_and_flat_layout(tmp_path):
+    # M1 шаг 3: поиск читает обе раскладки — плоскую (старые) и папки созвонов (новые); новые выше
+    import os
+    from datetime import datetime
+
+    from govorilka import search
+    from govorilka.transcript import Transcript, Utterance
+
+    folder = tmp_path / "Бюджет_2026-12-19_10-00"
+    folder.mkdir()
+    fresh = Transcript(datetime(2026, 12, 19, 10, 0), "Финансы")  # заголовок без «бюджет»: матч только по реплике
+    fresh.add(Utterance("Я", 5.0, "бюджет принят", 7.0, "mic"))
+    (folder / "Бюджет_2026-12-19_10-00.md").write_text(fresh.to_markdown(), encoding="utf-8")
+
+    flat = tmp_path / "2026-12-18_09-00.md"
+    old = Transcript(datetime(2026, 12, 18, 9, 0), "Старый")
+    old.add(Utterance("Аня", 3.0, "бюджет прошлого года", 4.0, "system"))
+    flat.write_text(old.to_markdown(), encoding="utf-8")
+    os.utime(flat, (1000.0, 1000.0))  # плоский файл заведомо старше папки
+
+    found = search.search(tmp_path, "бюджет")
+    assert len(found) == 2
+    assert found[0].title == "Финансы" and found[1].title == "Старый"  # новые созвоны первыми, как раньше
+
+
+def test_search_finds_russian_translation_and_attaches_it(tmp_path):
+    # LT-2 шаг 3: строка > RU: — часть реплики, как > EN:: находится по-русски, дублей нет
+    from datetime import datetime
+
+    from govorilka import search
+    from govorilka.transcript import Transcript, Utterance
+
+    t = Transcript(datetime(2026, 12, 19, 10, 0), "Созвон")
+    t.add(Utterance("Собеседник", 5.0, "the budget was approved", 7.0, "system", translation="бюджет принят", translation_lang="ru"))
+    written = t.to_markdown()
+    assert "> RU: бюджет принят" in written  # писатель LT-2 шага 2 уже так пишет; здесь — ридер поиска
+    (tmp_path / "2026-12-19_10-00.md").write_text(written, encoding="utf-8")
+
+    found = search.search(tmp_path, "бюджет")
+    assert len(found) == 1
+    assert found[0].speaker == "Собеседник" and found[0].stamp == "00:05"
+    assert found[0].translation == "бюджет принят"
+    assert search.search(tmp_path, "бюджет", speaker="Я") == []  # фильтр по говорящему работает и для RU совпадения
+    # вариант без пробела (>RU:) читается так же
+    (tmp_path / "2026-12-19_10-00.md").write_text(written.replace("> RU:", ">RU:"), encoding="utf-8")
+    assert search.search(tmp_path, "бюджет")[0].translation == "бюджет принят"
+
+
+# ─── смысловые фильтры и сущности (волна 3, Q4) ───
+
+
+def test_classify_tags_decisions_deadlines_and_money():
+    from govorilka.search import classify
+
+    assert classify("Решили запускать в пятницу, бюджет 1,5 млн рублей") == ("decision", "deadline", "money")
+    assert classify("договорились сдать до 12 мая") == ("decision", "deadline")
+    assert classify("смета на 300 тыс.") == ("money",)
+    assert classify("Простой разговор про отпуск и выходные") == ()
+    assert classify("РЕШИЛИ и СОГЛАСОВАЛИ") == ("decision",)
+
+
+def test_entities_find_dates_money_numbers_and_names():
+    from govorilka.search import entities
+
+    text = "Аня сказала: бюджет 1,5 млн рублей, сдаём до 12 мая, это 3 раза из 10, сказал Борис."
+    found = {text[item["start"]:item["end"]]: item["kind"] for item in entities(text)}
+    assert found["1,5 млн рублей"] == "money"
+    assert found["12 мая"] == "date"
+    assert found["3"] == "number" and found["10"] == "number"
+    assert found["Борис"] == "name"
+    assert "Аня" not in found  # имя в начале реплики — не сущность, а начало фразы
+
+
+def test_classify_and_entities_survive_garbage():
+    from govorilka.search import classify, entities
+
+    for junk in (None, 123, ["текст"], object()):
+        assert classify(junk) == ()
+        assert entities(junk) == ()
+
+
+def test_search_filters_by_kind_before_limit(tmp_path: Path):
+    (tmp_path / "2026-12-18_10-00.md").write_text(
+        "# Созвон\nДата: 18.12.2026 10:00\n"
+        "**[0:05] Аня:** обсудили отпуск\n"
+        "**[0:10] Аня:** решили отпуск продлить\n"
+        "**[0:15] Борис:** отпуск стоит 200 тыс. рублей\n",
+        encoding="utf-8",
+    )
+    assert [m.text for m in search(tmp_path, "отпуск", kind="decision")] == ["решили отпуск продлить"]
+    assert [m.text for m in search(tmp_path, "отпуск", kind="money")] == ["отпуск стоит 200 тыс. рублей"]
+    assert len(search(tmp_path, "отпуск", kind="deadline")) == 0
+    assert len(search(tmp_path, "отпуск", kind="мусор")) == 3  # мусорный фильтр — без фильтра
+    assert search(tmp_path, "отпуск", kind="money")[0].tags == ("money",)
+
+
+def test_ranked_finds_lines_for_a_natural_question(tmp_path: Path):
+    from govorilka.search import ranked
+
+    (tmp_path / "2026-03-10_10-00.md").write_text(
+        "# Созвон\nДата: 10.03.2026 10:00\n"
+        "**[0:05] Аня:** обсудили отпуск и выходные\n"
+        "**[1:00] Борис:** бюджет на март утвердили в объёме сто тысяч\n"
+        "**[2:00] Борис:** ещё раз про бюджет: смету покажем в пятницу\n",
+        encoding="utf-8",
+    )
+    found = ranked(tmp_path, "что мы решили про бюджет в марте?")
+    assert [m.text for m in found][0] == "бюджет на март утвердили в объёме сто тысяч"  # два слова вопроса — выше
+    assert "отпуск" not in " ".join(m.text for m in found)
+    assert found[0].tags == ("decision",)  # «март» без числа и «сто тысяч» прописью тегами не считаются
+    assert ranked(tmp_path, "что мы в про") == []  # одни служебные слова — искать нечего
+    assert ranked(tmp_path, None) == [] and ranked(None, "бюджет") == []
+    assert ranked(tmp_path, "бюджет", limit=0) == []

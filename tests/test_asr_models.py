@@ -67,6 +67,13 @@ def test_auto_type_is_read_from_config_json(tmp_path):
         asr_models.parse(asr_models.dir_key("auto", tmp_path))
 
 
+def test_auto_type_rejects_a_non_object_config_json(tmp_path):
+    for body in ("[]", "42", '"модель"'):
+        (tmp_path / "config.json").write_text(body, encoding="utf-8")
+        with pytest.raises(asr_models.ModelError, match="config.json"):
+            asr_models.parse(asr_models.dir_key("auto", tmp_path))
+
+
 def test_a_broken_or_unknown_model_key_in_settings_falls_back_to_the_default(tmp_path):
     path = tmp_path / "settings.json"
     for broken in ("чужая-модель", "hf:мусор", "dir:тип:"):
@@ -126,3 +133,37 @@ def test_a_folder_of_the_wrong_type_is_reported_with_the_missing_file():
     wrong = asr_models.dir_key("nemo-conformer-ctc", models.local_dir(DEFAULT_MODEL))
     with pytest.raises(RecognizerError, match="model.onnx"):
         Recognizer(wrong)
+
+
+def test_read_model_type_tolerates_bom_and_explains_broken_config(tmp_path):
+    # config.json с BOM (Блокнот) раньше не читался, а битый — показывал английский текст разбора
+    folder = tmp_path / "model"
+    folder.mkdir()
+    (folder / "config.json").write_bytes(b'\xef\xbb\xbf{"model_type": "whisper"}')
+    assert asr_models.read_model_type(folder) == "whisper"
+    (folder / "config.json").write_text("{битый json", encoding="utf-8")
+    with pytest.raises(asr_models.ModelError) as caught:
+        asr_models.read_model_type(folder)
+    assert "Expecting" not in str(caught.value)
+
+
+def test_parse_survives_non_string_key():
+    # None/число вместо ключа модели — понятная ModelError, а не AttributeError на startswith
+    for key in (None, 123):
+        with pytest.raises(asr_models.ModelError):
+            asr_models.parse(key)
+
+
+def test_key_helpers_survive_garbage():
+    # не-строка вместо ключа: is_valid честно False, normalize даёт модель по умолчанию
+    for key in (None, 123, []):
+        assert asr_models.is_valid(key) is False
+        assert asr_models.normalize(key) == DEFAULT_MODEL
+    # репозиторий мусором: пустой hf-ключ вместо AttributeError на strip; валидный путь не сломан
+    assert asr_models.hf_key(None) == asr_models.HF_PREFIX
+    assert asr_models.hf_key(123) == asr_models.HF_PREFIX
+    assert asr_models.hf_key(" a/b ") == "hf:a/b"
+    # папка мусором: понятная ModelError вместо TypeError на делении строки
+    for folder in ("строка", None, 123):
+        with pytest.raises(asr_models.ModelError):
+            asr_models.read_model_type(folder)

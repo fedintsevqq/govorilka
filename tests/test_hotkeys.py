@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from govorilka import autostart, single_instance
+from govorilka import autostart, hotkeys, single_instance
 from govorilka.hotkeys import (
     Chord,
     ChordRecorder,
@@ -15,6 +15,39 @@ from govorilka.hotkeys import (
     format_chord,
     parse_chord,
 )
+
+
+def test_snapshot_with_garbage_fields_is_empty():
+    # поля снимка мусором: приведены к пустому набору при создании, а не TypeError в подсказке/детекторе
+    from govorilka.hotkeys import chord_held, format_snapshot
+
+    snap_garbage = KeySnapshot(mods=123, keys="x")
+    assert snap_garbage.mods == frozenset() and snap_garbage.keys == frozenset()
+    assert format_snapshot(snap_garbage) == "ничего"
+    assert not chord_held(Chord(frozenset({"ctrl"})), snap_garbage)
+    mixed = KeySnapshot(mods={"ctrl", 5}, keys={7})
+    assert mixed.mods == frozenset({"ctrl"}) and mixed.keys == frozenset()
+
+
+def test_detector_survives_garbage_snapshot_chord_and_time():
+    # снимок/комбинация/момент мусором: просто «не сработала», а не AttributeError из finally и _update
+    from govorilka.hotkeys import HotkeyDetector
+
+    detector = HotkeyDetector(Chord(frozenset({"ctrl"})))
+    assert detector.update(123, 0.0) is False
+    assert detector.update(snap("ctrl"), "x") is False
+    assert detector.update(snap("ctrl"), float("nan")) is False
+    assert HotkeyDetector(123).update(snap("ctrl"), 0.0) is False
+
+
+def test_watcher_survives_garbage_callbacks_clock_and_keyboard():
+    # обработчики/часы мусором и клавиатура без snapshot(): опрос уходит в retry, а не TypeError из tick()
+    watcher = HotkeyWatcher(123, on_error=123, keyboard=object(), clock=123, external_ticks=True)
+    watcher.set_chord(parse_chord("ctrl"))
+    watcher.tick()
+    watcher2 = HotkeyWatcher(lambda: None, on_error=123, keyboard=object(), clock=lambda: 0.0, external_ticks=True)
+    watcher2.set_chord(parse_chord("ctrl"))
+    watcher2.tick()  # ошибка чтения доходит до on_error — а он заменён тихим, поток опроса жив
 
 
 def snap(mods="", keys=""):
@@ -30,10 +63,18 @@ def test_parse_accepts_mac_and_windows_names():
     assert chord_to_string(parse_chord("cmd+shift+alt+ctrl+f5")) == "ctrl+alt+shift+cmd+f5"
 
 
-@pytest.mark.parametrize("bad", ["", "r", "f5", "ctrl+banana", "ctrl+a+b", "+"])
+@pytest.mark.parametrize(
+    "bad", ["", "r", "f5", "ctrl+banana", "ctrl+a+b", "+", "ctrl+shift+", "ctrl+ ", "+ctrl", "ctrl++r"]
+)
 def test_parse_rejects_nonsense(bad):
     with pytest.raises(ValueError):
         parse_chord(bad)
+
+
+def test_parse_rejects_non_text_without_attribute_error():
+    # битая строка настроек (None числом) должна ловиться там же, где ValueError, а не ронять проверку
+    with pytest.raises(ValueError, match="текстом"):
+        parse_chord(None)  # type: ignore[arg-type]
 
 
 def test_chord_is_shown_in_platform_words():
@@ -142,7 +183,7 @@ def test_watcher_triggers_callback_and_can_be_disabled():
 def test_watcher_reports_broken_keyboard_once():
     class Broken:
         def snapshot(self):
-            raise OSError("нет доступа")
+            raise OSError("secret-boom-123")
 
     errors = []
     watcher = HotkeyWatcher(lambda: None, errors.append, keyboard=Broken())
@@ -151,7 +192,8 @@ def test_watcher_reports_broken_keyboard_once():
     assert wait_for(lambda: errors)
     time.sleep(0.3)
     watcher.stop()
-    assert len(errors) == 1 and "нет доступа" in errors[0]
+    # сырой текст ошибки опросов в сообщение человеку не попадает: он только в журнале
+    assert len(errors) == 1 and "secret" not in errors[0] and "Горячая клавиша не работает" in errors[0]
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="читает настоящее состояние клавиш Windows")
@@ -257,6 +299,25 @@ def test_background_second_instance_does_not_raise_the_window(tmp_path):
     first.close()
 
 
+def test_second_instance_blocked_even_when_data_folder_is_a_file(tmp_path, monkeypatch):
+    # папка данных оказалась файлом: замок переезжает во временную папку — но в одну и ту же
+    # для обоих запусков, иначе две копии стартуют разом и дерутся за горячую клавишу и микрофон
+    bad = tmp_path / "это не папка"
+    bad.write_text("файл вместо папки", encoding="utf-8")
+    temp_root = tmp_path / "temp"
+    temp_root.mkdir()
+    monkeypatch.setattr(single_instance.tempfile, "gettempdir", lambda: str(temp_root))
+    first = single_instance.acquire(lambda: None, folder=bad)
+    assert first is not None
+    second = single_instance.acquire(lambda: None, folder=bad)
+    try:
+        assert second is None
+    finally:
+        if second is not None:
+            second.close()
+        first.close()
+
+
 def test_foreign_program_on_the_old_port_does_not_block_startup(tmp_path):
     with socket.socket() as squatter:  # кто-то занял порт, который раньше был фиксированным
         squatter.bind(("127.0.0.1", 47653)) if _port_free(47653) else None
@@ -345,3 +406,79 @@ def test_mac_mode_polls_only_when_the_window_ticks():
         watcher.tick()
     assert fired == [1] and keyboard.calls == 5
     watcher.stop()
+
+
+# ---------- «не засыпать» на Mac ----------
+
+
+def test_watcher_asks_mac_not_to_nap_when_it_starts(monkeypatch):
+    # без этого опрос клавиш засыпался вместе с программой, когда окно не на виду (полноэкранный Chrome)
+    called = []
+    monkeypatch.setattr(hotkeys, "keep_awake", lambda: called.append("awake"))
+    watcher = HotkeyWatcher(lambda: None, external_ticks=True)
+    watcher.start()
+    assert called == ["awake"]
+    watcher.stop()
+
+
+def test_keep_awake_is_silent_off_mac(monkeypatch):
+    from govorilka import objc_bridge
+
+    monkeypatch.setattr(hotkeys, "IS_MAC", False)
+    monkeypatch.setattr(objc_bridge, "runtime", lambda: pytest.fail("вне macOS трогать NSProcessInfo нельзя"))
+    hotkeys.keep_awake()  # просто выходит
+
+
+def test_keep_awake_failure_is_not_fatal(monkeypatch):
+    from govorilka import objc_bridge
+
+    def no_macos():
+        raise OSError("нет macOS-библиотек")
+
+    monkeypatch.setattr(hotkeys, "IS_MAC", True)
+    monkeypatch.setattr(hotkeys, "_activity", None)
+    monkeypatch.setattr(objc_bridge, "runtime", no_macos)
+    hotkeys.keep_awake()  # не получилось — молча сдаёмся, наблюдатель работает как раньше
+    assert hotkeys._activity is None
+
+
+def test_chord_helpers_survive_none():
+    # None вместо комбинации/снимка — пустая строка или «не зажата», а не AttributeError на mods
+    assert hotkeys.chord_to_string(None) == ""
+    assert hotkeys.format_chord(None) == ""
+    assert hotkeys.format_snapshot(None) == "ничего"
+    snap = hotkeys.KeySnapshot(mods=frozenset({"ctrl"}), keys=frozenset({"a"}))
+    assert hotkeys.chord_held(None, snap) is False
+    assert hotkeys.chord_held(hotkeys.parse_chord("ctrl+a"), None) is False
+
+
+def test_acquire_accepts_string_folder(tmp_path):
+    # папка строкой от вызывающего — замок всё равно встаёт, а не AttributeError на mkdir
+    lock = single_instance.acquire(lambda: None, folder=str(tmp_path / "sub"))
+    assert lock is not None
+    lock.close()
+    # обработчик «покажись» мусором: замок всё равно наш, поток не умрёт от вызова числа
+    lock = single_instance.acquire(123, folder=tmp_path / "sub2")
+    assert lock is not None
+    lock.close()
+
+
+def test_chord_and_recorder_survive_garbage():
+    # модификаторы мусором: понятный ValueError, а не TypeError на сравнении с множеством
+    with pytest.raises(ValueError, match="Модификаторы"):
+        Chord(123)
+    with pytest.raises(ValueError, match="Модификаторы"):
+        Chord("ctrl")
+    # проверка конфликта и запись комбинации мусором: просто «нет», а не AttributeError
+    assert hotkeys.conflicts_with_language_switch(None, None) is False
+    assert hotkeys.conflicts_with_language_switch(object(), frozenset({"ctrl"})) is False
+    recorder = ChordRecorder()
+    assert recorder.feed(None) is None
+    assert recorder.feed("строка") is None
+
+
+def test_ask_to_show_survives_garbage_folder():
+    # папка мусором: тихо ничего, а не TypeError на делении пути во втором запуске
+    single_instance._ask_to_show(123)
+    single_instance._ask_to_show(None)
+    single_instance._ask_to_show("нет-такой-папки")

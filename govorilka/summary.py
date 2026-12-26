@@ -69,6 +69,8 @@ _BUSY_MARKERS = ("address already in use", "couldn't bind", "failed to bind", "b
 
 
 def log_says_port_busy(line: str) -> bool:
+    if not isinstance(line, str):
+        return False
     low = line.lower()
     return any(marker in low for marker in _BUSY_MARKERS)
 
@@ -132,7 +134,10 @@ class LlmModel:
 
     @property
     def size_mb(self) -> int:
-        return round(self.size / (1024 * 1024))
+        try:
+            return round(float(self.size) / (1024 * 1024))
+        except (OverflowError, TypeError, ValueError):
+            return 0  # размер мусором — просто «неизвестно», а не TypeError в списке моделей
 
     @property
     def url(self) -> str:
@@ -141,11 +146,12 @@ class LlmModel:
     @property
     def urls(self) -> tuple[str, ...]:
         """Все адреса по порядку: Hugging Face, потом зеркала."""
-        return tuple(u for u in (self.url, *self.mirrors) if u)
+        mirrors = self.mirrors if isinstance(self.mirrors, (list, tuple)) else ()
+        return tuple(u for u in (self.url, *mirrors) if isinstance(u, str) and u)
 
     @property
     def path(self) -> Path:
-        return LLM_DIR / "models" / self.file
+        return LLM_DIR / "models" / str(self.file)
 
 
 CATALOG: list[LlmModel] = [
@@ -181,8 +187,8 @@ def default_llm(ram_gb: float = 0.0) -> str:
     На компьютере с 8 ГБ Qwen3 4B запустится, но итоги будут считаться медленно, а другие программы
     тормозить: такому компьютеру берём модель полегче. Выбранная в настройках модель остаётся своей.
     """
-    if ram_gb <= 0:
-        ram_gb = total_ram_gb()
+    if not isinstance(ram_gb, (int, float)) or isinstance(ram_gb, bool) or ram_gb <= 0:
+        ram_gb = total_ram_gb()  # память не назвали числом — узнаём сами, а не падаем TypeError-ом
     if ram_gb <= 0:  # память не узнали: рекомендованная подходит обычному ноутбуку
         return DEFAULT_LLM
     for comfortable in (True, False):  # сперва ищем модель по комфортному минимуму, потом — по жёсткому
@@ -224,6 +230,12 @@ def total_ram_gb() -> float:
 
 def fit(model: LlmModel, ram_gb: float) -> tuple[str, str]:
     """Подходит ли модель компьютеру: ("ok" | "slow" | "no", пояснение для человека)."""
+    if model is None or not hasattr(model, "min_ram_gb") or not hasattr(model, "comfortable_ram_gb"):
+        return "ok", ""  # модель не выбрана или не наша — нечего проверять, а не AttributeError
+    if not isinstance(ram_gb, (int, float)) or isinstance(ram_gb, bool) or ram_gb != ram_gb or ram_gb <= 0:
+        return "ok", ""  # память не числом или не узнали (NaN) — не блокируем, как и при ram_gb <= 0
+    if ram_gb == float("inf"):
+        ram_gb = 1e9  # round(бесконечности) падал OverflowError-ом, а «очень много памяти» — это просто ok
     if ram_gb <= 0:
         return "ok", ""
     have = round(ram_gb)
@@ -267,7 +279,35 @@ _ENGINE_LOCK = threading.Lock()  # движок качают итоги, под�
 
 
 def is_downloaded(model: LlmModel) -> bool:
-    return model.path.is_file() and model.path.stat().st_size == model.size
+    path = getattr(model, "path", None)
+    if not isinstance(path, Path):
+        return False  # модели нет или путь у неё мусором — просто «не скачана»
+    return path.is_file() and path.stat().st_size == model.size
+
+
+def custom_model(raw: str | Path | None) -> LlmModel | None:
+    """Своя GGUF-модель итогов по пути человека (например, дообученная локально, tools/FINETUNE.md).
+
+    Путь мусором, не .gguf или файла нет — None: вызывающий честно уходит на каталог,
+    а не роняет итоги. Размер берётся фактический, поэтому is_downloaded сразу True —
+    качать такую модель нечего и не откуда.
+    """
+    if not isinstance(raw, (str, Path)) or not str(raw).strip():
+        return None
+    try:
+        path = Path(raw).expanduser()
+        if path.suffix.casefold() != ".gguf" or not path.is_file():
+            return None
+        size = path.stat().st_size
+    except OSError:
+        return None
+    if size <= 0:
+        return None
+    absolute = str(path.absolute())
+    return LlmModel(
+        "custom", f"Своя модель: {path.name}", "Модель по своему пути (настройки «Своя модель итогов»)",
+        "", absolute, size, "", 4, 8, "custom",
+    )
 
 
 _LOCKS: dict[Path, threading.Lock] = {}
@@ -277,8 +317,12 @@ _LOCKS_GUARD = threading.Lock()
 def _lock_for(path: Path) -> threading.Lock:
     """Один замок на файл: модель качают кнопка «Скачать», «Сделать итоги» и подсказки в звонке. Без замка два потока
     дописывали в один .part вперемешку, и файл не сходился по SHA-256."""
+    try:
+        resolved = Path(path).resolve()
+    except (TypeError, ValueError, OSError):
+        resolved = Path("").resolve()  # путь мусором: общий замок-заглушка, а не AttributeError
     with _LOCKS_GUARD:
-        return _LOCKS.setdefault(path.resolve(), threading.Lock())
+        return _LOCKS.setdefault(resolved, threading.Lock())
 
 
 RETRIES = 20  # обрывы связи на многочасовой загрузке — обычное дело: продолжаем с того же места
@@ -293,7 +337,11 @@ _DISK_ERRNOS = (errno.ENOSPC, errno.EACCES, errno.EROFS, errno.EDQUOT if hasattr
 
 
 def _gb(size: int) -> str:
-    return f"{size / 1024**3:.1f}".replace(".", ",")
+    try:
+        value = float(size)
+    except (TypeError, ValueError):
+        value = 0.0  # размер мусором — ноль гигабайт в сообщении, а не TypeError
+    return f"{value / 1024**3:.1f}".replace(".", ",")
 
 
 def _check_space(folder: Path, need: int, label: str) -> None:
@@ -337,6 +385,10 @@ def download_resumable(url: str, target: Path, size: int, label: str, allowed: t
     size — точный размер файла (0 — узнать из ответа сервера). Сервер отдаёт файл другого размера — значит, по этому
     адресу уже другой файл: SourceGone, и качаем с запасного адреса. sha256 сверяется у .part до переименования."""
     installer._check_url(url, allowed)  # noqa: SLF001 — та же проверка адреса, что у обновлений
+    try:
+        target = Path(target)  # путь строкой от вызывающего — нормализуем; мусором — понятный отказ до сети
+    except (TypeError, ValueError) as exc:
+        raise SummaryError("Не указан файл для скачивания") from exc
     part = target.with_name(target.name + ".part")
     failures = 0
 
@@ -344,7 +396,8 @@ def download_resumable(url: str, target: Path, size: int, label: str, allowed: t
         nonlocal failures
         failures += 1
         if failures > RETRIES:
-            raise SummaryError(f"Не удалось скачать {label}: {exc}. Скачанное сохранено, нажмите ещё раз — продолжится") from exc
+            raise SummaryError(f"Не удалось скачать {label}: {message.lower()}. "
+                               "Скачанное сохранено, нажмите ещё раз — продолжится") from exc
         log.info("Загрузка %s: %s (%s), попытка %d", label, message, exc, failures)
         on_status(f"{message}, продолжаю {label}… (попытка {failures} из {RETRIES})")
         _pause(failures, cancelled)
@@ -406,7 +459,8 @@ def download_resumable(url: str, target: Path, size: int, label: str, allowed: t
             fail(exc, f"Сервер ответил {exc.code}")
         except OSError as exc:
             if _is_disk_error(exc):
-                raise DiskProblem(f"Не получается записать {label} на диск: {exc}. Освободите место или проверьте права на папку") from exc
+                log.info("Не записал %s на диск: %s", label, exc)  # английский errno — только в журнал
+                raise DiskProblem(f"Не получается записать {label} на диск. Освободите место или проверьте права на папку") from exc
             fail(exc, "Связь оборвалась")
         except installer.InstallError as exc:
             fail(exc, "Связь оборвалась")
@@ -535,10 +589,17 @@ def _remove_old_engines() -> None:
 def ensure_model(model: LlmModel, on_status: Callable[[str], None], cancelled: Callable[[], bool] = lambda: False) -> Path:
     """Качает модель с первого живого адреса: Hugging Face, потом зеркала. Недокачанное продолжается и с другого
     адреса — файл тот же, это проверяет SHA-256."""
+    if not isinstance(model, LlmModel):  # модель мусором: понятный отказ, а не AttributeError на urls
+        raise SummaryError("Не скачал модель: не указаны данные модели")
+    on_status = on_status if callable(on_status) else (lambda _status: None)
+    cancelled = cancelled if callable(cancelled) else (lambda: False)
     if is_downloaded(model):
         return model.path
+    urls = model.urls
+    if not urls:  # без единого адреса качать нечего: раньше список ошибок был пуст и problems[-1] падал IndexError-ом
+        raise SummaryError(f"Модель {model.title} не скачалась: у неё нет адресов для скачивания")
     problems = []
-    for url in model.urls:
+    for url in urls:
         try:
             _fetch(url, model.path, model.size, model.sha256, f"модель {model.title}", MODEL_HOSTS, on_status, cancelled)
             return model.path
@@ -553,11 +614,16 @@ def ensure_model(model: LlmModel, on_status: Callable[[str], None], cancelled: C
 
 def delete_model(model: LlmModel) -> int:
     """Удаляет файл модели и недокачанный остаток. Возвращает, сколько мегабайт освободилось."""
+    if not isinstance(model, LlmModel):
+        return 0  # модели нет: освобождать нечего, а не AttributeError на path
     freed = 0
     for path in (model.path, model.path.with_name(model.path.name + ".part")):
-        if path.exists():
-            freed += path.stat().st_size
+        try:
+            size = path.stat().st_size
             path.unlink()
+        except FileNotFoundError:
+            continue  # файл уже убрали: гонка с другим процессом — не ошибка удаления
+        freed += size
     return freed // (1024 * 1024)
 
 
@@ -652,6 +718,16 @@ class LlamaServer:
     с ключом, который знает Говорилка: другие программы на компьютере не прочитают через него разговор."""
 
     def __init__(self, engine: Path, model: Path, threads: int | None = None, gpu: bool = True) -> None:
+        try:
+            engine, model = Path(engine), Path(model)  # путь строкой принимаем; мусором — понятный отказ ниже
+        except (TypeError, ValueError) as exc:
+            raise SummaryError("Не указан файл движка итогов") from exc
+        try:
+            threads_count = int(threads) if threads else 0  # число потоков мусором: обычное число ядер, а не строка в аргументах
+        except (OverflowError, TypeError, ValueError):
+            threads_count = 0
+        if threads_count <= 0:
+            threads_count = max(2, (os.cpu_count() or 4) - 1)
         self._port = _free_port()
         self._url = f"http://127.0.0.1:{self._port}"
         self.api_key = secrets.token_urlsafe(24)
@@ -662,7 +738,7 @@ class LlamaServer:
         gpu_layers = ["-ngl", "99" if self.metal else "0"]
         command = [
             str(engine), "-m", str(model), "--host", "127.0.0.1", "--port", str(self._port),
-            "-c", str(CONTEXT_TOKENS), "--threads", str(threads or max(2, (os.cpu_count() or 4) - 1)),
+            "-c", str(CONTEXT_TOKENS), "--threads", str(threads_count),
             "--no-webui", "--api-key", self.api_key, *gpu_layers,
         ]
         flags = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW: без чёрного окна консоли
@@ -676,6 +752,8 @@ class LlamaServer:
                 command, stdin=subprocess.DEVNULL, stdout=log_file, stderr=subprocess.STDOUT,
                 creationflags=flags, cwd=str(engine.parent), preexec_fn=preexec,  # noqa: PLW1509 — нужен PR_SET_PDEATHSIG
             )
+        except OSError as exc:  # файла движка нет/не запускается: человеку по-русски, а не сырой FileNotFoundError
+            raise SummaryError(f"Не запустил движок итогов: {exc.strerror or exc}") from exc
         finally:
             log_file.close()  # у процесса своя копия
         _kill_with_parent(self._process)
@@ -722,10 +800,14 @@ class LlamaServer:
         try:
             with net.local_opener().open(request, timeout=1800) as response:  # свой процесс на 127.0.0.1
                 data = json.loads(response.read().decode("utf-8"))
-            answer = str(data["choices"][0]["message"]["content"])
+            content = data["choices"][0]["message"]["content"]
+            if not isinstance(content, str) or not content.strip():
+                raise SummaryError("Движок итогов вернул пустой ответ: попробуйте ещё раз")  # «None» в итогах — не ответ
+            answer = content
         except OSError as exc:
-            raise SummaryError(f"Движок итогов не ответил: {exc}") from exc
-        except (ValueError, KeyError, IndexError) as exc:
+            log.info("Движок итогов не ответил: %s", exc)  # английский текст ОС — только в журнал
+            raise SummaryError("Движок итогов не ответил: он мог упасть или ещё запускается. Попробуйте ещё раз") from exc
+        except (ValueError, KeyError, IndexError, TypeError) as exc:
             raise SummaryError("Движок итогов ответил непонятным ответом: попробуйте ещё раз") from exc
         return clean_answer(answer)
 
@@ -763,21 +845,22 @@ TAIL = "Без вступлений и заключений, только раз
 TEMPLATES: dict[str, str] = {
     # «» — общий формат (FORMAT выше); остальное — шаблоны для типичных созвонов
     "standup": (
-        "Составь итоги стендапа в Markdown строго по разделам, пропуская пустые. "
+        "Составь итоги ежедневного стендапа (дейлика) в Markdown строго по разделам, пропуская пустые. "
         "Начинай ответ сразу со строки «### Сделано»:\n"
-        "### Сделано\nЧто успели с прошлого раза, по пунктам.\n"
-        "### В работе\nЧто делаем сейчас и на каком этапе.\n"
-        "### Планы\nЧто дальше, со сроками, если их назвали.\n"
-        "### Помехи\nЧто мешает или блокирует. Если такого нет, раздел пропусти.\n" + TAIL
+        "### Сделано\nЧто успел каждый с прошлого раза, по участникам: имя — что сделано.\n"
+        "### Планы\nЧто каждый делает дальше, по участникам: имя — что и к какому сроку, если срок назвали.\n"
+        "### Блокеры\n"
+        "Что мешает каждому или блокирует работу, по участникам: имя — в чём помеха и кто может помочь. "
+        "Если блокеров нет, раздел пропусти.\n" + TAIL
     ),
     "one_on_one": (
         "Составь итоги разговора один на один в Markdown строго по разделам, пропуская пустые. "
-        "Начинай ответ сразу со строки «### Настрой»:\n"
-        "### Настрой\nОщущения от разговора в 1–2 предложениях.\n"
-        "### Что получилось\nУспехи, которые назвали.\n"
-        "### Трудности\nЧто тяжело, что тревожит, какие опасения прозвучали.\n"
-        "### Обратная связь\nЧто сказали друг другу: похвала и пожелания.\n"
-        "### Договорённости\nЗадачи и обещания: «Кто — что — срок», если назвали.\n" + TAIL
+        "Начинай ответ сразу со строки «### Ключевые темы»:\n"
+        "### Ключевые темы\nГлавные темы разговора по порядку, по 2–4 слова на тему.\n"
+        "### Договорённости\nО чём договорились: «Кто — что — срок», если его назвали.\n"
+        "### Сильные стороны\nЧто получается хорошо — только то, что отметили в разговоре.\n"
+        "### Зоны роста\nЧто развивать — только озвученное, без оценок от себя.\n"
+        "### Следующие шаги\nЧто делаем дальше и когда встретимся снова.\n" + TAIL
     ),
     "client": (
         "Составь итоги клиентского звонка в Markdown строго по разделам, пропуская пустые. "
@@ -807,22 +890,70 @@ TEMPLATES: dict[str, str] = {
 }
 
 
+LENGTH_INSTRUCTIONS = {
+    # волна 3 (Q6): длина итогов — отдельная ось от формата шаблона; «standard» инструкции не добавляет
+    "short": "\n\nДлина: очень коротко — суммарно не больше 5–7 предложений; только суть, решения и задачи (каждая — одной строкой).",
+    "detailed": "\n\nДлина: подробно — каждый раздел разверни: полные формулировки решений и задач, сроки и ответственные без сокращений; "
+                "в «Кратко» — до 6–8 предложений. Ничего не добавляй от себя.",
+}
+
+
+def length_instruction(length: object) -> str:
+    """Инструкция длины итогов: коротко/подробно — текст в промпт; обычная длина и мусор — пусто."""
+    if not isinstance(length, str):
+        return ""
+    return LENGTH_INSTRUCTIONS.get(length, "")
+
+
 def template_format(template: str) -> str:
     """Инструкция формата итогов: выбранный шаблон или общий формат."""
+    if not isinstance(template, str):
+        return FORMAT  # шаблон мусором (даже нехэшируемый список): общий формат, а не TypeError
     return TEMPLATES.get(template, FORMAT)
+
+
+# Системная специализация под тип встречи (этап 2): общий SYSTEM задаёт честность «только из разговора»,
+# добавка — на что смотреть именно в этом типе звонка. Работает и для локального llama.cpp, и для API-моделей.
+TEMPLATE_SYSTEMS: dict[str, str] = {
+    "standup": " Это ежедневный стендап: разделяй сделанное, планы и блокеры по участникам поименно.",
+    "one_on_one": " Это разговор один на один: бережно отмечай сильные стороны и зоны роста только из сказанного.",
+    "client": " Это клиентский звонок: фиксируй задачу клиента, предложенное решение и его сомнения.",
+    "team": " Это встреча команды: отделяй обсуждённое от решённого и порученного.",
+    "deal": " Это разговор о сделке: точно фиксируй условия, суммы и возражения второй стороны.",
+}
+
+
+def template_system(template: object, glossary: object = "") -> str:
+    """Системный промпт под шаблон: общий SYSTEM плюс тип встречи и термины проекта (этап 3).
+
+    Термины проекта модель пишет именно так, как перечислил человек, — иначе «ютрек»
+    в её ответе останется «ютреком». Список обрезается: системный промпт не резиновый.
+    """
+    text = SYSTEM + (TEMPLATE_SYSTEMS.get(template, "") if isinstance(template, str) else "")
+    if isinstance(glossary, str) and glossary.strip():
+        from govorilka import project_glossary
+
+        terms = project_glossary.parse_terms(glossary)
+        if terms:
+            text += f" Термины проекта пиши именно так: {', '.join(terms[:12])}."
+    return text
 
 
 def clean_answer(text: str) -> str:
     """Убирает рассуждения моделей (<think>…</think>) и лишние пустые строки."""
+    if not isinstance(text, str):
+        return ""  # ответ мусором: пустой, а не TypeError из re
     text = re.sub(r"<think>.*?(?:</think>|$)", "", text, flags=re.DOTALL)  # недописанные размышления тоже вырезаем
     # раздел, в котором модель написала «Нет» или «—», не показываем: пустой раздел только мешает
-    text = re.sub(r"(?m)^#{2,4} [^\n]+\n\s*(?:(?:нет|—|-|не указано)\.?\s*)?(?=\n#|\Z)", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"(?m)^#{2,4} [^\n]+\n\s*(?:(?:нет данных|данных нет|нет|—|-|не указано)\.?\s*)?(?=\n#|\Z)", "", text, flags=re.IGNORECASE)
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
 def looks_like_text(text: str) -> bool:
     """Ответ модели похож на человеческий текст: в основном буквы русского или латинского алфавита, цифры и знаки.
     Сломанный расчёт на видеоядре выдаёт смесь иероглифов, кусков кода и случайных символов."""
+    if not isinstance(text, str):  # ответ мусором: не текст, а не TypeError на переборе
+        return False
     letters = [c for c in text if not c.isspace()]
     if not letters:
         return False
@@ -875,14 +1006,34 @@ def _launch(engine: Path, model: Path, cancelled: Callable[[], bool], gpu: bool 
 def safe_markdown(text: str) -> str:
     """Текст нейросети для показа в окне: без картинок, ссылок и HTML. Ответ из интернета или итоги по чужим словам не
     должны ничего подгружать из сети и не должны вести по ссылке, которую подсказал собеседник."""
-    text = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", text)  # картинка → её подпись
-    text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)  # ссылка → её текст
-    text = re.sub(r"</?[A-Za-z][^>\n]{0,200}>", "", text)  # теги HTML; «3 < 5 > 2» не трогаем
+    if not isinstance(text, str):  # ответ мусором: пусто, а не TypeError из re
+        return ""
+    text = re.sub(r"<!--[\s\S]{0,500}?-->", "", text)  # HTML-комментарии в окно не показываем
+    text = re.sub(r"(?is)<(script|style)\b[^>]*>.*?</\1\s*>", "", text)  # содержимое скриптов и стилей — тоже мусор
+    text = re.sub(r"!\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)", r"\1", text)  # картинка → её подпись
+    text = re.sub(r"\[([^\]]+)\]\((?:[^()]|\([^()]*\))*\)", r"\1", text)  # ссылка → её текст (адрес может содержать скобку)
+    # ссылочные ссылки: «[текст][1]» → «текст», а определение «[1]: адрес» в окно не показываем
+    defined = {re.sub(r"\s+", " ", label.strip()).casefold() for label in re.findall(r"(?m)^\s{0,3}\[([^\]]+)\]:\s*\S+", text)}
+    if defined:
+        def _ref_link(match: re.Match[str]) -> str:
+            label = re.sub(r"\s+", " ", match.group(2).strip()).casefold()
+            return match.group(1) if label in defined else match.group(0)
+
+        text = re.sub(r"\[([^\]]+)\]\[([^\]]*)\]", _ref_link, text)
+        text = re.sub(r"(?m)^\s{0,3}\[[^\]]+\]:\s*\S+.*$", "", text)
+    text = re.sub(r"</?[A-Za-z][^>]{0,200}>", "", text)  # теги HTML, и развёрнутые на строки; «3 < 5 > 2» не трогаем
     return re.sub(r"(?i)\b(?:https?|file|ftp)://", "", text)  # голые адреса Markdown тоже делает ссылками
 
 
 def _split_long_line(line: str, limit: int) -> list[str]:
     """Реплика длиннее куска (монолог без точек): режем по словам, а не посреди слова."""
+    if not isinstance(line, str):  # реплика мусором: кусков нет, а не TypeError на len
+        return []
+    try:
+        limit = int(limit)  # лимит мусором: по одному слову за раз, а не TypeError на сравнении
+    except (OverflowError, TypeError, ValueError):
+        limit = 1
+    limit = max(1, limit)  # limit<=0 иначе зацикливал: кусок пустой, а строка та же
     pieces = []
     while len(line) > limit:
         cut = line.rfind(" ", 0, limit)
@@ -896,6 +1047,13 @@ def _split_long_line(line: str, limit: int) -> list[str]:
 
 def split_transcript(text: str, limit: int = CHUNK_CHARS) -> list[str]:
     """Длинный разговор — на куски по строкам: реплика не разрывается, если только она сама не длиннее куска."""
+    if not isinstance(text, str):
+        text = ""  # разговор мусором: пустой, а не AttributeError на splitlines
+    try:
+        limit = int(limit)  # лимит мусором: обычный размер куска, а не TypeError на сравнении
+    except (OverflowError, TypeError, ValueError):
+        limit = CHUNK_CHARS
+    limit = max(1, limit)
     chunks, current, size = [], [], 0
     for line in text.splitlines():
         for piece in _split_long_line(line, limit):
@@ -910,16 +1068,29 @@ def split_transcript(text: str, limit: int = CHUNK_CHARS) -> list[str]:
 
 
 def summarize(server: LlamaServer, transcript: str, on_status: Callable[[str], None] = lambda _: None,
-              cancelled: Callable[[], bool] = lambda: False, template: str = "") -> str:
+              cancelled: Callable[[], bool] = lambda: False, template: str = "", length: str = "standard",
+              glossary: str = "") -> str:
     """Итоги разговора. Длинный разговор сначала сжимается по частям в заметки, потом из заметок — итоги.
 
     template — шаблон итогов («», standup, one_on_one, client, team, deal): какой разбор вести.
+    length — длина ответа (short/standard/detailed): инструкция идёт только в финальную сборку,
+    заметки по частям пишутся всегда полно — иначе длинный разговор потеряет факты.
     """
-    fmt = template_format(template)
+    # вход мусором: русский SummaryError/пустой разговор, а не сырые AttributeError/TypeError на chat и splitlines
+    if not callable(getattr(server, "chat", None)):
+        raise SummaryError("Сервер итогов недоступен: не получилось составить итоги")
+    if not isinstance(transcript, str):
+        transcript = ""
+    if not transcript.strip():
+        raise SummaryError("Пустой разговор: нечего подводить итоги")  # иначе модель выдумает итоги из пустоты
+    on_status = on_status if callable(on_status) else (lambda _s: None)
+    cancelled = cancelled if callable(cancelled) else (lambda: False)
+    fmt = template_format(template) + length_instruction(length)
+    system = template_system(template, glossary)  # финальная сборка — системным промптом выбранного шаблона
     chunks = split_transcript(transcript)
     if len(chunks) == 1:
         on_status("Составляю итоги…")
-        return clean_answer(server.chat(SYSTEM, f"Разговор:\n\n{transcript}\n\n{fmt}"))
+        return clean_answer(server.chat(system, f"Разговор:\n\n{transcript}\n\n{fmt}"))
     notes = []
     for number, chunk in enumerate(chunks, 1):
         if cancelled():
@@ -934,4 +1105,4 @@ def summarize(server: LlamaServer, transcript: str, on_status: Callable[[str], N
         )))
     on_status("Составляю итоги…")
     joined = "\n\n".join(f"Заметки по части {i}:\n{note}" for i, note in enumerate(notes, 1))
-    return clean_answer(server.chat(SYSTEM, f"Заметки по всему разговору:\n\n{joined}\n\n{fmt}"))
+    return clean_answer(server.chat(system, f"Заметки по всему разговору:\n\n{joined}\n\n{fmt}"))

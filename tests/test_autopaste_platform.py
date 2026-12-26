@@ -414,3 +414,51 @@ def test_unknown_chat_is_not_waited_for(monkeypatch):
     monkeypatch.setattr(autopaste, "paste_when_ready", lambda target: called.append(target))
     autopaste.start("неведомый чат")
     assert called == []
+
+
+def test_matches_and_is_login_survive_garbage_titles():
+    # None/число вместо заголовка окна — «не совпало», а не AttributeError на lower
+    assert autopaste.matches(None, "чат") is False
+    assert autopaste.matches(123, "чат") is False
+    assert autopaste.is_login(None) is False
+    assert autopaste.is_login(123) is False
+
+
+def test_wayland_without_display_fails_fast_with_reason(monkeypatch):
+    # аудит C-04: Wayland без DISPLAY — заголовки окон не прочитать; ждать окно чата бессмысленно, нужна честная ошибка сразу
+    if not sys.platform.startswith("linux"):
+        pytest.skip("только Linux")
+    monkeypatch.setattr(autopaste, "WAIT_S", 0.2)
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-1")
+    monkeypatch.delenv("DISPLAY", raising=False)
+    with pytest.raises(autopaste.NoInputError):
+        autopaste.paste_when_ready("chatgpt")
+
+
+def test_linux_without_paste_tool_fails_fast(monkeypatch):
+    # аудит C-04: нет ни xdotool, ни wtype, ни ydotool — пять минут ждать бессмысленно
+    if not sys.platform.startswith("linux"):
+        pytest.skip("только Linux")
+    monkeypatch.setattr(autopaste, "WAIT_S", 0.2)
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.setattr("shutil.which", lambda _name: None)
+    with pytest.raises(autopaste.NoInputError):
+        autopaste.paste_when_ready("chatgpt")
+
+
+def test_start_reports_missing_paste_to_user(monkeypatch):
+    # аудит C-04: недоступная вставка доходит до человека через on_no_permission, а не только в журнал
+    import time
+
+    fired = []
+
+    def boom(*_args, **_kwargs):
+        raise autopaste.NoInputError("нет утилиты вставки")
+
+    monkeypatch.setattr(autopaste, "paste_when_ready", boom)
+    autopaste.start("chatgpt", on_no_permission=lambda: fired.append(1))
+    deadline = time.monotonic() + 3.0
+    while time.monotonic() < deadline and not fired:
+        time.sleep(0.02)
+    assert fired == [1]

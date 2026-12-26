@@ -60,6 +60,8 @@ def _last_error() -> int:
 
 def affinity(hwnd: int) -> int:
     """Текущее значение (для проверки): 0x11 — исключено из захвата."""
+    if sys.platform != "win32":
+        return 0  # windll есть только на Windows: вне её «не исключено», а не AttributeError
     value = ctypes.c_uint32(0)
     ctypes.windll.user32.GetWindowDisplayAffinity(ctypes.c_void_p(hwnd), ctypes.byref(value))  # type: ignore[attr-defined]
     return value.value

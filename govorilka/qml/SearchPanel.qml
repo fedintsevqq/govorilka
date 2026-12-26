@@ -7,18 +7,20 @@ import QtQuick.Layouts
 Item {
     id: root
     property string query: ""
-    property var results: []
     property bool searched: false
     property int periodDays: 0   // 0 — всё время, иначе за последние дни
+    property string kind: ""   // волна 3 (Q4): "" — любой сорт, иначе decision/deadline/money
 
+    // поиск идёт в фоне (backend.runSearch): чтение архива не вешает окно; результаты — backend.searchResults
     function runSearch() {
         root.searched = true
-        root.results = backend.searchCalls(field.text.trim(), speakerField.text.trim(), root.periodDays) || []
+        backend.runSearch(field.text.trim(), speakerField.text.trim(), root.periodDays, root.kind)
     }
 
     function reset() {
         root.query = ""
-        root.results = []
+        backend.clearSearchResults()
+        backend.clearMemory()
         root.searched = false
     }
 
@@ -100,6 +102,84 @@ Item {
             Item { Layout.fillWidth: true }
         }
 
+        RowLayout {   // волна 3 (Q4): только реплики одного смыслового сорта
+            Layout.fillWidth: true
+            spacing: 8
+            Text {
+                text: "Сорт:"
+                font.pixelSize: Theme.fontMeta
+                color: Theme.textTertiary
+            }
+            ChipToggle { exclusive: true; text: "Всё"; checked: root.kind === ""; onClicked: (root.kind = "", root.query.trim() !== "" ? root.runSearch() : undefined) }
+            ChipToggle { exclusive: true; text: "Решения"; checked: root.kind === "decision"; onClicked: (root.kind = "decision", root.query.trim() !== "" ? root.runSearch() : undefined) }
+            ChipToggle { exclusive: true; text: "Сроки"; checked: root.kind === "deadline"; onClicked: (root.kind = "deadline", root.query.trim() !== "" ? root.runSearch() : undefined) }
+            ChipToggle { exclusive: true; text: "Суммы"; checked: root.kind === "money"; onClicked: (root.kind = "money", root.query.trim() !== "" ? root.runSearch() : undefined) }
+            Item { Layout.fillWidth: true }
+        }
+
+        RowLayout {   // волна 4 (Q4): вопрос памяти — ответ модели со ссылками на реплики
+            Layout.fillWidth: true
+            spacing: 10
+            PillButton {
+                text: "Спросить память"
+                iconName: "sparkle"
+                implicitHeight: 36
+                enabled: root.query.trim() !== "" && !backend.memoryAsking
+                tip: "Ответит модель по выдержкам из прошлых созвонов и укажет источники"
+                onClicked: backend.askMemory(field.text.trim())
+            }
+            Text {
+                visible: backend.memoryAsking
+                text: "Спрашиваю память…"
+                font.pixelSize: Theme.fontMeta
+                color: Theme.textTertiary
+            }
+            Item { Layout.fillWidth: true }
+        }
+
+        Rectangle {   // карточка ответа памяти: текст модели и реплики-источники (клик открывает файл)
+            visible: (backend.memoryAnswer.answer || "") !== ""
+            Layout.fillWidth: true
+            implicitHeight: memCol.implicitHeight + 20
+            radius: Theme.radiusCore
+            color: Theme.core
+            border.color: Theme.accent
+
+            ColumnLayout {
+                id: memCol
+                anchors.fill: parent
+                anchors.margins: 10
+                anchors.leftMargin: 14
+                anchors.rightMargin: 14
+                spacing: 6
+
+                Text {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: backend.memoryAnswer.answer || ""
+                    font.pixelSize: Theme.fontBody
+                    color: Theme.text
+                }
+                Repeater {
+                    model: backend.memoryAnswer.sources || []
+                    delegate: Text {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: (modelData.when ? modelData.when + " · " : "") + (modelData.stamp || "") + "  " +
+                              (modelData.speaker ? modelData.speaker + ": " : "") + modelData.text
+                        font.pixelSize: Theme.fontMeta
+                        color: Theme.accent
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: backend.openCallFile(parent.modelData.file)
+                        }
+                    }
+                }
+            }
+        }
+
         Text {
             Layout.fillWidth: true
             text: "Можно надиктовать: зажмите комбинацию диктовки и скажите — текст вставится в поле."
@@ -119,7 +199,17 @@ Item {
         }
 
         Text {
-            visible: root.searched && root.query.trim() !== "" && root.results.length === 0
+            visible: backend.searching
+            Layout.fillWidth: true
+            Layout.topMargin: 30
+            horizontalAlignment: Text.AlignHCenter
+            text: "Ищу по архиву…"
+            font.pixelSize: Theme.fontBody
+            color: Theme.textTertiary
+        }
+
+        Text {
+            visible: root.searched && root.query.trim() !== "" && !backend.searching && backend.searchResults.length === 0
             Layout.fillWidth: true
             Layout.topMargin: 30
             horizontalAlignment: Text.AlignHCenter
@@ -135,7 +225,7 @@ Item {
             Layout.fillHeight: true
             clip: true
             spacing: 8
-            model: root.results
+            model: backend.searchResults
             ScrollBar.vertical: ScrollBar {}
 
             delegate: Rectangle {
@@ -180,6 +270,24 @@ Item {
                         text: (card.modelData.speaker ? card.modelData.speaker + ": " : "") + card.modelData.text
                         font.pixelSize: Theme.fontBody
                         color: Theme.text
+                    }
+                    Text {   // волна 3 (Q4): смысловые сорта находки
+                        Layout.fillWidth: true
+                        visible: (card.modelData.tags || []).length > 0
+                        text: (card.modelData.tags || []).map(function (t) {
+                            return t === "decision" ? "решение" : t === "deadline" ? "срок" : "сумма"
+                        }).join(" · ")
+                        font.pixelSize: Theme.fontMeta
+                        color: Theme.accent
+                    }
+                    Text {   // LT-1 шаг 6: перевод реплики — по нему тоже находим, показываем второй строкой
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        visible: (card.modelData.translation || "") !== ""
+                        text: "EN: " + (card.modelData.translation || "")
+                        font.pixelSize: Theme.fontBody - 1
+                        font.italic: true
+                        color: Theme.textSecondary
                     }
                 }
 

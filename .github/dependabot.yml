@@ -26,6 +26,9 @@ updates:
       - dependency-name: "onnxruntime"
       - dependency-name: "PySide6-Essentials"
         update-types: ["version-update:semver-minor", "version-update:semver-major"]
+      # Addons обязан идти в ногу с Essentials (QtMultimedia для плеера видео, M2): версии пиннятся одинаково
+      - dependency-name: "PySide6-Addons"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
     groups:
       python:
         update-types: ["minor", "patch"]

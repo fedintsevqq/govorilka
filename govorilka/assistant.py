@@ -10,8 +10,9 @@
 И llama-server, и эти провайдеры понимают один и тот же запрос /v1/chat/completions, поэтому клиент один.
 Ответ приходит по кусочкам (stream): первые слова видны через секунду-две, не дожидаясь конца.
 
-Вопрос узнаём по знаку «?» (GigaAM ставит пунктуацию) и по вопросительным словам в начале фразы. Если вопрос не
-распознался, кнопка «Ответить» в окне подсказок отвечает на последнюю фразу собеседника.
+Вопрос узнаём по знаку «?», по просьбе в любой части фразы («по поводу сметы подскажите…») и по вопросительным
+словам — не только в начале («хочу узнать, когда дедлайн»). Если вопрос не распознался, кнопка «Ответить» в окне
+подсказок отвечает на последнюю фразу собеседника.
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ from govorilka import glossary, net, search
 
 log = logging.getLogger(__name__)
 
-CONTEXT_LINES = 15  # сколько последних реплик видит модель: хватает на тему, а лишние реплики только отвлекают
+CONTEXT_LINES = 24  # сколько последних реплик видит модель: хватает на ход разговора, а лишние реплики только отвлекают
 RELEVANT_LINES = 8  # сколько реплик из всего разговора подбирать по теме вопроса
 MAX_CONTEXT_LINES = 400  # весь разговор помним для подбора реплик по теме (последние 400 реплик — минут 40)
 ANSWER_TOKENS = 260
@@ -39,28 +40,65 @@ SECRET_NAME = "assistant-api-key"  # noqa: S105 — это имя записи �
 
 QUESTION_WORDS = (
     "как", "какой", "какая", "какое", "какие", "каким", "какую", "почему", "зачем", "когда", "где", "куда", "откуда",
-    "сколько", "что", "чем", "кто", "кому", "кого", "чей", "чья", "можете", "можешь", "могли", "расскажите",
+    "сколько", "что", "чем", "кто", "кому", "кого", "чей", "чья", "который", "которая", "которое", "которые",
+    "которого", "которой", "которым", "которыми", "которых", "можете", "можешь", "могли", "расскажите",
     "расскажи", "объясните", "объясни", "опишите", "назовите", "приведите", "подскажите", "подскажи",
     "есть ли", "был ли", "была ли",
-    "правда ли", "а если", "а вы", "а ты", "вы когда-нибудь", "давайте обсудим",
+    "правда ли", "а если", "а вы", "а ты", "вы когда-нибудь", "давай обсудим", "давайте обсудим",
 )
-REQUEST_WORDS = ("расскажите", "расскажи", "объясните", "объясни", "опишите", "назовите", "приведите", "поделитесь",
-                 "подскажите", "подскажи", "можете рассказать", "можете объяснить")
+REQUEST_WORDS = ("расскажите", "расскажи", "расскажете", "объясните", "объясни", "опишите", "назовите", "назови",
+                 "приведите", "поделитесь", "подскажите", "подскажи", "подскажете", "скажите", "скажи", "скажете",
+                 "можете рассказать", "можете объяснить", "можете сказать",
+                 "напомни", "напомните", "уточни", "уточните", "уточнить", "повтори", "повторите")
+# развёрнутые вопросы: по ним узнаём вопрос без знака в конце и не в начале фразы («не могли бы уточнить сроки»)
+QUESTION_PHRASES = (
+    "что такое", "что значит", "что означает", "что если", "а что если",
+    "не могли бы", "не могла бы", "не могли б", "могли бы", "можете ли", "можешь ли", "будете ли",
+    "правда ли", "не правда ли", "как насчёт", "как насчет", "почему бы", "а если",
+    "можно ли", "нельзя ли", "возможно ли", "следует ли", "стоит ли", "нужно ли", "надо ли", "есть ли",
+)
+# вопросительное слово не в начале фразы: «хочу узнать, когда дедлайн». «что» и «как» сюда не входят —
+# в середине фразы они обычно просто связывают слова («не знаю, что делать» — это не вопрос)
+STRONG_WORDS = frozenset({
+    "когда", "почему", "зачем", "где", "куда", "откуда", "сколько",
+    "какой", "какая", "какое", "какие", "каким", "какую", "каком", "чей", "чья", "чьи",
+})
+# после этих слов вопросительное слово — условие или воспоминание, а не вопрос: «мы решили, когда закончим»
+_STATEMENT_BEFORE = frozenset({
+    "знаю", "знаем", "решили", "решил", "решила", "помню", "понял", "поняла", "думаю", "думает",
+    "сказал", "сказала", "уверен", "уверена", "спросил", "спросила", "жду", "ждем", "ждём",
+})
+_SOFT_OPEN, _SOFT_AFTER = frozenset({"как", "что"}), frozenset({"бы", "всегда", "будто", "то"})
+_EXCLAIM = frozenset({"как", "что"})  # с точкой в конце «Как классно прошло.» — восклицание, а не вопрос
 _WORD = re.compile(r"[а-яёa-z\-]+", re.IGNORECASE)
 # приветствие и частицы в начале фразы: «Добрый день! Подскажите…», «А сколько…», «Ну скажи…»
 _INTRO_PREFIX = re.compile(
-    r"^(?:(?:привет|здравствуй|здравствуйте|добрый\s+день|доброе\s+утро|добрый\s+вечер|доброго\s+времени|хай|салют)"
+    r"^(?:(?:приветствую(?:\s+(?:всех|вас))?|привет|здравствуй|здравствуйте|добрый\s+день|доброе\s+утро|добрый\s+вечер|доброго\s+времени|хай|салют)"
     r"\s*[,!.…-]?\s*|(?:(?:а|и|ну|так|вот|э)\s+)+|(?:скажи(?:те)?)\s*,\s*)+",
     re.IGNORECASE,
 )
+# просьба или развёрнутый вопрос — где бы они ни стояли во фразе; между словами — любые пробелы и запятые
+_REQUEST_RE = re.compile(r"\b(?:" + "|".join(re.escape(w) for w in REQUEST_WORDS) + r")\b", re.IGNORECASE)
+_PHRASE_RE = re.compile(
+    r"\b(?:" + "|".join(r"\s+".join(re.escape(word) for word in p.split()) for p in QUESTION_PHRASES) + r")\b",
+    re.IGNORECASE,
+)  # каждое слово экранируем отдельно: re.escape всей фразы ставит `\` перед пробелом, и замена давала `\\s` — литеральный бэкслеш
 
 
 def is_question(text: str) -> bool:
-    """Похоже ли на вопрос: знак «?» или вопросительное слово в начале фразы из трёх и больше слов."""
+    """Похоже ли на вопрос: знак «?», просьба или вопросительное слово — где бы оно ни стояло.
+
+    Расспрос без знака в конце («Когда дедлайн») и просьба в середине фразы («по поводу сметы подскажите…») —
+    это вопрос; «Как классно прошло.» и «мы решили, когда закончим» — нет.
+    """
+    if not isinstance(text, str):
+        return False
     clean = text.strip()
     if len(clean) < 6:
         return False
     if clean.rstrip("»\"').").endswith("?"):
+        return True
+    if _REQUEST_RE.search(clean) or _PHRASE_RE.search(clean):
         return True
     words = [w.lower() for w in _WORD.findall(clean)]
     # «Ага, давай», «Ну расскажи» — короткое согласие послушать: это приглашение говорить, а не болтовня;
@@ -69,16 +107,25 @@ def is_question(text: str) -> bool:
         "давай", "давайте", "рассказывай", "расскажи", "расскажите", "объясняй", "объясни", "объясните",
     }:
         return True
-    if len(words) < 3:
-        return False
     # вступление не должно маскировать вопрос: «А сколько стоит доставка», «Добрый день! Подскажите…»
     spoken = _INTRO_PREFIX.sub("", clean).strip()
     head_words = [w.lower() for w in _WORD.findall(spoken)]
+    if not head_words:
+        return False
+    # «как бы то ни было», «что бы там ни было» — не вопрос, даже без знака в конце
+    soft_open = head_words[0] in _SOFT_OPEN and len(head_words) > 1 and head_words[1] in _SOFT_AFTER
     head = " ".join(head_words[:3])
-    # Модель ставит «?» сама. Фраза с точкой — вопрос, только если это просьба («расскажите…»): «как бы то ни было,
-    # переходим дальше.» вопросом не считаем. Без знака в конце (модель без пунктуации) — по вопросительному слову.
-    words_to_check = REQUEST_WORDS if spoken.rstrip("»\"')").endswith((".", "!")) else QUESTION_WORDS
-    return any(head == w or head.startswith(w + " ") for w in words_to_check)
+    # Модель ставит «?» сама; без знака вопрос — по вопросительному слову в начале фразы. С точкой в конце
+    # «как …» и «что …» — восклицание («Как классно прошло.»), их вопросом считаем только без точки.
+    trailing = clean.rstrip("»\"')")
+    if not soft_open and any(head == w or head.startswith(w + " ") for w in QUESTION_WORDS):
+        if not (trailing.endswith((".", "!")) and head_words[0] in _EXCLAIM):
+            return True
+    # слово не в начале, а рядом с ним: «хочу узнать, когда дедлайн» — тоже вопрос
+    for index, word in enumerate(head_words[1:4], start=1):
+        if word in STRONG_WORDS and head_words[index - 1] not in _STATEMENT_BEFORE:
+            return True
+    return False
 
 
 # ---------- провайдеры ----------
@@ -144,6 +191,12 @@ def stream_chat(
     max_tokens: int = ANSWER_TOKENS,
 ) -> str:
     """Запрос /chat/completions с stream=true. Каждый кусочек текста — в on_delta. Возвращает весь ответ."""
+    if not isinstance(endpoint, ChatEndpoint):
+        raise AssistantError("Не настроен адрес нейросети: ответы помощника недоступны")  # адрес мусором, а не AttributeError на is_local
+    if not isinstance(endpoint.base_url, str):
+        raise AssistantError("Не настроен адрес нейросети: ответы помощника недоступны")  # значение адреса мусором — тот же отказ, а не AttributeError на startswith
+    on_delta = on_delta if callable(on_delta) else (lambda _p: None)
+    cancelled = cancelled if callable(cancelled) else (lambda: False)
     if not endpoint.is_local and not endpoint.base_url.startswith("https://"):
         raise AssistantError("Адрес API должен начинаться с https://: ключ нельзя отправлять открытым текстом")
     body = {"messages": messages, "stream": True, "temperature": 0.3, "max_tokens": max_tokens}
@@ -170,9 +223,14 @@ def stream_chat(
                     break
                 try:
                     choice = json.loads(data)["choices"][0]
-                except (ValueError, KeyError, IndexError):
-                    continue
-                delta = (choice.get("delta") or {}).get("content") or ""
+                except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+                    continue  # провайдер прислал не тот JSON — кадр пропускаем, а не умираем
+                if not isinstance(choice, dict):
+                    continue  # choices[0] пришёл не объектом (строка/список): .get на нём ронял поток подсказок
+                raw_delta = choice.get("delta")
+                delta = (raw_delta.get("content") if isinstance(raw_delta, dict) else None) or ""
+                if not isinstance(delta, str):
+                    continue  # content пришёл не строкой (список/объект): склейка упала бы на типах
                 if delta:
                     parts.append(delta)
                     on_delta("".join(parts))
@@ -196,11 +254,15 @@ def stream_chat(
     except OSError as exc:
         if parts:  # ответ уже начал приходить: обрыв связи не должен стирать готовые фразы
             return strip_thinking("".join(parts))
-        raise AssistantError(f"Нет связи с {'моделью' if endpoint.is_local else 'провайдером'}: {exc}") from exc
+        log.info("Нет связи с провайдером подсказок: %s", exc)  # английский текст ОС — только в журнал
+        raise AssistantError(f"Нет связи с {'моделью' if endpoint.is_local else 'провайдером'}: "
+                             "проверьте интернет и адрес в настройках") from exc
     return strip_thinking("".join(parts))
 
 
 def strip_thinking(text: str) -> str:
+    if not isinstance(text, str):
+        return ""
     # закрывающий тег может не прийти (ответ оборвали на середине размышлений) — вырезаем и недописанное
     return re.sub(r"<think>.*?(?:</think>|$)", "", text, flags=re.DOTALL).strip()
 
@@ -208,12 +270,13 @@ def strip_thinking(text: str) -> str:
 # ---------- запрос ----------
 
 SYSTEM = (
-    "Ты подсказываешь человеку прямо во время созвона. Собеседник задал вопрос, человеку надо ответить сейчас. "
-    "Отвечай строго на вопрос собеседника, а не просто продолжай разговор. "
-    "Напиши ответ, который он может сказать вслух: от первого лица, по-русски, коротко — 2–4 предложения или до "
-    "4 коротких пунктов. Сначала главное. Опирайся на разговор и на сведения о человеке, если они есть: если ответ "
-    "уже прозвучал в разговоре, повтори его теми же фактами. Если не знаешь "
-    "фактов, не выдумывай цифры и имена: подскажи, как ответить честно или уточнить вопрос. Без вступлений."
+    "Ты подсказываешь человеку прямо во время созвона. Собеседник задал вопрос, и человеку нужен ответ сейчас. "
+    "Отвечай строго на этот вопрос, а не на предыдущие темы разговора. "
+    "Напиши ответ, который можно сказать вслух: от первого лица, по-русски, сразу с главного, 2–4 предложения "
+    "или до 4 коротких пунктов, без вступлений вроде «Конечно!». "
+    "Опираться только на разговор и сведения из запроса: если ответ уже прозвучал — повтори его теми же фактами; "
+    "если в разговоре этого не обсуждали — честно скажи, что данных нет, и предложи уточнить вопрос. "
+    "Не выдумывай цифры, имена и даты."
 )
 
 
@@ -223,6 +286,8 @@ def build_messages(question: str, context: list[str], profile: str) -> list[dict
     В контекст попадают и реплики по теме вопроса из всего разговора (а не только последние): собеседник
     спрашивает про то, что обсуждали в начале, — модель должна это видеть.
     """
+    profile = profile if isinstance(profile, str) else ""
+    context = [line for line in context if isinstance(line, str)] if isinstance(context, (list, tuple)) else []
     about = f"Сведения о человеке и теме:\n{profile.strip()}\n\n" if profile.strip() else ""
     history = "\n".join(context[-CONTEXT_LINES:])
     earlier = context[: -CONTEXT_LINES] if len(context) > CONTEXT_LINES else []
@@ -248,14 +313,16 @@ class CallAssistant:
     def __init__(self, connect: Callable[[Callable[[], bool]], ChatEndpoint], profile: str, on_event: Event,
                  auto: bool = True, stop_server: Callable[[], None] = lambda: None) -> None:
         self._connect = connect  # получает «остановлены ли подсказки»: долгую загрузку модели можно прервать
-        self._profile = profile
-        self._on_event = on_event
+        self._profile = profile if isinstance(profile, str) else ""
+        self._on_event = on_event if callable(on_event) else lambda _kind, _text: None
         self._auto = auto
         self._stop_server = stop_server
         self._endpoint: ChatEndpoint | None = None
         self._context: deque[str] = deque(maxlen=MAX_CONTEXT_LINES)  # помним весь разговор: реплики подбираются по теме
         self._last_other = ""
-        self._questions: queue.Queue[str | None] = queue.Queue()
+        # вопрос и его контекст — одна запись: контекст одного вопроса («Вокс, что решили?»)
+        # не прилипает к следующему, когда воркер берёт самый свежий из очереди
+        self._questions: queue.Queue[tuple[str, list[str] | None] | None] = queue.Queue(maxsize=8)
         self._generation = 0  # номер текущего вопроса: новый вопрос обрывает ответ на старый
         self._lock = threading.Lock()
         self._closed = threading.Event()
@@ -266,14 +333,27 @@ class CallAssistant:
 
     def feed(self, speaker: str, text: str, from_other: bool) -> None:
         """Готовая фраза из записи. from_other — сказал собеседник (а не вы)."""
-        if not text.strip():
-            return
+        if not isinstance(text, str) or not text.strip():
+            return  # фраза не строкой: пропускаем, подсказки не должны падать на мусоре
         with self._lock:
             self._context.append(f"{speaker}: {text.strip()}")
             if from_other:
                 self._last_other = text.strip()
         if from_other and self._auto and is_question(text):
             self._ask(text.strip())
+
+    def retract(self, speaker: str, text: str) -> None:
+        """Убирает уже показанную реплику из контекста (например, эхо, опознанное задним числом)."""
+        if not isinstance(text, str):
+            return
+        line = f"{speaker}: {text.strip()}".casefold()
+        with self._lock:
+            for index in range(len(self._context) - 1, -1, -1):
+                if self._context[index].casefold() == line:
+                    del self._context[index]
+                    break
+            if self._last_other.casefold() == text.strip().casefold():
+                self._last_other = ""
 
     def answer_last(self) -> bool:
         """Кнопка «Ответить»: ответ на последнюю фразу собеседника, даже если она не похожа на вопрос."""
@@ -284,14 +364,42 @@ class CallAssistant:
         self._ask(last)
         return True
 
-    def _ask(self, question: str) -> None:
+    def ask_context(self, question: str, context: list[str]) -> None:
+        """Вопрос по заданному контексту (этап 1: «Вокс, что решили?» — последние две минуты).
+
+        Контекст разговора целиком не нужен: контроллер сам нарезал последние реплики.
+        Берётся только на этот вопрос; следующий пойдёт по обычному контексту звонка.
+        """
+        pending = [line for line in context if isinstance(line, str)] if isinstance(context, (list, tuple)) else []
+        self._ask(question if isinstance(question, str) else "", pending or None)
+
+    def _ask(self, question: str, context: list[str] | None = None) -> None:
+        item = (question, context)
         with self._lock:
             self._generation += 1
-        self._questions.put(question)
+        try:
+            self._questions.put_nowait(item)
+        except queue.Full:  # свежий вопрос важнее старых в очереди: самый старый вытесняется
+            try:
+                self._questions.get_nowait()
+            except queue.Empty:
+                pass
+            try:
+                self._questions.put_nowait(item)
+            except queue.Full:
+                pass  # очередь разобрали быстрее, чем успели положить: вопрос потерян, не падаем
 
     def stop(self) -> None:
         self._closed.set()
-        self._questions.put(None)
+        try:  # очередь может быть полной (поток умер): сначала очищаем, потом кладём None — иначе stop() повиснет
+            while True:
+                self._questions.get_nowait()
+        except queue.Empty:
+            pass
+        try:
+            self._questions.put_nowait(None)
+        except queue.Full:
+            pass
         with self._lock:
             self._generation += 1  # обрывает текущий ответ
 
@@ -303,15 +411,16 @@ class CallAssistant:
                 return
             self._on_event("ready", "")
             while not self._closed.is_set():
-                question = self._questions.get()
-                if question is None:
+                item = self._questions.get()
+                if item is None:
                     break
+                question, context = item
                 while not self._questions.empty():  # пока отвечали, пришли новые: берём самый свежий
                     newer = self._questions.get_nowait()
                     if newer is None:
                         return
-                    question = newer
-                self._answer(question)
+                    question, context = newer
+                self._answer(question, context)
         except Exception as exc:  # noqa: BLE001 — модель не запустилась, нет ключа: человек должен узнать
             if self._closed.is_set():  # подсказки выключили, пока модель готовилась: это не ошибка
                 return
@@ -320,14 +429,14 @@ class CallAssistant:
         finally:
             self._stop_server()
 
-    def _answer(self, question: str) -> None:
+    def _answer(self, question: str, context: list[str] | None = None) -> None:
         with self._lock:
             generation = self._generation
-            context = list(self._context)
+            lines = list(context) if context is not None else list(self._context)
         stale = lambda: self._generation != generation or self._closed.is_set()  # noqa: E731
         self._on_event("question", question)
         try:
-            text = stream_chat(self._endpoint, build_messages(question, context, self._profile),  # type: ignore[arg-type]
+            text = stream_chat(self._endpoint, build_messages(question, lines, self._profile),  # type: ignore[arg-type]
                                lambda partial: None if stale() else self._on_event("answer", strip_thinking(partial)),
                                stale)
         except AssistantError as exc:

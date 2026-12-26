@@ -65,6 +65,7 @@ Window {
         apiBox.currentIndex = Math.max(0, backend.apiPresets.findIndex(p => p.id === draft.assistant_api_preset))
         folderField.text = draft.transcripts_dir
         participantsField.text = draft.participants || ""
+        reminderTime.text = draft.reminder_time || ""
         claudeField.text = draft.claude_workdir
         customKey = backend.isCustomModel(draft.model) ? draft.model : ""
         customOpen = false
@@ -77,6 +78,9 @@ Window {
         unloadBox.currentIndex = Math.max(0, [5, 10, 30, 0].indexOf(draft.unload_after_min))
         themeBox.currentIndex = ["system", "dark", "light"].indexOf(draft.theme)
         actionBox.currentIndex = draft.hotkey_action === "record" ? 1 : 0
+        recordFpsBox.currentIndex = Math.max(0, [5, 15, 30].indexOf(draft.record_fps))
+        recordResBox.currentIndex = Math.max(0, ["native", "1080", "720"].indexOf(draft.record_resolution || "native"))
+        recordKeepBox.currentIndex = Math.max(0, [0, 30, 90, 365].indexOf(draft.record_keep_days ?? 365))
         glossaryList.reload()
         show()
         raise()
@@ -84,6 +88,56 @@ Window {
         backend.watchKeys("settings", true)
     }
     function setValue(name, value) { draft[name] = value; draftChanged() }
+    // LT-2 (FR-T7): облачный перевод — только после предупреждения, один раз; дальше движок просто переключается
+    function pickCloudEngine() {
+        if (draft.translate_cloud_warned === true) setValue("translate_engine", "cloud")
+        else cloudWarning.open()
+    }
+
+    Popup {   // предупреждение перед первым облачным переводом: текст реплик уйдёт провайдеру
+        id: cloudWarning
+        modal: true
+        anchors.centerIn: parent
+        width: Math.min(430, win.width - 48)
+        padding: 18
+        background: Rectangle { radius: 16; color: Theme.coreRaised; border.color: Theme.shellLine }
+        contentItem: ColumnLayout {
+            spacing: 12
+            Text {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: "Облачный перевод отправляет текст ваших реплик провайдеру нейросети — тому же, что для подсказок в звонке. На этом компьютере текст не останется: перевод придёт из интернета и мгновенно появится в ленте.\n\nПродолжить с облачным движком?"
+                font.pixelSize: 14
+                color: Theme.text
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                PillButton { text: "Отмена"; implicitHeight: 36; onClicked: cloudWarning.close() }
+                PillButton { text: "Продолжить"; implicitHeight: 36; onClicked: { cloudWarning.close(); win.setValue("translate_cloud_warned", true); win.setValue("translate_engine", "cloud") } }
+            }
+        }
+    }
+
+    // Напоминание о записи: время «10:00» и дни недели. Неверное время отбрасываем — поле возвращается к прежнему
+    function normalizedTime(value) {
+        var m = /^(\d{1,2}):(\d{2})$/.exec(String(value).trim())
+        if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) return null
+        return ("0" + Number(m[1])).slice(-2) + ":" + ("0" + Number(m[2])).slice(-2)
+    }
+    function setReminderTime(value) {
+        var text = String(value).trim()
+        if (text === "") { setValue("reminder_time", ""); return }
+        var normalized = normalizedTime(text)
+        if (normalized === null) { reminderTime.text = draft.reminder_time || ""; return }
+        setValue("reminder_time", normalized)
+        reminderTime.text = normalized
+    }
+    function toggleReminderDay(day) {
+        var days = draft.reminder_days || ""
+        days = days.indexOf(day) >= 0 ? days.replace(day, "") : days + day
+        setValue("reminder_days", days.split("").sort().join(""))
+    }
     onClosing: backend.watchKeys("settings", false)
     onVisibleChanged: if (!visible) backend.watchKeys("settings", false)
 
@@ -213,6 +267,7 @@ Window {
         open()
         if (section === "summary") Qt.callLater(() => { scroll.contentItem.contentY = Math.max(0, summarySection.y - 12) })
         if (section === "assistant") Qt.callLater(() => { scroll.contentItem.contentY = Math.max(0, assistantSection.y - 12) })
+        if (section === "dictation") Qt.callLater(() => { scroll.contentItem.contentY = Math.max(0, dictationSection.y - 12) })
     }
     function showAssistant() { scroll.contentItem.contentY = Math.max(0, assistantSection.y - 12) }   // для снимков
     function showUpdates() { scroll.contentItem.contentY = Math.max(0, updatesSection.y - 12) }   // для снимков интерфейса
@@ -295,12 +350,71 @@ Window {
             }
 
             Section {
+                id: dictationSection
                 heading: "Диктовка"
                 ToggleRow {
                     title: "Диктовка в любое поле"
                     hint: "Зажмите комбинацию и говорите. Отпустите — текст появится там, где стоит курсор: в браузере, Claude, Discord, Telegram, Word. Внизу экрана в это время видна плашка с голосом."
                     checked: win.draft.dictation_enabled === true
                     onToggled: (v) => win.setValue("dictation_enabled", v)
+                }
+                ToggleRow {
+                    title: "Wake-word «Вокс»"
+                    hint: "В простое Говорилка слушает микрофон и ждёт слово «Вокс»: услышала — спросит команду («останови запись», «подведи итоги»). Распознавание — только на этом компьютере, разговор никуда не уходит. Во время записи и диктовки прослушка выключена."
+                    checked: win.draft.vox_wake_enabled === true
+                    onToggled: (v) => win.setValue("vox_wake_enabled", v)
+                }
+                ToggleRow {
+                    title: "Команды «Вокс» во время записи"
+                    hint: "Скажите в микрофон «Вокс, отметка», «Вокс, запиши задачу: …» или «Вокс, что решили?» — Говорилка поставит ★, запишет задачу в итоги или ответит подсказкой. Слушается только ваш микрофон, не собеседники; служебные фразы в транскрипт не попадают. Всё обрабатывается на этом компьютере."
+                    checked: win.draft.voice_commands_enabled === true
+                    onToggled: (v) => win.setValue("voice_commands_enabled", v)
+                }
+                Label { text: "Термины проекта" }
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: 42
+                    radius: 14
+                    color: Theme.core
+                    border.color: glossaryField.activeFocus ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.6) : Theme.shellLine
+                    TextField {
+                        id: glossaryField
+                        anchors.fill: parent
+                        leftPadding: 14
+                        color: Theme.text
+                        placeholderText: "Р7-Офис, TestIT, YouTrack, GigaAM, Кубернетес"
+                        placeholderTextColor: Theme.textTertiary
+                        font.pixelSize: 13
+                        selectByMouse: true
+                        background: Item {}
+                        text: win.draft.project_glossary || ""
+                        onEditingFinished: win.setValue("project_glossary", text)
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+                    Text {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: "Говорилка сама исправит услышанные варианты в эти написания («ютрек» → «YouTrack», «горилка» → «Говорилка»), а модель итогов будет писать термины так же. Разделители: запятая, точка с запятой или новая строка; составят глоссарий и быстрым полем на главном окне перед звонком."
+                        font.pixelSize: 12
+                        lineHeight: 1.2
+                        color: Theme.textTertiary
+                    }
+                    PillButton {
+                        text: "Импорт из файла…"
+                        iconName: "folder"
+                        tip: "Текстовый файл: термины по одному на строку или через запятую"
+                        onClicked: glossaryDialog.open()
+                    }
+                }
+                FileDialog {
+                    id: glossaryDialog
+                    title: "Импорт терминов проекта"
+                    fileMode: FileDialog.OpenFile
+                    nameFilters: ["Текстовые файлы (*.txt)", "Все файлы (*)"]
+                    onAccepted: backend.importGlossary(selectedFile)
                 }
                 RowLayout {
                     Layout.fillWidth: true
@@ -513,12 +627,129 @@ Window {
                     lineHeight: 1.2
                     color: Theme.textTertiary
                 }
+                ToggleRow {
+                    title: "Предзагрузка моделей при запуске"
+                    hint: "Выбранная модель распознавания сразу грузится в память после старта — диктовка по горячей клавише начнется без ожидания. Скачанной модели нет — Говорилка ничего не качает при старте: все скачает первая запись, с прогрессом на экране"
+                    checked: win.draft.preload_models === true
+                    onToggled: (v) => win.setValue("preload_models", v)
+                }
                 Label { text: "Куда сохранять транскрипты" }
                 FieldBox { id: folderField; trailingButton: true; onBrowse: { folderDialog.target = folderField; folderDialog.open() } }
                 ToggleRow { title: "Микрофон"; hint: "Ваш голос — «Я»"; checked: win.draft.capture_mic === true; onToggled: (v) => win.setValue("capture_mic", v) }
                 ToggleRow { title: "Звук компьютера"; hint: "Собеседники из Zoom, Teams, Телемоста, браузера"; checked: win.draft.capture_system === true; onToggled: (v) => win.setValue("capture_system", v) }
                 ToggleRow { title: "Убирать эхо колонок"; hint: "Эхоподавление: без наушников слова собеседника не попадут в ваш микрофон"; checked: win.draft.echo_filter === true; onToggled: (v) => win.setValue("echo_filter", v) }
-                ToggleRow { title: "Различать голоса"; hint: "«Собеседник 1», «Собеседник 2»… у каждого свой цвет. После созвона подписи уточняются по всем фразам сразу. Нажмите на имя в ленте, чтобы подписать человека."; checked: win.draft.split_speakers === true; onToggled: (v) => win.setValue("split_speakers", v) }
+                ToggleRow { title: "Шумоподавление"; hint: "Убирает фоновый шум — улицу, клавиатуру, кафе — из звука перед распознаванием. Включается и выключается прямо во время записи"; checked: win.draft.noise_suppression === true; onToggled: (v) => win.setValue("noise_suppression", v) }
+                ToggleRow { title: "Записывать экран"; hint: "Видео рядом с транскриптом: по репликам видно, что было на экране в этот момент"; checked: win.draft.record_screen === true; onToggled: (v) => win.setValue("record_screen", v) }
+                Label { text: "Видео: частота кадров"; visible: win.draft.record_screen === true }
+                ComboField {
+                    id: recordFpsBox
+                    visible: win.draft.record_screen === true
+                    model: ["5 — экономно (слайды)", "15 — обычно", "30 — плавно"]
+                    onActivated: win.setValue("record_fps", [5, 15, 30][currentIndex])
+                }
+                Label { text: "Видео: разрешение"; visible: win.draft.record_screen === true }
+                ComboField {
+                    id: recordResBox
+                    visible: win.draft.record_screen === true
+                    model: ["Родное разрешение экрана", "Не выше 1080p", "Не выше 720p — слабым компьютерам"]
+                    onActivated: win.setValue("record_resolution", ["native", "1080", "720"][currentIndex])
+                }
+                Label { text: "Видео хранить"; visible: win.draft.record_screen === true }
+                ComboField {
+                    id: recordKeepBox
+                    visible: win.draft.record_screen === true
+                    model: ["Всегда — видео не удаляется", "30 дней", "90 дней", "365 дней (год)"]
+                    onActivated: win.setValue("record_keep_days", [0, 30, 90, 365][currentIndex])
+                }
+                Label {
+                    visible: win.draft.record_screen === true
+                    text: "Видео старше срока Говорилка удаляет сама при запуске и при старте записи. Транскрипты не трогаются."
+                    font.pixelSize: 12
+                    color: Theme.textTertiary
+                }
+                RowLayout {   // M1 шаг 4 (AC-1.4): запоминание «всегда главный» сбрасывается здесь же
+                    Layout.fillWidth: true
+                    visible: win.draft.record_screen_always_main === true
+                    spacing: 10
+                    Text {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: "Перед записью экран не спрашиваем: всегда главный"
+                        font.pixelSize: 13
+                        color: Theme.textSecondary
+                    }
+                    PillButton { text: "Спрашивать"; tip: "Снова показывать выбор экрана перед каждой записью"; implicitHeight: 36; onClicked: win.setValue("record_screen_always_main", false) }
+                }
+                ToggleRow { title: "Различать голоса"; hint: "«Собеседник 1», «Собеседник 2»… у каждого свой цвет. После созвона подписи уточняются по всем фразам сразу. Список участников Говорилка читает из окна Zoom или Телемоста сама. Нажмите на имя в ленте, чтобы подписать человека."; checked: win.draft.split_speakers === true; onToggled: (v) => win.setValue("split_speakers", v) }
+                ToggleRow { title: "Живой перевод"; hint: "Каждая реплика получает перевод второй строкой в ленте и в файле транскрипта. Движок и направление выбираются ниже; облачный перевод отправляет текст реплик провайдеру."; checked: win.draft.translate_enabled === true; onToggled: (v) => win.setValue("translate_enabled", v) }
+                RowLayout {   // LT-2: движок перевода — модель на компьютере или облако по ключу (OQ-P2)
+                    visible: win.draft.translate_enabled === true
+                    spacing: 8
+                    ChipToggle { exclusive: true; text: "На компьютере"; iconName: "power"; checked: win.draft.translate_engine !== "cloud"; onClicked: win.setValue("translate_engine", "local"); tip: "Модель перевода целиком на этом компьютере, без интернета" }
+                    ChipToggle { exclusive: true; text: "Облачный (по ключу)"; iconName: "sparkle"; checked: win.draft.translate_engine === "cloud"; onClicked: win.pickCloudEngine(); tip: "Нейросеть провайдера по вашему ключу API: текст реплик уходит ей напрямую" }
+                }
+                RowLayout {   // LT-2: направление перевода (на EN→RU локальной модели пока нет — подсказка ниже)
+                    visible: win.draft.translate_enabled === true
+                    spacing: 8
+                    ChipToggle { exclusive: true; text: "RU → EN"; checked: win.draft.translate_direction !== "en-ru"; onClicked: win.setValue("translate_direction", "ru-en") }
+                    ChipToggle { exclusive: true; text: "EN → RU"; checked: win.draft.translate_direction === "en-ru"; onClicked: win.setValue("translate_direction", "en-ru") }
+                }
+                Text {   // LT-2: облачному движку нужен ключ — тот же, что у подсказок (FR-T7 рядом с выбором)
+                    visible: win.draft.translate_enabled === true && win.draft.translate_engine === "cloud"
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: "Нужен ключ API — тот же, что для подсказок: раздел «Подсказки в звонке» ниже. Текст ваших реплик будет отправляться провайдеру."
+                    font.pixelSize: 13
+                    color: Theme.textSecondary
+                }
+                Text {   // LT-2: локальный EN→RU — модели ещё нет, говорим сразу, а не после записи
+                    visible: win.draft.translate_enabled === true && win.draft.translate_engine !== "cloud" && win.draft.translate_direction === "en-ru"
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: "Локальной модели EN→RU пока нет: для этого направления выберите облачный движок выше."
+                    font.pixelSize: 13
+                    color: Theme.textSecondary
+                }
+                Rectangle {   // LT-1 шаг 4: локальная модель перевода скачивается из каталога (LT-2: только для локального RU→EN)
+                    Layout.fillWidth: true
+                    visible: win.draft.translate_enabled === true && win.draft.translate_engine !== "cloud" && win.draft.translate_direction !== "en-ru"
+                    implicitHeight: 72
+                    radius: 12
+                    color: Theme.coreRaised
+                    border.color: Theme.shellLine
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 14
+                        anchors.rightMargin: 14
+                        spacing: 10
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Text { text: "Модель перевода (русский → английский)"; font.pixelSize: 13; font.weight: Font.DemiBold; color: Theme.text }
+                            Text {
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                                text: backend.translationModel.state === "ready" ? "Скачана: перевод работает полностью офлайн"
+                                    : backend.translationModel.state === "downloading" ? "Скачивается… " + Math.round(backend.translationModel.progress * 100) + "%"
+                                    : "Ещё не скачана: без неё перевод в записи не появится"
+                                font.pixelSize: 12
+                                color: Theme.textSecondary
+                            }
+                        }
+                        PillButton {
+                            visible: backend.translationModel.state === "missing"
+                            text: "Скачать"
+                            implicitHeight: 36
+                            onClicked: backend.downloadTranslationModel()
+                        }
+                        Text {
+                            visible: backend.translationModel.state === "ready"
+                            text: "Готово"
+                            font.pixelSize: 13
+                            color: Theme.success
+                        }
+                    }
+                }
                 ToggleRow {
                     title: "Запоминать голоса знакомых"
                     hint: "Подписав человека именем, вы больше не будете делать это снова: Говорилка узнает его в следующих созвонах. Хранится только числовой отпечаток голоса (не запись), локально на этом компьютере, никуда не отправляется."
@@ -533,6 +764,13 @@ Window {
                 }
                 Label { text: "Участники созвона" }
                 FieldBox { id: participantsField; placeholder: "Например: Аня Орлова, Петя Ким. Реплики подписываются их именами с самого начала" }
+                Text {
+                    text: "Не вписываете — Говорилка прочитает список участников из окна созвона сама."
+                    font.pixelSize: 12
+                    color: Theme.textSecondary
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                }
             }
 
             Section {
@@ -545,6 +783,56 @@ Window {
                     id: themeBox
                     model: ["Как в системе", "Тёмная", "Светлая"]
                     onActivated: win.setValue("theme", ["system", "dark", "light"][currentIndex])
+                }
+                Label { text: "Напоминание о записи" }
+                Row {
+                    spacing: 8
+                    Rectangle {
+                        implicitWidth: 110
+                        implicitHeight: 38
+                        radius: 12
+                        color: Theme.core
+                        border.color: reminderTime.activeFocus ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.6)
+                                                               : Theme.shellLine
+                        TextField {
+                            id: reminderTime
+                            objectName: "reminderTime"
+                            anchors.fill: parent
+                            leftPadding: 12
+                            color: Theme.text
+                            placeholderText: "10:00"
+                            placeholderTextColor: Theme.textTertiary
+                            font.pixelSize: 13
+                            selectByMouse: true
+                            background: Item {}
+                            onEditingFinished: win.setReminderTime(text)
+                        }
+                    }
+                    Row {
+                        spacing: 6
+                        Repeater {
+                            model: [["1", "пн"], ["2", "вт"], ["3", "ср"], ["4", "чт"], ["5", "пт"], ["6", "сб"], ["7", "вс"]]
+                            delegate: ChipToggle {
+                                id: dayChip
+                                text: modelData[1]
+                                onClicked: win.toggleReminderDay(modelData[0])
+                                Binding {
+                                    target: dayChip
+                                    property: "checked"
+                                    value: (win.draft.reminder_days || "").indexOf(modelData[0]) >= 0
+                                }
+                            }
+                        }
+                    }
+                }
+                Text {
+                    text: "В выбранные дни в указанное время Говорилка напомнит о записи уведомлением в трей. "
+                          + "Пустое время — напоминание выключено."
+                    font.pixelSize: 12
+                    color: Theme.textTertiary
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    lineHeight: 1.2
                 }
             }
 
@@ -720,14 +1008,14 @@ Window {
                 Label { text: "Шаблон итогов" }
                 ComboField {
                     id: summaryTemplate
-                    model: ["Общий итог созвона", "Стендап", "Разговор один на один", "Клиентский звонок", "Встреча команды", "Закрытие сделки"]
+                    model: ["Продуктовая / рабочая", "Ежедневный дейлик", "1-на-1 / Собеседование", "Клиентский звонок", "Встреча команды", "Закрытие сделки"]
                     currentIndex: Math.max(0, ["", "standup", "one_on_one", "client", "team", "deal"].indexOf(win.draft.summary_template))
                     onActivated: win.setValue("summary_template", ["", "standup", "one_on_one", "client", "team", "deal"][currentIndex])
                 }
                 Text {
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
-                    text: "Шаблон подсказывает модели, какой разбор вести: стендап (сделано / в работе / планы / помехи), разговор один на один (настрой, трудности, обратная связь), клиентский звонок (задача клиента, возражения, следующие шаги), встречу команды (что обсудили, решения, задачи) или закрытие сделки (условия и цена, возражения, следующие шаги)."
+                    text: "Шаблон подсказывает модели, какой разбор вести: продуктовая встреча (кратко, решения, задачи, открытые вопросы), дейлик (сделано / планы / блокеры по участникам), 1-на-1 (ключевые темы, договорённости, сильные стороны, зоны роста, следующие шаги), клиентский звонок (задача клиента, возражения, следующие шаги), встречу команды (что обсудили, решения, задачи) или закрытие сделки (условия и цена, возражения, следующие шаги). Тот же выбор есть перед сборкой итогов на вкладке «Итоги»."
                     font.pixelSize: 12
                     lineHeight: 1.2
                     color: Theme.textTertiary
@@ -749,6 +1037,35 @@ Window {
                         onCancel: backend.cancelLlmDownload()
                         onRemove: backend.deleteLlm(modelData.key)
                     }
+                }
+                Label { text: "Своя модель итогов (.gguf)" }
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: 42
+                    radius: 14
+                    color: Theme.core
+                    border.color: customLlmField.activeFocus ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.6) : Theme.shellLine
+                    TextField {
+                        id: customLlmField
+                        anchors.fill: parent
+                        leftPadding: 14
+                        color: Theme.text
+                        placeholderText: "Путь к файлу .gguf, например C:\\Models\\qwen3-ft-Q4_K_M.gguf"
+                        placeholderTextColor: Theme.textTertiary
+                        font.pixelSize: 13
+                        selectByMouse: true
+                        background: Item {}
+                        text: win.draft.summary_model_path || ""
+                        onEditingFinished: win.setValue("summary_model_path", text.trim())
+                    }
+                }
+                Text {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: "Свою модель можно дообучить на своём архиве созвонов (tools/FINETUNE.md). Если путь указан, итоги считает она — важнее выбора карточкой выше; пустое поле — обычная модель из каталога."
+                    font.pixelSize: 12
+                    lineHeight: 1.2
+                    color: Theme.textTertiary
                 }
                 StorageRow { kind: "llm" }
             }
@@ -936,6 +1253,21 @@ Window {
                     checked: win.draft.check_updates === true
                     onToggled: (v) => win.setValue("check_updates", v)
                 }
+                PillButton {
+                    text: "Сообщить о проблеме"
+                    iconName: "edit"
+                    tip: "Открыть форму на GitHub: версия и журнал подставятся сами, вы дописываете, что случилось"
+                    onClicked: backend.reportProblem()
+                }
+                Text {
+                    text: "В сообщение попадёт журнал: версия, система, последние записи. Текста разговоров в нём "
+                          + "нет, но есть пути и имя пользователя — просмотрите перед отправкой."
+                    font.pixelSize: 12
+                    color: Theme.textTertiary
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    lineHeight: 1.2
+                }
             }
 
             Section {
@@ -1010,6 +1342,12 @@ Window {
                 onClicked: {
                     win.draft.transcripts_dir = folderField.text
                     win.draft.participants = participantsField.text
+                    var reminderSlotTime = win.normalizedTime(reminderTime.text)
+                    // клик по «Сохранить» не уводит фокус из поля: onEditingFinished не успевает вернуть
+                    // прежнее время, поэтому мусор здесь сохраняем как прежнее значение, а не сбрасываем
+                    win.draft.reminder_time = reminderSlotTime === null
+                        ? (reminderTime.text.trim() === "" ? "" : (win.draft.reminder_time || ""))
+                        : reminderSlotTime
                     win.draft.claude_workdir = claudeField.text
                     win.draft.claude_prompt = promptField.text
                     win.draft.assistant_profile = profileField.text
@@ -1029,7 +1367,7 @@ Window {
     // Esc в открытом списке закрывает только список, а не всё окно
     Shortcut {
         sequences: ["Escape"]
-        enabled: !actionBox.popup.visible && !apiBox.popup.visible && !themeBox.popup.visible && !aiBox.popup.visible && !unloadBox.popup.visible && !customType.popup.visible
+        enabled: !actionBox.popup.visible && !apiBox.popup.visible && !themeBox.popup.visible && !aiBox.popup.visible && !unloadBox.popup.visible && !customType.popup.visible && !recordFpsBox.popup.visible && !recordResBox.popup.visible && !recordKeepBox.popup.visible
         onActivated: win.close()
     }
 }

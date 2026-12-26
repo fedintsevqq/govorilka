@@ -21,6 +21,8 @@ def test_default_is_copy_and_unknown_choices_fall_back_to_it():
     assert Settings().ai_target == ai.CLIPBOARD
     assert ai.resolve("gemini") == "gemini"
     assert ai.resolve("auto") == ai.CLIPBOARD  # прежнее значение по умолчанию
+    assert ai.resolve(" ChatGPT ") == "chatgpt"  # ручная правка настроек: регистр и пробелы не теряют выбор
+    assert ai.resolve("GEMINI") == "gemini"
     assert {key for key, _ in ai.CHOICES} == set(ai.TARGETS) and ai.CHOICES[0][0] == ai.CLIPBOARD
 
 
@@ -201,6 +203,34 @@ def test_country_probe_reads_the_cloudflare_trace(monkeypatch):
     assert ai.probe_country("https://chatgpt.com/cdn-cgi/trace") is None
 
 
+def test_probe_timeouts_survive_garbage(monkeypatch):
+    # таймаут мусором: обычный срок проверки, а не TypeError/ValueError из urlopen человеку в журнал и окно
+    seen = {}
+
+    class Answer:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self, _count=-1):
+            return b"loc=SE\n"
+
+    def fake_urlopen(request, timeout=None, context=None):
+        seen["timeout"] = timeout
+        return Answer()
+
+    monkeypatch.setattr(ai.urllib.request, "urlopen", fake_urlopen)
+    for bad in ("x", None, float("nan"), float("inf"), -1):
+        seen.clear()
+        assert ai.probe_country("https://chatgpt.com/cdn-cgi/trace", timeout=bad) == "SE"
+        assert seen["timeout"] == ai.PROBE_TIMEOUT_S
+        seen.clear()
+        assert ai.reachable("https://chatgpt.com/", timeout=bad) is True
+        assert seen["timeout"] == ai.PROBE_TIMEOUT_S
+
+
 def test_gemini_blocked_by_the_network_is_not_opened_even_if_chatgpt_works(tmp_path):
     c, _ = make_controller(tmp_path, "gemini", "SE")
     c._reachable = lambda url: "gemini" not in url
@@ -342,6 +372,36 @@ def test_missing_app_is_rechecked_after_a_few_minutes_found_one_is_remembered(mo
     d.forget()
 
 
+def test_desktop_apps_survive_garbage_keys():
+    # ключ мусором (нехешируемый список ронял поиск в словаре): «не установлено», а не TypeError
+    import pytest
+
+    from govorilka import desktop_apps as d
+
+    assert d.find([]) is None
+    assert d.find(123) is None
+    assert not d.installed(None)
+    with pytest.raises(OSError, match="не установлен"):
+        d.launch([])
+
+
+def test_open_link_survives_missing_opener_program(monkeypatch):
+    # программы открытия нет (xdg-open/open/startfile отказали): русский OSError, а не английский FileNotFoundError
+    import sys
+
+    from govorilka import desktop_apps
+
+    def broken(*args, **kwargs):
+        raise FileNotFoundError("opener")
+
+    if sys.platform == "win32":
+        monkeypatch.setattr(desktop_apps.os, "startfile", broken, raising=False)
+    else:
+        monkeypatch.setattr(desktop_apps.subprocess, "Popen", broken)
+    with pytest.raises(OSError, match="ссылку приложения"):
+        desktop_apps.open_link("claude://chatgpt")
+
+
 def test_region_check_uses_the_system_certificates(monkeypatch):
     """В собранном приложении на Mac у Python нет системных сертификатов: без certifi проверка всегда «не достучалась»."""
     seen = {}
@@ -393,3 +453,63 @@ def test_long_claude_code_prompt_goes_to_the_clipboard_instead_of_the_link(tmp_p
     assert len(opened[0]) <= desktop_apps.MAX_LINK
     assert "q=" not in opened[0]  # запрос не в ссылке, а в буфере
     assert "буфер" in result.message and "⌘V" in result.message
+
+
+def test_resolve_survives_garbage_choice():
+    # None/число в настройках раньше роняли AttributeError: неизвестное — значит, буфер обмена
+    assert ai.resolve(None) == ai.CLIPBOARD
+    assert ai.resolve(123) == ai.CLIPBOARD
+
+
+def test_chat_text_survives_none_parts():
+    # None вместо шаблона или разговора — пустые части, а не AttributeError при отправке ассистенту
+    assert ai.chat_text(None, "разговор").endswith("разговор\n")
+    assert ai.chat_text("шаблон {file}", None) == "шаблон он ниже\n\n---\n\n\n"
+
+
+def test_launch_unknown_app_is_russian_oserror():
+    # неизвестный ключ приложения раньше давал сырой KeyError вместо понятной ошибки
+    from govorilka import desktop_apps
+
+    with pytest.raises(OSError, match="не установлен"):
+        desktop_apps.launch("нет-такого-приложения")
+
+
+def test_open_link_and_launch_survive_non_string_key():
+    from govorilka import desktop_apps
+
+    # None/число вместо ссылки или ключа — понятная ошибка, а не TypeError из subprocess и «None не установлен»
+    with pytest.raises(ValueError, match="ссылка"):
+        desktop_apps.open_link(None)
+    with pytest.raises(OSError, match="установлен"):
+        desktop_apps.launch(None)
+
+
+def test_availability_survives_garbage_inputs():
+    # страна-список роняла проверку «в множестве», а без цели — весь разговор о доступности сервиса
+    target = ai.TARGETS["chatgpt"]
+    assert ai.availability_problem(None, "RU") == ""
+    assert ai.availability_problem(target, []) == ""
+    assert ai.availability_problem(target, {}) == ""
+    assert "VPN" in ai.availability_problem(target, "RU")
+    assert "интернет" in ai.availability_hint([])
+    assert "VPN" in ai.availability_hint("RU")
+
+
+def test_probe_and_reachable_survive_non_string_url():
+    # адрес не строкой раньше улетал ValueError-ом из urlopen мимо перехваченного OSError
+    assert ai.probe_country(None) is None
+    assert ai.probe_country(123) is None
+    assert ai.reachable(None) is False
+    assert ai.reachable(123) is False
+
+
+def test_autopaste_matches_and_start_survive_garbage_target():
+    # цель вставки мусором: не совпало/не стартовало, а не TypeError на нехешируемом типе в словаре заголовков
+    from govorilka.qt.autopaste import matches, start
+
+    assert matches("Заголовок окна", []) is False
+    assert matches("Заголовок окна", 123) is False
+    start([])
+    start(None)
+    start(123)  # без падения: ждать нечего

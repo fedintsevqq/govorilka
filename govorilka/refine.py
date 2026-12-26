@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from collections import Counter
 from dataclasses import dataclass, field, replace
 
@@ -34,8 +35,23 @@ class RefineResult:
 
 def _usable(sample: Sample) -> bool:
     """Пустой, нулевой или испорченный отпечаток (например, из тишины) нельзя кластеризовать: scipy на нём падает."""
-    vector = sample.vector
-    return bool(np.isfinite(vector).all() and np.linalg.norm(vector) > 0)
+    vector = getattr(sample, "vector", None)
+    if vector is None:
+        return False  # отпечатка нет: кластеризовать нечего
+    try:
+        seconds = float(getattr(sample, "seconds", 0.0))
+        key = sample.key
+    except (AttributeError, TypeError, ValueError):
+        return False  # время/ключ фразы мусором: кластеризация на таком падает уже на float(...)
+    if not math.isfinite(seconds) or isinstance(key, bool) or not isinstance(key, (int, float)):
+        return False
+    label = getattr(sample, "label", None)
+    if label is not None and (isinstance(label, bool) or not isinstance(label, (str, int))):
+        return False  # подпись мусором (список/словарь) в Counter ниже не ляжет; номер говорящего — int, имя — строка
+    try:
+        return bool(np.isfinite(vector).all() and np.linalg.norm(vector) > 0)
+    except (TypeError, ValueError):
+        return False
 
 
 def refine_transcript(
@@ -45,11 +61,17 @@ def refine_transcript(
     voicebook: VoiceBook | None = None,
 ) -> RefineResult:
     """Переподписывает реплики собеседников. diarizers и base_names — по источникам звука («system», «file»)."""
+    if not isinstance(transcript, Transcript):
+        return RefineResult(0, 0, [])  # транскрипта нет: переподписывать нечего
+    diarizers = diarizers if isinstance(diarizers, dict) else {}  # не словарь — переподписывать нечем
+    if not isinstance(base_names, dict):
+        base_names = {}
     items, aliases, user_named = transcript.snapshot()
     label_for: dict[tuple[str, float], str] = {}
     centroids: dict[str, np.ndarray] = {}
     for source, diarizer in diarizers.items():
-        samples = [s for s in diarizer.history if _usable(s)]
+        history = getattr(diarizer, "history", None)
+        samples = [s for s in history if _usable(s)] if isinstance(history, (list, tuple)) else []
         if not samples:
             continue
         vectors, seconds = [s.vector for s in samples], [s.seconds for s in samples]
@@ -60,6 +82,20 @@ def refine_transcript(
             label = f"{base} {cluster + 1}"
             label_for[(source, sample.key)] = label
             centroids[label] = means[cluster]
+        # Короткие фразы в кластеры не входят, но отпечаток у них есть (diarizer.short) и подпись по ходу
+        # записи выдана ближайшим голосом. Переносим её на новый номер через ту же подпись длинных фраз:
+        # иначе короткая реплика уезжала к предыдущему говорящему, даже если голос её был другим.
+        counts = Counter((s.label, label_for[(source, s.key)]) for s in samples if s.label)
+        refined_for_online: dict[str | int, str] = {}  # подпись по ходу записи: номер говорящего или его имя
+        for (online, label), _count in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0][0], kv[0][1])):
+            refined_for_online.setdefault(online, label)
+        short = getattr(diarizer, "short", None)
+        for sample in short if isinstance(short, (list, tuple)) else []:
+            short_label, short_key = getattr(sample, "label", None), getattr(sample, "key", None)
+            if isinstance(short_label, bool) or not isinstance(short_label, (str, int)) or isinstance(short_key, bool) or not isinstance(short_key, (int, float)):
+                continue  # короткая фраза битая: её подпись не перенесём, и ладно
+            if (mapped := refined_for_online.get(short_label)) is not None:
+                label_for[(source, short_key)] = mapped
     if not label_for:
         return RefineResult(0, 0, [])
 
@@ -126,8 +162,8 @@ def _carry_names(
 def _recognize(centroids: dict[str, np.ndarray], voicebook: VoiceBook | None, names: dict[str, str]) -> set[str]:
     """Называет безымянных по памяти голосов. Пары «кластер — знакомый» берутся по убыванию сходства: самый уверенный
     выбор первым, один человек — одно имя, одно имя — один человек."""
-    if voicebook is None:
-        return set()
+    if not isinstance(voicebook, VoiceBook):
+        return set()  # памяти голосов нет или вместо неё мусор: называем только по разговору
     taken_names = set(names.values())
     candidates = [
         (score, label, name)
@@ -149,6 +185,8 @@ def _recognize(centroids: dict[str, np.ndarray], voicebook: VoiceBook | None, na
 def remember_names(transcript: Transcript, voicebook: VoiceBook) -> int:
     """Запоминает в памяти голосов тех, кого пользователь назвал сам. Угаданных по памяти не трогаем: ошибка
     узнавания иначе закреплялась бы и дрейфовала от созвона к созвону."""
+    if not isinstance(voicebook, VoiceBook) or not isinstance(transcript, Transcript):
+        return 0  # памяти голосов нет или транскрипта нет: запоминать нечего, а не AttributeError
     _items, aliases, user_named = transcript.snapshot()
     centroids = transcript.centroids_snapshot()
     saved = 0

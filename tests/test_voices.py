@@ -58,10 +58,101 @@ def test_clustering_finds_the_right_number_of_people_in_any_order():
 
 
 def test_clustering_edge_cases():
+    assert cluster_samples(123, 123) == []  # отпечатки мусором: кластеров нет, а не TypeError на len
+    assert cluster_samples(None, None) == []
     assert cluster_samples([], []) == []
     assert cluster_samples([base_voices(1)[0]], [3.0]) == [0]
     same = base_voices(1)[0]
     assert cluster_samples([same, same, same], [2.0] * 3) == [0, 0, 0]
+    with pytest.raises(ValueError, match="длительностей"):
+        cluster_samples([same, same], None)  # длительности мусором: русский отказ о длине, а не TypeError на len
+    # центроиды: отпечатки мусором — пусто; длительности мусором — русский отказ о длине
+    assert cluster_centroids(123, 123, 123) == {}
+    with pytest.raises(ValueError, match="одной длины"):
+        cluster_centroids([same, same], None, [0, 0])
+
+
+def test_clustering_survives_unusable_vectors():
+    # нулевой или NaN-отпечаток ронял scipy на всей выборке: годные голоса кластеризуются как обычно
+    a = np.array([1.0, 0, 0, 0], dtype=np.float32)
+    b = np.array([0, 1.0, 0, 0], dtype=np.float32)
+    bad = [np.zeros(4, dtype=np.float32), np.full(4, np.nan, dtype=np.float32)]
+    labels = cluster_samples([a, bad[0], b, a, bad[1], b], [4.0] * 6)
+    assert labels[0] == labels[3] != labels[2] == labels[5]
+    assert len({labels[1], labels[4]}) == 2  # битые фразы — каждый свой осколок, не голосы a и b
+    assert cluster_samples(bad, [2.0, 2.0]) == [0, 1]
+
+
+def test_clustering_survives_mismatched_dimensions():
+    # отпечаток другой размерности (битая модель) раньше ронял vstack и кластеризацию целиком
+    a = np.array([1.0, 0, 0, 0], dtype=np.float32)
+    b = np.array([0, 1.0, 0, 0], dtype=np.float32)
+    odd = np.array([1.0, 0, 0], dtype=np.float32)
+    labels = cluster_samples([a, odd, b, a], [4.0] * 4)
+    assert labels[0] == labels[3] != labels[2]
+    centroids = cluster_centroids([a, odd, b, a], [4.0] * 4, labels)
+    assert set(centroids) == set(labels)
+
+
+def test_diarizer_mismatched_embedding_does_not_poison_history():
+    a = np.array([1.0, 0, 0, 0], dtype=np.float32)
+    b = np.array([0, 1.0, 0, 0], dtype=np.float32)
+    odd = np.array([1.0, 0, 0], dtype=np.float32)
+    vectors = iter([a, odd, b, odd, a])
+    diarizer = Diarizer(embed=lambda _audio: next(vectors))
+    long = np.zeros(SR * 2, dtype=np.float32)
+    got = [diarizer.assign(long, key=float(i)) for i in range(5)]
+    assert got == [1, 1, 2, 2, 1]
+    assert [s.key for s in diarizer.history] == [0.0, 2.0, 4.0]
+
+
+def test_clustering_survives_extreme_magnitudes():
+    # отпечатки с огромной или ничтожной нормой: норма переполнялась в inf, и scipy ронял всю кластеризацию;
+    # ничтожные нормы давали нулевые скалярные произведения — одинаковые голоса расходились по разным людям
+    big = np.array([1e200, 0, 0, 0], dtype=np.float64)
+    big_b = np.array([0, 1e200, 0, 0], dtype=np.float64)
+    tiny = np.array([1e-200, 0, 0, 0], dtype=np.float64)
+    tiny_b = np.array([0, 1e-200, 0, 0], dtype=np.float64)
+    labels = cluster_samples([big, big, big_b], [4.0] * 3)
+    assert labels[0] == labels[1] != labels[2]
+    assert cluster_samples([tiny, tiny, tiny_b], [4.0] * 3) == [labels[0], labels[1], labels[2]]
+    centroids = cluster_centroids([big, big, big_b], [4.0] * 3, labels)
+    assert all(np.isfinite(c).all() for c in centroids.values())
+
+
+def test_diarizer_extreme_embedding_does_not_kill_grouping():
+    big = np.array([1e200, 0, 0, 0], dtype=np.float64)
+    big_b = np.array([0, 1e200, 0, 0], dtype=np.float64)
+    vectors = iter([big, big, big_b, big])
+    diarizer = Diarizer(embed=lambda _audio: next(vectors))
+    long = np.zeros(SR * 2, dtype=np.float32)
+    got = [diarizer.assign(long, key=float(i)) for i in range(4)]
+    assert got == [1, 1, 2, 1]
+    assert [s.key for s in diarizer.history] == [0.0, 1.0, 2.0, 3.0]
+
+
+def test_clustering_rejects_mismatched_lengths():
+    # разная длина векторов и секунд/меток — явная ошибка вызывающего, а не IndexError из internals
+    a = np.array([1.0, 0], dtype=np.float32)
+    b = np.array([0, 1.0], dtype=np.float32)
+    with pytest.raises(ValueError):
+        cluster_samples([a, b], [1.0])
+    with pytest.raises(ValueError):
+        cluster_centroids([a, b], [1.0], [0, 1])
+    with pytest.raises(ValueError):
+        cluster_centroids([a, b], [1.0, 1.0], [0])
+
+
+def test_diarizer_bad_embedding_does_not_poison_history():
+    # одна пустая фраза отпечатка не должна ломать определение голосов до конца записи
+    a = np.array([1.0, 0, 0, 0], dtype=np.float32)
+    b = np.array([0, 1.0, 0, 0], dtype=np.float32)
+    vectors = iter([a, np.zeros_like(a), b, np.full_like(a, np.nan), a])
+    diarizer = Diarizer(embed=lambda _audio: next(vectors))
+    long = np.zeros(SR * 2, dtype=np.float32)
+    got = [diarizer.assign(long, key=float(i)) for i in range(5)]
+    assert got == [1, 1, 2, 2, 1]
+    assert [s.key for s in diarizer.history] == [0.0, 2.0, 4.0]
 
 
 def test_a_short_shard_does_not_become_a_new_person():
@@ -139,6 +230,24 @@ def test_refine_merges_a_person_who_got_two_numbers_and_renumbers_by_appearance(
     result = refine_transcript(transcript, {"system": diarizer}, {"system": "Собеседник"})
     assert [u.speaker for u in transcript.utterances] == ["Собеседник 1", "Собеседник 2", "Собеседник 1", "Собеседник 2", "Собеседник 1"]
     assert result.speakers == 2 and result.changed == 1  # поменялась подпись у одной реплики
+
+
+def test_refine_keeps_the_online_label_of_a_short_phrase_with_an_embedding():
+    a, b = base_voices(2)
+    layout = [
+        (0, "system", "длинная A", 0),
+        (10, "system", "длинная B", 1),
+        (20, "system", "короткая A", None),
+        (30, "system", "ещё длинная A", 0),
+    ]
+    transcript, diarizer = make_call(layout, [a, b], online_labels=[1, 2, 1])
+    # короткая реплика на ходу всё же получила отпечаток и подпись «Собеседник 1» (diarizer.short);
+    # уточнение не должно переподписывать её в предыдущего говорящего B
+    diarizer.short.append(Sample(20.0, noisy(a), 0.5, 1))
+    refine_transcript(transcript, {"system": diarizer}, {"system": "Собеседник"})
+    by_text = {u.text: u for u in transcript.utterances}
+    assert by_text["Короткая A"].speaker == "Собеседник 1"
+    assert by_text["Длинная B"].speaker == "Собеседник 2"
 
 
 def test_refine_leaves_microphone_marks_and_notes_alone_and_short_replies_follow_the_previous_speaker():
@@ -248,6 +357,17 @@ def test_voicebook_stores_only_numbers_not_audio(tmp_path):
     assert set(data["voices"][0]) == {"name", "count", "vector"} and len(data["voices"][0]["vector"]) == 256
 
 
+def test_voicebook_with_bom_keeps_voices(tmp_path):
+    # BOM в начале voices.json (правили Блокнотом): раньше файл уезжал в карантин, память голосов терялась
+    book = VoiceBook(tmp_path / "v.json")
+    book.remember("Аня", base_voices(1)[0])
+    book.save()
+    path = tmp_path / "v.json"
+    path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes())
+    again = VoiceBook(path)
+    assert again.load_error is None and again.names == ["Аня"]
+
+
 def test_broken_voicebook_does_not_stop_the_app(tmp_path):
     path = tmp_path / "v.json"
     path.write_text("{битый", encoding="utf-8")
@@ -309,7 +429,7 @@ def test_rename_speaker_in_finished_call_is_remembered_when_enabled(tmp_path, mo
     c.transcript.add(Utterance("Собеседник 1", 0, "р", 3, "system", "Собеседник 1"))
     c.transcript.centroids = {"Собеседник 1": a}
     c.last_file = tmp_path / "x.md"
-    assert c.rename_speaker("Собеседник 1", "Аня") == 1
+    assert c.rename_speaker("Собеседник 1", "Аня") == (1, True)
     assert VoiceBook(tmp_path / "voices.json").names == ["Аня"]  # голос ушёл в память
     assert c.known_voices() == ["Аня"]
     assert c.forget_voices() == 1 and c.known_voices() == []
@@ -522,3 +642,212 @@ def test_refine_result_heard_is_never_shared():
     first, second = RefineResult(0, 0, []), RefineResult(0, 0, [])
     first.heard.append("Аня")
     assert second.heard == []
+
+
+def test_remember_survives_non_string_name(tmp_path):
+    # None/число вместо имени раньше роняли AttributeError на strip
+    book = VoiceBook(tmp_path / "v.json")
+    assert book.remember(None, np.array([1.0, 0.0])) is False
+    assert book.remember(123, np.array([1.0, 0.0])) is False
+    assert book.names == []
+
+
+def test_rank_and_match_survive_garbage_vector(tmp_path):
+    # строка/число вместо отпечатка раньше роняли английский ValueError из numpy
+    book = VoiceBook(tmp_path / "v.json")
+    book.remember("Анна", np.array([1.0, 0.0]))
+    assert book.rank("мусор") == []
+    assert book.match("мусор") is None
+    assert book.match(123) is None
+
+
+def test_refine_survives_none_diarizers():
+    # None вместо словаря диаризаторов — пустой результат, а не AttributeError на items
+    tr = Transcript(datetime(2026, 12, 19), "t")
+    tr.add(Utterance("A", 0, "текст", 2, "system"))
+    out = refine_transcript(tr, None, {})
+    assert out is not None
+
+
+def test_cluster_samples_survives_none_vectors():
+    # None вместо списка отпечатков — пустой список меток, а не TypeError на len
+    assert cluster_samples(None, []) == []
+
+
+def test_cluster_centroids_skips_none_labels():
+    # None-метка в списке роняла сортировку меток; такая фраза просто не получает центроид
+    v1 = np.array([1.0, 0.0], dtype=np.float32)
+    v2 = np.array([0.0, 1.0], dtype=np.float32)
+    out = cluster_centroids([v1, v2], [1.0, 1.0], [0, None])
+    assert set(out) == {0}
+    assert cluster_centroids([v1], [1.0], [None]) == {}
+
+
+def test_phrase_processor_ignores_broken_events():
+    # событие не от сегментера (None/мусор) — пропускаем, а не падаем на event.start посреди записи
+    from govorilka.pipeline import PhraseProcessor
+
+    proc = PhraseProcessor("system", "Гость", object(), lambda e: None)
+    proc.handle(None)
+    proc.handle(object())
+
+
+def test_phrase_processor_ignores_events_with_broken_fields():
+    # у фразы битый звук/время: пропускаем, а не падаем на len()/сложении посреди записи
+    import numpy as np
+
+    from govorilka.pipeline import PhraseProcessor
+    from govorilka.segmenter import SegmentEvent
+
+    proc = PhraseProcessor("system", "Гость", object(), lambda e: None)
+    proc.handle(SegmentEvent("discard", None, 0.0))
+    proc.handle(SegmentEvent("final", 123, 0.0))
+    proc.handle(SegmentEvent("final", np.zeros(0, np.float32), "x"))
+
+
+def test_refine_survives_garbage_inputs():
+    # уточнение мусором: пустой результат/ноль сохранённых, а не AttributeError посреди созвона
+    from datetime import datetime
+
+    import numpy as np
+
+    from govorilka import refine
+    from govorilka.transcript import Transcript
+
+    tr = Transcript(datetime(2026, 12, 19), "тест")
+    state = tr.full_state()
+    tr.restore((state[0], {"Собеседник 1": "Аня"}, {"Собеседник 1"}, {"Собеседник 1": np.array([1.0, 0.0])}))
+    assert refine.remember_names(tr, None) == 0
+    assert refine.remember_names(tr, object()) == 0
+    assert refine.refine_transcript(tr, 123, {}) == refine.RefineResult(0, 0, [])
+    assert refine.refine_transcript(tr, {"system": None}, None) == refine.RefineResult(0, 0, [])
+    assert refine.refine_transcript(None, {}, {}) == refine.RefineResult(0, 0, [])
+
+
+def test_voice_book_survives_garbage_inputs(tmp_path):
+    # путь строкой — нормальный случай; совсем мусор — русская ошибка при создании, а не AttributeError в карантине
+    import numpy as np
+
+    from govorilka.voices import VoiceBook
+
+    book = VoiceBook(str(tmp_path / "voices.json"))
+    vector = np.zeros(4, dtype=np.float32)
+    vector[0] = 1.0
+    assert book.remember("Аня", vector) is True
+    assert book.forget(123) == 0
+    assert book.match(None) is None
+    assert book.rank(None) == []
+    with pytest.raises(ValueError, match="Не указан файл памяти голосов"):
+        VoiceBook(None)
+
+
+def test_refine_survives_garbage_diarizer_bits():
+    # образцы с битым временем/короткими фразами None и чужая «память голосов» не роняют уточнение
+    from types import SimpleNamespace
+
+    from govorilka.transcript import Transcript, Utterance
+
+    def fresh():
+        tr = Transcript(datetime(2026, 12, 19), "тест")
+        tr.add(Utterance("Собеседник 1", 0.0, "текст", 2.0, "system", voice_id="v1"))
+        return tr
+
+    bad = SimpleNamespace(vector=np.array([1.0, 0.0]), seconds="мусор", key=0.0, label="Собеседник 1")
+    diarizer = SimpleNamespace(history=[bad], short=None)
+    result = refine_transcript(fresh(), {"system": diarizer}, {"system": 123}, voicebook=123)
+    assert result.speakers == 0  # негодный образец отфильтрован — уточнять нечего
+    good = SimpleNamespace(vector=np.array([1.0, 0.0]), seconds=2.0, key=0.0, label="Собеседник 1")
+    diarizer2 = SimpleNamespace(history=[good], short=None)
+    result2 = refine_transcript(fresh(), {"system": diarizer2}, {}, voicebook=123)
+    assert result2.speakers == 1  # короткий список None и чужая память голосов уточнению не мешают
+
+
+def test_diarizer_assign_survives_garbage_audio_and_embed():
+    from govorilka.speakers import Diarizer
+
+    long_audio = np.zeros(48000, dtype=np.float32)
+    # звука нет вовсе: прежняя подпись, а не TypeError на len
+    assert Diarizer(embed=None).assign(None) == 1
+    # отпечаток посчитать нечем: подпись прежняя, история не отравлена
+    diarizer = Diarizer(embed=None)
+    assert diarizer.assign(long_audio) == 1
+    assert diarizer.history == []
+    # ключ мусором: фраза идёт как без истории, битый ключ в историю не попадает
+    keyed = Diarizer(embed=lambda audio: np.array([1.0, 0.0]))
+    assert keyed.assign(long_audio, key="мусор") == 1
+    assert keyed.history == []
+
+
+def test_phrase_processor_survives_garbage_callbacks():
+    # колбэки мусором: фраза молча отбрасывается, а не TypeError из _report_failure наружу в поток записи
+    from govorilka.pipeline import PhraseProcessor
+    from govorilka.segmenter import SegmentEvent
+
+    processor = PhraseProcessor(123, None, None, 123, diarizer=object(), on_problem=123, on_relabel="x")
+    processor.handle(SegmentEvent("final", np.zeros(480, dtype=np.float32), 0.0))
+
+
+def test_source_pipeline_ctor_survives_garbage_processor():
+    # процессор мусором: поток назван нейтрально, конструктор не падает на processor.source
+    from govorilka.pipeline import SourcePipeline
+
+    pipe = SourcePipeline(None, None, "x", on_level=123)
+    assert pipe._thread.name == "pipeline-?"  # noqa: SLF001 — имя потока видно в логах
+
+
+def test_source_pipeline_process_survives_garbage_chunks():
+    # кусок мусором: тихо пропущен, а не AttributeError на chunk.samples в потоке источника
+    from govorilka.pipeline import PhraseProcessor, SourcePipeline
+
+    processor = PhraseProcessor("mic", "Я", object(), lambda e: None)
+    pipe = SourcePipeline(processor, None, 0.0)
+    pipe._process(None)
+    pipe._process("строка")
+    pipe._process(object())
+
+
+def test_speaker_unit_survives_garbage_vector():
+    # отпечаток строкой: пустой вектор, а не английский ValueError из numpy
+    from govorilka.speakers import _unit
+
+    assert _unit("x").size == 0
+    assert _unit(None).tolist() == [0.0]
+
+
+def test_is_echo_survives_garbage_utterances():
+    # реплика с битыми полями и мусор в остальных: эха нет, а не TypeError на сравнениях времени
+    from govorilka.echo import is_echo
+    from govorilka.transcript import Utterance
+
+    assert is_echo(Utterance("Я", "x", "текст", None, "mic"), [None, 123, "строка"]) is False
+
+
+def test_diarizer_regroups_are_throttled_on_long_calls(monkeypatch):
+    # аудит A-05: полная перегруппировка всех фраз не на каждой длинной реплике —
+    # на длинном созвоне это стоило секунд на фразу; между пересчётами — ближайший центроид
+    from govorilka import speakers
+
+    monkeypatch.setattr(speakers, "REGROUP_ALWAYS_UNTIL", 4)
+    monkeypatch.setattr(speakers, "REGROUP_EVERY", 8)
+    a = np.array([1.0, 0, 0, 0], dtype=np.float32)
+    b = np.array([0, 1.0, 0, 0], dtype=np.float32)
+    vectors = iter([a, b] * 30)
+    diarizer = Diarizer(embed=lambda _audio: next(vectors))
+    calls = 0
+    original = diarizer._regroup
+
+    def counting():
+        nonlocal calls
+        calls += 1
+        original()
+
+    diarizer._regroup = counting  # type: ignore[method-assign]
+    long = np.zeros(SR * 2, dtype=np.float32)
+    for i in range(60):
+        diarizer.assign(long, key=float(i))
+    assert calls < 20  # без троттлинга было бы 60 полных пересчётов
+    diarizer.flush()
+    labels = {sample.key: sample.label for sample in diarizer.history}
+    a_labels = {labels[float(i)] for i in range(0, 60, 2)}
+    b_labels = {labels[float(i)] for i in range(1, 60, 2)}
+    assert len(a_labels) == 1 and len(b_labels) == 1 and a_labels != b_labels

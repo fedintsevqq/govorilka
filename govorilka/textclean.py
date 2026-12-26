@@ -47,11 +47,38 @@ _HUNDREDS = {"сто": 100, "двести": 200, "триста": 300, "четы�
 _SCALES = {"тысяча": 1000, "тысячи": 1000, "тысяч": 1000,
            "миллион": 10**6, "миллиона": 10**6, "миллионов": 10**6,
            "миллиард": 10**9, "миллиарда": 10**9, "миллиардов": 10**9}
-_NUMBER_WORDS = {**_ONES, **_TENS, **_HUNDREDS, **_SCALES}
+# Косвенные падежи тех же числительных: речь сплошь в них («от двух до пяти», «к двум часам»),
+# а раньше распознавались только именительный/винительный
+_OBLIQUE = {
+    "двух": 2, "двум": 2, "двумя": 2,
+    "трех": 3, "трем": 3, "тремя": 3,
+    "четырех": 4, "четырем": 4, "четырьмя": 4,
+    "пяти": 5, "пятью": 5,
+    "шести": 6, "шестью": 6,
+    "семи": 7, "семью": 7,
+    "восьми": 8, "восемью": 8, "восьмью": 8,
+    "девяти": 9, "девятью": 9,
+    "десяти": 10, "десятью": 10,
+    "одиннадцати": 11, "двенадцати": 12, "тринадцати": 13, "четырнадцати": 14, "пятнадцати": 15,
+    "шестнадцати": 16, "семнадцати": 17, "восемнадцати": 18, "девятнадцати": 19,
+    "двадцати": 20, "тридцати": 30, "сорока": 40, "пятидесяти": 50, "шестидесяти": 60,
+    "семидесяти": 70, "восьмидесяти": 80, "девяноста": 90,
+    "ста": 100, "двухсот": 200, "двумстам": 200, "двумястами": 200,
+    "трехсот": 300, "тремстам": 300, "тремястами": 300,
+    "четырехсот": 400, "четыремстам": 400, "четырьмястами": 400,
+    "пятисот": 500, "пятистам": 500, "пятьюстами": 500,
+    "шестисот": 600, "шестистам": 600, "шестьюстами": 600,
+    "семисот": 700, "семистам": 700, "семьюстами": 700,
+    "восьмисот": 800, "восьмистам": 800, "восемьюстами": 800,
+    "девятисот": 900, "девятистам": 900, "девятьюстами": 900,
+    "тысячей": 1000, "тысячами": 1000,
+    "миллионом": 10**6, "миллионами": 10**6, "миллиардом": 10**9, "миллиардами": 10**9,
+}
+_NUMBER_WORDS = {**_ONES, **_TENS, **_HUNDREDS, **_SCALES, **_OBLIQUE}
 # «один» бывает не числом, а местоимением («один на один», «я один дома»): рядом с этими словами цифру не ставим
 _NOT_A_COUNT = {"на", "дома", "был", "была", "было", "были", "есть", "сам", "сама", "само", "сами",
                 "же", "бы", "и", "или", "не", "нет", "вот", "здесь", "там", "из", "без", "при"}
-_HALF_WORDS = {"полтора": 1.5, "полторы": 1.5, "полтораста": 150}
+_HALF_WORDS = {"полтора": 1.5, "полторы": 1.5, "полутора": 1.5, "полтораста": 150, "полутораста": 150}
 # «два с половиной миллиона»: дробная часть числа словами после «с» (прилипает к предыдущему числу)
 _FRACTIONS = {"половиной": 0.5, "четвертью": 0.25, "третью": 1 / 3}
 # «две целых пять десятых» — смешанная дробь: целая часть, потом числитель и знаменатель
@@ -100,6 +127,8 @@ def _day_value(word: str, word2: str | None = None) -> int | None:
 
 def dates(text: str) -> str:
     """«двадцать третье марта» → «23 марта». Уже написанные даты не трогает."""
+    if not isinstance(text, str):  # не текст (пустая реплика) — пустая строка, а не TypeError из re
+        return ""
 
     def fix(match: re.Match[str]) -> str:
         head, month = match.group(1), match.group(2)
@@ -160,6 +189,8 @@ def _fits_after(current: float, value: float) -> bool:
 
 def numbers(text: str) -> str:
     """«пять процентов» → «5%», «сто двадцать три» → «123». Годы («двадцать шестой») остаются словами."""
+    if not isinstance(text, str):  # не текст (пустая реплика) — пустая строка, а не TypeError из re
+        return ""
     tokens = list(re.finditer(r"[а-яёa-z]+", text, re.IGNORECASE))
     runs: list[tuple[int, int, float]] = []  # (начало, конец, значение)
     index = 0
@@ -168,7 +199,7 @@ def numbers(text: str) -> str:
         if low not in _NUMBER_WORDS and low not in _HALF_WORDS:
             index += 1
             continue
-        end, total, current = index, 0.0, 0.0  # дробные части («полтора») делают значение нецелым
+        end, total, current, saw_scale, saw_zero = index, 0.0, 0.0, False, False  # дробные части («полтора») делают значение нецелым
         while end < len(tokens):
             word = tokens[end].group(0).lower().replace("ё", "е")
             value = _NUMBER_WORDS.get(word, _HALF_WORDS.get(word))
@@ -189,16 +220,24 @@ def numbers(text: str) -> str:
             if value is None or (value == 1.5 and end > index):
                 break
             if value >= 1000:
-                total += max(current, 1) * value
+                # «миллион миллионов» — масштабы перемножаются (10^12), а не складываются
+                total = total * value if saw_scale and not current else total + max(current, 1) * value
                 current = 0
+                saw_scale = True
+            elif value == 0 and (current or saw_zero):
+                break  # ноль после числа — новое число: «десять ноль» — это «10 0», а не «10»
+            elif current == 0 and saw_zero:
+                break  # цифра после ведущего нуля — новое число: «ноль пять» — код 05, а не число 5
             elif current and not _fits_after(current, value):
                 break  # «пятнадцать тридцать» — названное время, а не число 45
             else:
+                saw_zero = saw_zero or value == 0
                 current += value
             end += 1
         next_word = tokens[end].group(0).lower().replace("ё", "е") if end < len(tokens) else ""
         # порядковые — только если слово не количественное: «пять тридцать» — два числа, а «шестой» — год
-        if next_word and next_word not in _NUMBER_WORDS and _ORD_RE.match(next_word):  # «двадцать шестой год» — это год, не число
+        if next_word and next_word not in _NUMBER_WORDS and next_word not in _DENOMINATORS \
+                and _ORD_RE.match(next_word):  # «двадцать шестой год» — это год, не число; «пять десятых» — дробь
             index = end
             continue
         value = total + current
@@ -215,11 +254,18 @@ def numbers(text: str) -> str:
             if mixed is not None:
                 tail_end, fraction = mixed
                 value, end = value + fraction, tail_end
+        elif next_word in _DENOMINATORS and not saw_scale and float(value).is_integer() and 0 < value < 1000 \
+                and not text[tokens[end - 1].end(): tokens[end].start()].strip():
+            value = value / _DENOMINATORS[next_word]  # «пять десятых» без «целых» — всё ещё дробь
+            end += 1
         runs.append((start_token, tokens[end - 1].end(), value))
         index = end
     result = text
     for start, end, value in reversed(runs):
-        digit = str(int(value)) if float(value).is_integer() else str(value).replace(".", ",")
+        if float(value).is_integer():
+            digit = str(int(value))
+        else:
+            digit = f"{value:.3f}".rstrip("0").rstrip(".").replace(".", ",")
         result = result[:start] + digit + result[end:]
     return re.sub(r"(\d+)\s+(?:процент[ао]в?|%)", r"\1%", result)
 
@@ -256,6 +302,8 @@ def _show_abbrev(text: str) -> str:
 
 def remove_fillers(text: str) -> str:
     """Убирает звуки-запинки и слова-паразиты. Лишние пробелы и запятые за ними тоже."""
+    if not isinstance(text, str):
+        return ""  # как у clean(): не текст — пустая строка, а не TypeError из re
     text = _hide_abbrev(text)  # «т.е.» не разрезается на «т. е.»
     text = _NOISE_RE.sub(" ", text)
     text = _FILLERS_RE.sub(" ", text)
@@ -272,25 +320,33 @@ def remove_fillers(text: str) -> str:
 def caps(text: str) -> str:
     """Предложения начинаются с заглавной — и первое, и каждое после точки, восклицательного или вопросительного знака.
     Точки буквенных сокращений («т.е.») концом предложения не считаются."""
+    if not isinstance(text, str):
+        return ""
     text = _hide_abbrev(text)
-    text = re.sub(r"(^|[.!?…]\s+)([а-яёa-z])", lambda m: m.group(1) + m.group(2).upper(), text)
+    # начало реплики — ещё и после открывающей кавычки и в начале с тире диалога
+    text = re.sub(r"(^|[.!?…]\s+|«\s*|^—\s+)([а-яёa-z])", lambda m: m.group(1) + m.group(2).upper(), text)
     return _show_abbrev(text)
 
 
 def clean(text: str) -> str:
     """Вся чистка по порядку: запинки и паразиты, даты, цифры, заглавные."""
+    if not isinstance(text, str):  # не текст (пустая реплика) — пустая строка, а не TypeError из re
+        return ""
     return caps(numbers(dates(remove_fillers(text))))
 
 
-def tidy(text: str, names: Iterable[str] = ()) -> str:
+def tidy(text: str, names: Iterable[str] = (), terms: Iterable[str] = ()) -> str:
     """Текст сразу в читаемом виде: все слои чистки по порядку.
 
-    Запинки и цифры, имена (по известным), термины из словаря написаний, осечки распознавания
-    по словарю русского языка. Один и тот же порядок — в транскрипте, диктовке и черновиках.
+    Запинки и цифры, имена (по известным), термины из словаря написаний, термины проекта
+    фонетически (этап 3), осечки распознавания по словарю русского языка. Один и тот же
+    порядок — в транскрипте, диктовке и черновиках.
     """
-    from govorilka import glossary, lexicon, words  # отложенные импорты: словари грузятся по требованию
+    from govorilka import glossary, lexicon, project_glossary, words  # отложенные импорты: словари грузятся по требованию
 
     text = clean(text)
     text = lexicon.correct(text, names)
     text = glossary.correct(text)
-    return words.correct(text)
+    text = words.correct(text)
+    # этап 3: термины проекта — последним слоем: человек перечислил их явно, словарь слов их не правит
+    return project_glossary.correct(text, terms)

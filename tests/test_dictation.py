@@ -171,6 +171,27 @@ def test_phrases_are_recognised_while_speaking_and_the_last_one_after_release():
     assert max(levels) > 0.1 and audio.capture.stopped.is_set()
 
 
+def test_one_failed_phrase_does_not_lose_the_rest_of_the_dictation():
+    # последняя фраза оборвалась на отпускании клавиши и модель на ней упала:
+    # уже распознанный текст всё равно должен дойти до вставки
+    class FlakyRecognizer(FakeRecognizer):
+        def transcribe(self, audio, skip_if_busy=False):
+            self.calls.append(len(audio))
+            if len(self.calls) == 2:
+                raise RuntimeError("модель споткнулась")
+            return f"фраза {len(self.calls)}."
+
+    engines = FakeEngines()
+    engines.recognizer = FlakyRecognizer()
+    audio = FakeAudio(speech_script(("silence", 0.5), ("speech", 1.5), ("silence", 1.2), ("speech", 1.0)))
+    dictation = Dictation(engines, audio)
+    dictation.start()
+    assert wait_for(lambda: len(engines.recognizer.calls) == 1)
+    time.sleep(0.4)
+    assert dictation.finish() == "фраза 1."
+    assert len(engines.recognizer.calls) == 2
+
+
 def test_silence_gives_empty_text():
     dictation = Dictation(FakeEngines(), FakeAudio(speech_script(("silence", 1.0))))
     dictation.start()
@@ -269,6 +290,28 @@ def test_controller_hands_the_text_over_after_release(controller):
     assert "recognizing" in listener.phases and c._dictation_run is None
 
 
+def test_dictation_never_enters_loading_when_models_preloaded(controller):
+    # волна 0: предзагрузка при старте-app сделала модели — пилюля диктовки не показывает «Загружаю модель…»
+    c, listener = controller
+    c.engines = object()  # результат предзагрузки (Controller.start, волна 0 шаг 1)
+    c.start_dictation()
+    assert wait_for(lambda: "listening" in listener.phases)
+    c.stop_dictation()
+    assert wait_for(lambda: listener.texts == ["Купить хлеб."])
+    assert wait_for(lambda: listener.phases[-1] == "")
+    assert "loading" not in listener.phases
+
+
+def test_dictation_enters_loading_until_models_ready(controller):
+    # обратная сторона: пока моделей нет, фаза loading честно показывается (диктовка дождётся)
+    c, listener = controller
+    assert c.engines is None
+    c.start_dictation()
+    assert wait_for(lambda: "loading" in listener.phases)
+    c.stop_dictation()
+    assert wait_for(lambda: listener.phases[-1] == "")
+
+
 def test_release_before_the_microphone_opened_still_gives_text(controller):
     c, listener = controller
     c.start_dictation()
@@ -333,6 +376,29 @@ def test_the_gate_cancels_when_the_chord_is_released_silently():
     assert gate.wait(lambda: True) is False  # отпустили сразу и молча — случайное нажатие
 
 
+def test_the_gate_survives_garbage_audio_level_and_released():
+    # звук мусором — своя система звука при старте; проверка отпускания мусором — молча «нет»
+    from govorilka.dictation import SpeechGate
+
+    gate = SpeechGate(audio=object(), on_level=123)
+    assert gate._audio is None
+    gate._on_level(0.5)  # обработчик мусором заменён тихим, а не TypeError в ожидании
+    assert gate.wait(123) is False
+
+
+def test_dictation_second_start_is_ignored_and_finish_before_start_is_empty():
+    # повторный старт: поток чтения запускается один раз, а не RuntimeError «threads can only be started once»;
+    # завершение до старта — пустой текст, а не падение
+    fresh = Dictation(FakeEngines(), FakeAudio([]))
+    assert fresh.finish() == ""
+    dictation = Dictation(FakeEngines(), FakeAudio(speech_script(("silence", 0.2))))
+    dictation.start()
+    try:
+        dictation.start()
+    finally:
+        dictation.finish()
+
+
 def test_the_gate_starts_dictation_without_words_after_a_long_hold(monkeypatch):
     from govorilka import dictation as dictation_module
 
@@ -367,6 +433,18 @@ def test_an_accidental_press_does_not_load_models_and_pastes_nothing(monkeypatch
     assert listener.texts == [] and loaded == [] and c._dictation_run is None  # модели не тронуты
 
 
+def test_energy_detector_survives_empty_and_broken_frames():
+    import numpy as np
+
+    detector = EnergyDetector()
+    assert detector.is_speech(np.zeros(0, dtype=np.float32)) is False  # без RuntimeWarning в журнал
+    assert detector.is_speech(np.full(1600, np.nan, dtype=np.float32)) is False
+    assert detector.is_speech(np.full(1600, np.inf, dtype=np.float32)) is False
+    # шум не отравлен: после битого куска детектор по-прежнему слышит речь и тишину различает
+    assert detector.is_speech(np.full(1600, 0.5, dtype=np.float32)) is True
+    assert detector.is_speech(np.zeros(1600, dtype=np.float32)) is False
+
+
 def test_the_sound_before_the_models_loaded_reaches_dictation(monkeypatch, controller):
     from govorilka import controller as controller_module
 
@@ -382,3 +460,70 @@ def test_the_sound_before_the_models_loaded_reaches_dictation(monkeypatch, contr
     c.stop_dictation()
     assert wait_for(lambda: listener.texts == ["Купить хлеб."])
     assert StubDictation.created[0].preroll == [sound]  # звук до загрузки моделей ушёл в диктовку
+
+
+def test_join_phrases_treats_single_string_as_one_phrase():
+    # одна строка вместо списка фраз раньше резалась по буквам («с т р о к а»)
+    assert join_phrases("готовая фраза") == "готовая фраза"
+    assert join_phrases(None) == ""
+    assert join_phrases([None, 123, "текст"]) == "текст"
+
+
+def test_energy_detector_survives_garbage_frames():
+    # None/список вместо кадра звука — «тишина», а не AttributeError на size
+    detector = EnergyDetector()
+    assert detector.is_speech(None) is False
+    assert detector.is_speech([0.0] * 480) is False
+
+
+def test_energy_detector_survives_garbage_params():
+    # пороги мусором: умолчания, а не ZeroDivision/TypeError в конструкторе детектора речи
+    import numpy as np
+
+    from govorilka.vad import EnergyDetector
+
+    for kwargs in ({"factor": 0}, {"factor": None}, {"min_threshold": "x"}, {"adapt": None}):
+        detector = EnergyDetector(**kwargs)
+        assert detector.is_speech(np.zeros(480, dtype=np.float32)) is False
+
+
+def test_silero_detector_survives_garbage_threshold_and_frame():
+    from types import SimpleNamespace
+
+    from govorilka.vad import SileroDetector
+
+    quiet_model = SimpleNamespace(run=lambda window, state: (0.0, state))
+    # порог мусором: умолчание, а не TypeError при сравнении с вероятностью; кадр мусором — тишина
+    detector = SileroDetector(quiet_model, threshold="мусор", neg_threshold=None)
+    assert detector.is_speech(np.zeros(512, dtype=np.float32)) is False
+    assert detector.is_speech(None) is False
+
+
+def test_join_phrases_survives_garbage_list():
+    # список мусором: пустая строка, а не TypeError на переборе
+    assert join_phrases(123) == ""
+    assert join_phrases([None, 123, " текст "]) == "текст"
+
+
+def test_dictation_ctor_rejects_garbage_engines():
+    # движки мусором: понятный русский отказ в конструкторе, а не AttributeError на engines.vad
+    from govorilka.dictation import Dictation
+
+    with pytest.raises(ValueError, match="Модели не загружены"):
+        Dictation(None)
+    with pytest.raises(ValueError, match="Модели не загружены"):
+        Dictation(object())
+
+
+def test_dictation_feed_survives_garbage_chunks():
+    # кусок мусором: тихо пропущен, а не AttributeError в потоке чтения; finish без запуска — пустая строка
+    from types import SimpleNamespace
+
+    from govorilka.dictation import Dictation
+    from govorilka.vad import EnergyDetector
+
+    engines = SimpleNamespace(vad=SimpleNamespace(detector=lambda: EnergyDetector()))
+    dictation = Dictation(engines, on_level=123, on_limit="x", max_s="bad", preroll=123)
+    dictation._feed(None)
+    dictation._feed("строка")
+    assert dictation.finish() == ""

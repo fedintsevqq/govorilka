@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import os
 import sys
 import threading
 import time
@@ -56,11 +57,15 @@ def supported() -> bool:
 
 
 def matches(title: str, target: str) -> bool:
+    if not isinstance(title, str) or not isinstance(target, str):
+        return False  # заголовок/цель не строкой: не совпало, а не TypeError на нехешируемой цели
     lowered = title.lower()
     return any(marker in lowered for marker in TITLES.get(target, ()))
 
 
 def is_login(title: str) -> bool:
+    if not isinstance(title, str):
+        return False
     lowered = title.lower()
     return any(marker in lowered for marker in LOGIN_MARKERS)
 
@@ -162,16 +167,26 @@ def _linux_title() -> str:
         return ""
 
 
+_LINUX_PASTE_TOOLS = (
+    ("xdotool", ["xdotool", "key", "--clearmodifiers", "ctrl+v"]),
+    ("wtype", ["wtype", "-M", "ctrl", "-k", "v", "-m", "ctrl"]),
+    ("ydotool", ["ydotool", "key", "29:1", "47:1", "47:0", "29:0"]),
+)
+
+
+def _linux_paste_tool() -> str | None:
+    """Первая установленная утилита вставки под Linux; нет ни одной — None (аудит C-04)."""
+    import shutil
+
+    return next((tool for tool, _args in _LINUX_PASTE_TOOLS if shutil.which(tool)), None)
+
+
 def _linux_paste(still_there: Callable[[], bool] = lambda: True) -> None:
     """Linux: Ctrl+V утилитой, которая умеет слать клавиши (X11 или Wayland). Ничего нет — просьба нажать самому."""
     import shutil
     import subprocess
 
-    for tool, args in (
-        ("xdotool", ["xdotool", "key", "--clearmodifiers", "ctrl+v"]),
-        ("wtype", ["wtype", "-M", "ctrl", "-k", "v", "-m", "ctrl"]),
-        ("ydotool", ["ydotool", "key", "29:1", "47:1", "47:0", "29:0"]),
-    ):
+    for tool, args in _LINUX_PASTE_TOOLS:
         if shutil.which(tool):
             if not still_there():  # пока выбирали утилиту, впереди могло оказаться другое окно: туда не вставляем
                 raise NoInputError("окно чата ушло назад")
@@ -247,6 +262,14 @@ def paste_when_ready(
     Блокирует: зовите из фонового потока. NoPermissionError — на Mac нет «Универсального доступа»."""
     mac = sys.platform == "darwin"
     linux = sys.platform.startswith("linux")
+    if linux and title is None and os.environ.get("WAYLAND_DISPLAY") and not os.environ.get("DISPLAY"):
+        # Wayland без XWayland: заголовки чужих окон не прочитать — окно чата никогда не «найдётся»,
+        # и пять минут ожидания были бы тихим отказом без объяснения (аудит C-04)
+        raise NoInputError(
+            "сессия Wayland без XWayland: Говорилка не видит заголовки окон и не дождётся именно окно чата; "
+            "разговор остался в буфере — нажмите Ctrl+V в чате вручную")
+    if linux and paste is None and _linux_paste_tool() is None:
+        raise NoInputError("не нашлось xdotool/wtype/ydotool для вставки: разговор остался в буфере — нажмите Ctrl+V в чате вручную")
     title = title or (_mac_title if mac else _linux_title if linux else _windows_title)
     if paste is None:
         native = _mac_paste if mac else _linux_paste if linux else _windows_paste
@@ -288,14 +311,17 @@ def paste_when_ready(
 
 def start(target: str, on_no_permission: Callable[[], None] = lambda: None) -> None:
     """Запускает ожидание в фоне. on_no_permission зовётся из фонового потока (на Mac без «Универсального доступа»)."""
-    if not supported() or target not in TITLES:
-        return
+    if not supported() or not isinstance(target, str) or target not in TITLES:
+        return  # цель не строкой: ждать нечего (нехешируемый тип ронял проверку в словаре)
 
     def run() -> None:
         try:
             paste_when_ready(target)
         except NoPermissionError:
             log.info("macOS не дал вставить: нет «Универсального доступа»")
+            on_no_permission()
+        except NoInputError as exc:
+            log.info("Автовставка недоступна: %s", exc)  # причину человек увидит плашкой, а не только в журнале (аудит C-04)
             on_no_permission()
         except Exception:  # noqa: BLE001 — вставка лишь удобство: её сбой не должен ничего ронять
             log.exception("Автовставка не сработала")

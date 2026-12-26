@@ -26,6 +26,18 @@ class Feature:
 
 
 FEATURES: list[Feature] = [
+    Feature("calendar", "0.7.0", "calendar", "Календарь",
+            "Встречи рядом с разговором: создайте встречу, перенесите или посмотрите день — всё хранится "
+            "на этом компьютере, в одном файле. Встреча создаётся в один клик прямо из разговора, а чужой "
+            "календарь (Яндекс, Google, Outlook, рабочий) подключается по ссылке .ics или с логином по CalDAV — "
+            "правки уходят на сервер, обновления приходят сами."),
+    Feature("recording-reminder", "0.7.0", "record", "Напоминание о записи",
+            "Впишите в настройках, раздел «Запуск и вид», время встречи и дни недели — Говорилка напомнит "
+            "о записи уведомлением в трей: «В 10:00 встреча». Нажмите запись в окне или горячую клавишу — "
+            "и разговор пишется. Пустое время — напоминание выключено."),
+    Feature("window-participants", "0.7.0", "people", "Участники созвона из окна",
+            "Откройте список участников в Zoom, Телемосте или Teams — Говорилка прочитает имена из окна и подпишет "
+            "голоса собеседников. Если окно не открыто или имя не то — нажмите на имя в ленте и поправьте."),
     Feature("action-items", "0.7.0", "check", "Пункты-действия из итогов",
             "Итоги собирают задачи в чек-лист: кто что обещал и к какому сроку. Отметки «сделано» ставятся прямо в списке "
             "и сохраняются в файле транскрипта, а весь список можно скопировать отдельным чек-листом."),
@@ -152,16 +164,30 @@ def new_since(previous: str) -> list[Feature]:
     return [f for f in FEATURES if _tuple(f.since) > base]
 
 
+def _feature_text(feature: object, name: str) -> str:
+    """Текстовое поле возможности. Не строка (у строки-метода title!) — пусто, а не метод-объект в словарь окна."""
+    value = getattr(feature, name, "")
+    return value if isinstance(value, str) else ""
+
+
 def render(feature: Feature, hotkey: str, dictation: str, mac: bool) -> dict[str, object]:
     """Возможность для окна: подставлены комбинации клавиш и слова под систему."""
-    text = feature.body.format(
+    class _Keep(dict):  # незнакомый {плейсхолдер} в тексте — как есть, а не KeyError всего окна
+        def __missing__(self, key: str) -> str:
+            return "{" + key + "}"
+
+    body = _feature_text(feature, "body")  # возможность не Feature: пустые поля, а не AttributeError
+    text = body.format_map(_Keep(
         hotkey=hotkey,
         dictation=dictation,
         copy="⌘C" if mac else "Ctrl+C",
         tray="строке меню" if mac else "трее",
-    )
-    return {"key": feature.key, "since": feature.since, "icon": feature.icon, "title": feature.title, "body": text}
+    ))
+    return {"key": _feature_text(feature, "key"), "since": _feature_text(feature, "since"),
+            "icon": _feature_text(feature, "icon"), "title": _feature_text(feature, "title"), "body": text}
 
 
 def for_platform(items: list[Feature], mac: bool) -> list[Feature]:
-    return [f for f in items if not (f.mac_only and not mac) and not (f.windows_only and mac)]
+    if not isinstance(items, (list, tuple)):
+        return []  # список возможностей мусором: пустой список, а не TypeError всего окна
+    return [f for f in items if isinstance(f, Feature) and not (f.mac_only and not mac) and not (f.windows_only and mac)]

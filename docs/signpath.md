@@ -40,6 +40,41 @@
 - **Artifacts to sign:** `Govorilka-<version>-windows-x64.exe`.
 - **Maintainers:** _(GitHub-логины тех, кто выпускает релизы)_
 
+## Шаги после одобрения
+
+1. В настройках организации SignPath создать REST API-токен и положить его в секреты репозитория
+   `SIGNPATH_API_TOKEN`, идентификатор организации — в переменные `SIGNPATH_ORGANIZATION_ID`.
+2. Вставить в `.github/workflows/release.yml` в шаг `Publish release` (задача `release`), между скачиванием
+   артефактов и публикацией релиза:
+
+```yaml
+      # ——— подпись Windows: добавить после одобрения SignPath ———
+      - name: Подпись Windows (SignPath)
+        id: unsigned
+        uses: actions/upload-artifact@v7
+        with:
+          name: signing-input
+          path: artifacts/Govorilka-*-windows-x64.exe
+      - uses: SignPath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: govorilka
+          signing-policy-slug: release-signing
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed
+      - name: Подставить подписанный exe
+        run: cp signed/Govorilka-*-windows-x64.exe artifacts/
+      # ——— конец подписи ———
+```
+
+Подпись происходит на стороне SignPath, с любого компьютера сборки; в релиз уходит подписанный файл,
+а неподписанный копия остаётся только в артефактах запуска — как и до подписи. Названия `project-slug` и
+`signing-policy-slug` выдаёт SignPath вместе с одобрением — подставить свои.
+
+3. После первого релиза вставить в README раздел «Политика подписи» (текст выше).
+
 ## Пока подписи нет
 
 Установка одной командой обходит предупреждение: файл, скачанный PowerShell, не помечается как «из интернета».

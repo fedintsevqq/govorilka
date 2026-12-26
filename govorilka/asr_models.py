@@ -128,7 +128,8 @@ def catalog_key(model_id: str, quantization: str | None = None) -> str:
 
 
 def hf_key(repo: str, quantization: str | None = None) -> str:
-    return HF_PREFIX + catalog_key(repo.strip(), quantization)
+    repo_text = repo.strip() if isinstance(repo, str) else ""  # мусор вместо репозитория — пустой ключ, а не AttributeError
+    return HF_PREFIX + catalog_key(repo_text, quantization)
 
 
 def dir_key(model_type: str, path: str | Path) -> str:
@@ -136,21 +137,29 @@ def dir_key(model_type: str, path: str | Path) -> str:
 
 
 def is_custom(key: str) -> bool:
-    return key.startswith((HF_PREFIX, DIR_PREFIX))
+    return isinstance(key, str) and key.startswith((HF_PREFIX, DIR_PREFIX))  # не строка — не своя модель
 
 
 
 def read_model_type(folder: Path) -> str:
     """Тип модели из config.json в её папке. ModelError, если файла нет или тип незнакомый."""
+    try:
+        folder = Path(folder)  # путь строкой принимаем, а мусор превращаем в понятную ошибку ниже
+    except (TypeError, ValueError) as exc:
+        raise ModelError("Папка модели не указана — не могу прочитать, что это за модель") from exc
     config = folder / "config.json"
     if not config.is_file():
         raise ModelError(
             f"В папке нет файла config.json, по нему определяется тип модели. Выберите тип вручную: {folder}"
         )
     try:
-        model_type = str(json.loads(config.read_text(encoding="utf-8")).get("model_type", ""))
+        raw = json.loads(config.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as exc:
-        raise ModelError(f"Не прочитал config.json: {exc}") from exc
+        raise ModelError("Не прочитал config.json в папке модели: файл повреждён или недоступен. "
+                         "Выберите тип модели в списке вручную") from exc
+    if not isinstance(raw, dict):
+        raise ModelError("Не прочитал config.json: в файле не объект с описанием модели")
+    model_type = str(raw.get("model_type", ""))
     if model_type not in KNOWN_TYPES:
         raise ModelError(
             f"Тип «{model_type or 'не указан'}» из config.json Говорилка не поддерживает или не может определить сама. "
@@ -161,6 +170,8 @@ def read_model_type(folder: Path) -> str:
 
 def parse(key: str) -> ModelRef:
     """Разбирает ключ из настроек. ModelError, если ключ не наш."""
+    if not isinstance(key, str):
+        raise ModelError(f"Незнакомая модель: {key}")
     if key.startswith(DIR_PREFIX):
         rest = key[len(DIR_PREFIX):]
         model_type, _, path = rest.partition(":")
@@ -189,6 +200,8 @@ def parse(key: str) -> ModelRef:
 
 def is_valid(key: str) -> bool:
     """Ключ разобрать можно (папка при этом может ещё не существовать — это проверяется при запуске записи)."""
+    if not isinstance(key, str):
+        return False  # не строка — не ключ; дальше только честное False, без startswith на мусоре
     try:
         parse(key)
     except ModelError:
@@ -202,6 +215,8 @@ def _dir_key_shape(key: str) -> bool:
 
 
 def display_name(key: str) -> str:
+    if not isinstance(key, str):  # не ключ — пустое название, а не AttributeError
+        return ""
     try:
         return parse(key).label
     except ModelError:

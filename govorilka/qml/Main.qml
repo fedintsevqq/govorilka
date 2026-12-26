@@ -185,7 +185,41 @@ ApplicationWindow {
                     background: Item {}
                     selectByMouse: true
                     Accessible.name: "Тема созвона"
-                    onAccepted: if (window.idle) backend.toggleRecording(text)
+                    onAccepted: if (window.idle && backend.screenPickerNeeded) screenPicker.ask()
+                                else if (window.idle) backend.toggleRecording(text)
+                }
+            }
+
+            // этап 1: индикатор голосовых команд «Вокс» — виден, пока функция включена; клик открывает настройки
+            Rectangle {
+                visible: window.opts.voice_commands_enabled === true
+                implicitHeight: 34
+                implicitWidth: voxPillRow.implicitWidth + 24
+                radius: 17
+                color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, Theme.dark ? 0.16 : 0.10)
+                border.color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.5)
+                Accessible.name: "Голосовые команды «Вокс» включены"
+                Row {
+                    id: voxPillRow
+                    anchors.centerIn: parent
+                    spacing: 7
+                    Rectangle {
+                        width: 7; height: 7; radius: 3.5
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: window.live ? Theme.success : Theme.textSecondary
+                    }
+                    Text { text: "Вокс слушает"; font.pixelSize: 13; color: Theme.text; anchors.verticalCenter: parent.verticalCenter }
+                }
+                MouseArea {
+                    id: voxMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: settingsWindow.openAt("dictation")
+                }
+                Tip {
+                    shown: voxMouse.hovered === true
+                    text: "Голосовые команды «Вокс» включены: скажите «Вокс, отметка», «Вокс, запиши задачу: …» или «Вокс, что решили?» своему микрофону. Служебные фразы в транскрипт не попадают"
                 }
             }
 
@@ -281,6 +315,70 @@ ApplicationWindow {
                     }
                 }
             }
+            IconButton {
+                iconName: "mic"
+                iconColor: backend.voxState !== "" ? Theme.accent : Theme.textSecondary
+                tip: backend.voxState === "listening" ? "Вокс слушает: скажите команду и нажмите ещё раз, чтобы выполнить"
+                     : backend.voxState === "working" ? "Вокс выполняет команду…"
+                     : "Вокс — голосовой ассистент: «начни запись», «сделай итоги», «что мы решили про…»"
+                onClicked: backend.toggleVox()
+            }
+            // этап 3: быстрый доступ к терминам проекта перед звонком — кнопка в шапке (высота пульта не растёт)
+            IconButton {
+                visible: window.idle
+                iconName: "edit"
+                Accessible.name: "Термины проекта"
+                tip: "Термины проекта: Говорилка будет править услышанные варианты в эти написания сама («ютрек» → «YouTrack») и подскажет их модели итогов"
+                onClicked: glossaryPopup.open()
+                Popup {
+                    id: glossaryPopup
+                    y: parent.height + 8
+                    x: parent.width - width
+                    width: 330
+                    padding: 12
+                    modal: false
+                    onOpened: glossaryQuick.text = window.opts.project_glossary || ""
+                    background: Rectangle { radius: 14; color: Theme.shell; border.color: Theme.shellLine }
+                    contentItem: ColumnLayout {
+                        spacing: 10
+                        Text {
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            text: "Термины проекта через запятую. Действуют со следующей записи; подробный импорт из файла — в настройках, раздел «Диктовка»."
+                            font.pixelSize: 12
+                            color: Theme.textSecondary
+                        }
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: 38
+                            radius: 12
+                            color: Theme.core
+                            border.color: glossaryQuick.activeFocus ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.6) : Theme.shellLine
+                            TextField {
+                                id: glossaryQuick
+                                anchors.fill: parent
+                                leftPadding: 12
+                                color: Theme.text
+                                placeholderText: "Р7-Офис, TestIT, YouTrack…"
+                                placeholderTextColor: Theme.textTertiary
+                                font.pixelSize: 13
+                                selectByMouse: true
+                                background: Item {}
+                                onAccepted: { backend.setOption("project_glossary", text); glossaryPopup.close() }
+                            }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Item { Layout.fillWidth: true }
+                            PillButton { text: "Отмена"; onClicked: glossaryPopup.close() }
+                            PillButton {
+                                text: "Применить"; iconName: "check"; variant: "primary"
+                                onClicked: { backend.setOption("project_glossary", glossaryQuick.text); glossaryPopup.close() }
+                            }
+                        }
+                    }
+                }
+            }
             IconButton { iconName: "open"; tip: "Расшифровать аудио или видео"; onClicked: openDialog.open(); enabled: window.idle }
             IconButton { iconName: "folder"; tip: "Папка с транскриптами"; onClicked: backend.openFolder() }
             IconButton { iconName: "settings"; tip: "Настройки"; onClicked: settingsWindow.open() }
@@ -336,6 +434,38 @@ ApplicationWindow {
         }
     }
 
+    // ---------- карточка ответа Vox (волна 2, Q5) ----------
+    Rectangle {
+        visible: (backend.voxAnswer || "") !== ""
+        anchors { top: updateBar.shown ? updateBar.bottom : topBar.bottom; left: parent.left; right: parent.right; leftMargin: 16; rightMargin: 16; topMargin: 10 }
+        z: 5
+        implicitHeight: voxRow.implicitHeight + 16
+        radius: Theme.radiusCore
+        color: Theme.core
+        border.color: Theme.accent
+
+        RowLayout {
+            id: voxRow
+            anchors.fill: parent
+            anchors.margins: 8
+            anchors.leftMargin: 14
+            anchors.rightMargin: 6
+            spacing: 10
+
+            Icon { name: "sparkle"; size: 17; color: Theme.accent; Layout.alignment: Qt.AlignTop }
+            Text {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                maximumLineCount: 6
+                elide: Text.ElideRight
+                text: backend.voxAnswer || ""
+                font.pixelSize: Theme.fontBody
+                color: Theme.text
+            }
+            IconButton { iconName: "close"; size: 30; tip: "Скрыть ответ"; onClicked: backend.clearVox() }
+        }
+    }
+
     // ---------- тело ----------
     RowLayout {
         anchors { top: updateBar.shown ? updateBar.bottom : topBar.bottom; left: parent.left; right: parent.right; bottom: parent.bottom; margins: 16; topMargin: 14 }
@@ -371,11 +501,15 @@ ApplicationWindow {
                         id: recordButton
                         diameter: window.height < 780 ? 80 : 100   // на невысоком окне пульт целиком, без обрезанного низа
                         Layout.alignment: Qt.AlignHCenter
-                        Layout.topMargin: 4
+                        Layout.topMargin: 2
                         phase: window.phase
                         level: Math.max(backend.micLevel, backend.systemLevel)
                         enabled: window.idle || window.live
-                        onClicked: backend.toggleRecording(titleField.text)
+                        // M1 шаг 4: при включённой записи экрана сначала пикер экрана; отмена = только звук
+                        onClicked: {
+                            if (window.idle && backend.screenPickerNeeded) screenPicker.ask()
+                            else backend.toggleRecording(titleField.text)
+                        }
                     }
 
                     Text {
@@ -388,11 +522,17 @@ ApplicationWindow {
                         color: window.live ? Theme.text : Theme.textTertiary
                         Behavior on color { ColorAnimation { duration: Theme.base } }
                     }
+                    Text {   // волна 0 шаг 3 / LT-1 шаг 0: медиана задержек «сказал → текст» по последним фразам; пока неизвестна — не показываем
+                        Layout.alignment: Qt.AlignHCenter
+                        visible: window.live && backend.recognitionLatency >= 0
+                        text: "текст через ~" + backend.recognitionLatency.toFixed(1).replace(".", ",") + " с (медиана)"
+                        font.pixelSize: 13
+                        color: Theme.textTertiary
+                    }
                     Text {
                         Layout.fillWidth: true
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.WordWrap
-                        Layout.topMargin: 2
                         text: window.live ? (window.phase === "paused" ? "Пауза — звук не пишется" : "Говорите — текст появится справа")
                                           : window.phase === "file" ? "Расшифровываю файл…" : "Нажмите, чтобы начать"
                         font.pixelSize: 13
@@ -401,7 +541,7 @@ ApplicationWindow {
 
                     RowLayout {   // пауза и отметка появляются вместе с записью
                         Layout.fillWidth: true
-                        Layout.topMargin: 14
+                        Layout.topMargin: 10
                         spacing: 8
                         // не выключаем, а приглушаем: подсказка при наведении объясняет, что это и когда работает
                         opacity: window.live ? 1 : 0.45
@@ -422,7 +562,7 @@ ApplicationWindow {
                         }
                     }
 
-                    Rectangle { Layout.fillWidth: true; Layout.topMargin: 16; Layout.bottomMargin: 12; height: 1; color: Theme.hairline }
+                    Rectangle { Layout.fillWidth: true; Layout.topMargin: 8; Layout.bottomMargin: 6; height: 1; color: Theme.hairline }
 
                     RowLayout {
                         Layout.fillWidth: true
@@ -433,22 +573,24 @@ ApplicationWindow {
 
                     Flow {
                         Layout.fillWidth: true
-                        Layout.topMargin: 12
+                        Layout.topMargin: 8
                         spacing: 7
-                        enabled: window.idle
-                        opacity: enabled ? 1 : 0.55
-                        ChipToggle { text: "Микрофон"; iconName: "mic"; checked: window.opts.capture_mic; onToggled: backend.setOption("capture_mic", checked); tip: "Записывать ваш микрофон — реплики «Я»" }
-                        ChipToggle { text: "Звук компьютера"; iconName: "speaker"; checked: window.opts.capture_system; onToggled: backend.setOption("capture_system", checked); tip: "Записывать звук компьютера — голоса собеседников из Zoom, Телемоста, Teams" }
-                        ChipToggle { text: "Без эха"; iconName: "echo"; checked: window.opts.echo_filter; onToggled: backend.setOption("echo_filter", checked); tip: "Убирать из микрофона звук колонок, чтобы собеседники не попадали в «Я». В наушниках можно выключить" }
-                        ChipToggle { text: "Голоса"; iconName: "people"; checked: window.opts.split_speakers; onToggled: backend.setOption("split_speakers", checked); tip: "Различать собеседников по голосу: «Собеседник 1», «Собеседник 2»…" }
+                        // чипы-источники действуют до записи; «Экран» (M1 шаг 6, FR-13) — ещё и во время неё:
+                        // выключить видео можно сразу (AC-13.2), включить — со следующей записи
+                        ChipToggle { enabled: window.idle; text: "Микрофон"; iconName: "mic"; checked: window.opts.capture_mic; onToggled: backend.setOption("capture_mic", checked); tip: "Записывать ваш микрофон — реплики «Я»" }
+                        ChipToggle { enabled: window.idle; text: "Звук компьютера"; iconName: "speaker"; checked: window.opts.capture_system; onToggled: backend.setOption("capture_system", checked); tip: "Записывать звук компьютера — голоса собеседников из Zoom, Телемоста, Teams" }
+                        ChipToggle { enabled: window.idle; text: "Без эха"; iconName: "echo"; checked: window.opts.echo_filter; onToggled: backend.setOption("echo_filter", checked); tip: "Убирать из микрофона звук колонок, чтобы собеседники не попадали в «Я». В наушниках можно выключить" }
+                        ChipToggle { enabled: window.idle; text: "Голоса"; iconName: "people"; checked: window.opts.split_speakers; onToggled: backend.setOption("split_speakers", checked); tip: "Различать собеседников по голосу: «Собеседник 1», «Собеседник 2»…" }
+                        ChipToggle { enabled: window.idle; text: "Перевод"; iconName: "translate"; checked: window.opts.translate_enabled; onToggled: backend.setOption("translate_enabled", checked); tip: "Живой перевод реплик второй строкой в ленте. Направление и движок (на компьютере или облачно по ключу) — в настройках" }
+                        ChipToggle { enabled: window.idle || window.live; text: "Экран"; iconName: "window"; checked: window.opts.record_screen; onToggled: backend.setOption("record_screen", checked); tip: "Писать экран в видео рядом с расшифровкой. Во время записи выключение остановит видео сразу, включение подействует со следующей записи" }
                     }
 
                     Item { Layout.fillHeight: true }
 
                     Text {
                         Layout.fillWidth: true
-                        Layout.bottomMargin: 8
-                        Layout.topMargin: 6
+                        Layout.bottomMargin: 4
+                        Layout.topMargin: 4
                         text: backend.statusText
                         wrapMode: Text.Wrap          // статус целиком, в две-три строки, а не обрезанный многоточием
                         maximumLineCount: 3
@@ -605,6 +747,7 @@ ApplicationWindow {
                             ChipToggle { exclusive: true; text: "Разговор"; iconName: "people"; checked: window.panel === "feed"; onClicked: window.panel = "feed"; tip: "Реплики созвона" }
                             ChipToggle { exclusive: true; text: "Итоги"; iconName: "sparkle"; checked: window.panel === "summary"; onClicked: window.panel = "summary"; tip: "Кратко, решения, задачи и открытые вопросы: считает модель на этом компьютере" }
                             ChipToggle { exclusive: true; text: "Поиск"; iconName: "search"; checked: window.panel === "search"; onClicked: window.panel = "search"; tip: "Поиск по прошлым созвонам, запрос можно надиктовать" }
+                            ChipToggle { exclusive: true; text: "Календарь"; iconName: "calendar"; checked: window.panel === "calendar"; onClicked: window.panel = "calendar"; tip: "Встречи рядом с разговором: хранятся на этом компьютере" }
                         }
                         Text {
                             Layout.fillWidth: true
@@ -678,6 +821,30 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                 }
+                CalendarPanel {
+                    visible: window.panel === "calendar"
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                }
+                RowLayout {   // волна 3 (Q4): смысловой фильтр ленты — решения, сроки, суммы
+                    visible: window.panel === "feed"
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 22
+                    Layout.rightMargin: 12
+                    Layout.topMargin: 8
+                    Layout.bottomMargin: 8
+                    spacing: 8
+                    Text {
+                        text: "Только:"
+                        font.pixelSize: Theme.fontMeta
+                        color: Theme.textTertiary
+                    }
+                    ChipToggle { exclusive: true; text: "Всё"; checked: backend.feedFilter === ""; onClicked: backend.setFeedFilter("") }
+                    ChipToggle { exclusive: true; text: "Решения"; checked: backend.feedFilter === "decision"; onClicked: backend.setFeedFilter("decision") }
+                    ChipToggle { exclusive: true; text: "Сроки"; checked: backend.feedFilter === "deadline"; onClicked: backend.setFeedFilter("deadline") }
+                    ChipToggle { exclusive: true; text: "Суммы"; checked: backend.feedFilter === "money"; onClicked: backend.setFeedFilter("money") }
+                    Item { Layout.fillWidth: true }
+                }
                 TranscriptView {
                     objectName: "feed"
                     visible: window.panel === "feed"
@@ -715,14 +882,72 @@ ApplicationWindow {
         title: "Сохранить транскрипт"
         fileMode: FileDialog.SaveFile
         defaultSuffix: "md"
-        nameFilters: ["Markdown (*.md)", "Текст (*.txt)"]
-        onAccepted: backend.saveAs(selectedFile)
+        nameFilters: ["Markdown (*.md)", "Markdown для Obsidian и Notion (*.md)", "Текст (*.txt)", "Word (*.docx)", "PDF (*.pdf)", "Пакет созвона (*.zip)", "Субтитры SRT (*.srt)", "Субтитры WebVTT (*.vtt)"]
+        // расширение приводит программа к выбранному формату: «Word» без точки в имени — файл будет .docx
+        onAccepted: backend.saveAs(selectedFile, selectedNameFilter)
     }
 
     PermissionSheet { id: permissionSheet }
     RenameSheet { id: renameSheet }
     MarkSheet { id: markSheet }
+    EventSheet { id: eventSheet }
+    // из разговора предложили встречу (дата, время, фраза) — открываем окно с уже подставленными полями
+    Connections {
+        target: backend
+        function onMeetingProposal(dateText, timeText, title) { eventSheet.askProposal(dateText, timeText, title) }
+    }
     SpeechSheet { id: speechSheet }
+    // M1 шаг 7 (FR-9): рекордер экрана ждёт ответа — окно на экране, значит, диалог можно показать
+    Popup {
+        id: diskLowDialog
+        objectName: "diskLowDialog"
+        modal: true
+        anchors.centerIn: Overlay.overlay
+        width: 430
+        padding: 20
+        background: Rectangle { radius: 18; color: Theme.coreRaised; border.color: Theme.shellLine }
+        contentItem: ColumnLayout {
+            spacing: 12
+            Text {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: "На диске почти не осталось места"
+                font.pixelSize: 16
+                font.weight: Font.DemiBold
+                color: Theme.text
+            }
+            Text {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: "Свободно около " + backend.diskLowFreeMb + " МБ. Освободите место и продолжите запись видео — или остановите видео: звук и транскрипт будут записываться дальше."
+                font.pixelSize: 13
+                color: Theme.textSecondary
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+                Item { Layout.fillWidth: true }
+                PillButton {
+                    text: "Остановить видео"
+                    variant: "danger"
+                    implicitHeight: 38
+                    onClicked: { backend.answerDiskLow(false); diskLowDialog.close() }
+                }
+                PillButton {
+                    text: "Продолжить"
+                    variant: "primary"
+                    implicitHeight: 38
+                    onClicked: { backend.answerDiskLow(true); diskLowDialog.close() }
+                }
+            }
+        }
+        onClosed: backend.answerDiskLow(false)  // закрыли не кнопкой — безопаснее остановить видео
+    }
+    ScreenPicker {
+        id: screenPicker
+        onChosen: (index, remember) => { backend.chooseScreen(index, remember); backend.toggleRecording(titleField.text) }
+        onAudioOnly: { backend.cancelScreenPicker(); backend.toggleRecording(titleField.text) }
+    }
 
     Onboarding { id: tour }
     FeatureGuide { id: featureGuide }
@@ -763,6 +988,7 @@ ApplicationWindow {
         function onSettingsRequested() { window.showWindow(); settingsWindow.open() }
         function onFeaturesRequested(mode) { window.showWindow(); featureGuide.show(mode) }
         function onTourRequested() { window.showWindow(); tour.begin() }
+        function onDiskLowAsked(mb) { diskLowDialog.open() }  // M1 шаг 7 (FR-9): рекордер ждёт ответа
     }
 
     // на Mac эти сочетания — в строке меню (⌘, настройки, ⌘⇧M отметка, ⌘W спрятать окно): то же сочетание здесь

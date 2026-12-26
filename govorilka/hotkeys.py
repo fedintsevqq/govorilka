@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import math
 import sys
 import threading
 from collections.abc import Callable
@@ -55,6 +56,8 @@ class Chord:
     key: str | None = None
 
     def __post_init__(self) -> None:
+        if not isinstance(self.mods, (set, frozenset)):
+            raise ValueError("Модификаторы комбинации должны быть набором клавиш-модификаторов")
         if not self.mods:
             # без модификатора буква сработала бы при обычном наборе текста
             raise ValueError("В комбинации нужна хотя бы одна клавиша-модификатор")
@@ -66,11 +69,13 @@ class Chord:
 
 def parse_chord(text: str) -> Chord:
     """'ctrl+shift', 'Option + Command', 'ctrl+alt+r' -> Chord. ValueError, если не получилось."""
+    if not isinstance(text, str):
+        raise ValueError("Комбинация клавиш должна быть текстом")
     mods: set[str] = set()
     key: str | None = None
     for raw in text.lower().replace(" ", "").split("+"):
-        if not raw:
-            continue
+        if not raw:  # «ctrl+», «ctrl++r», «+ctrl»: пустая часть — битая комбинация, а не пропуск
+            raise ValueError(f"Не понял «{text}» как комбинацию клавиш")
         name = ALIASES.get(raw, raw)
         if name in MODIFIERS:
             mods.add(name)
@@ -82,10 +87,14 @@ def parse_chord(text: str) -> Chord:
 
 
 def chord_to_string(chord: Chord) -> str:
+    if not isinstance(chord, Chord):
+        return ""
     return "+".join([*(m for m in MODIFIERS if m in chord.mods), *([chord.key] if chord.key else [])])
 
 
 def format_chord(chord: Chord, mac: bool = IS_MAC) -> str:
+    if not isinstance(chord, Chord):
+        return ""
     names = (
         {"ctrl": "Control", "alt": "Option", "shift": "Shift", "cmd": "Command"}
         if mac
@@ -97,12 +106,23 @@ def format_chord(chord: Chord, mac: bool = IS_MAC) -> str:
     return " + ".join(parts)
 
 
+def _key_names(value: object) -> frozenset[str]:
+    """Поле снимка мусором: только строки из набора, прочее — пусто, а не TypeError на проверке в наборах."""
+    if not isinstance(value, (set, frozenset)):
+        return frozenset()
+    return frozenset(name for name in value if isinstance(name, str))
+
+
 @dataclass(frozen=True)
 class KeySnapshot:
     """Что зажато прямо сейчас: модификаторы и все остальные клавиши (неизвестные как 'vk123')."""
 
     mods: frozenset[str] = frozenset()
     keys: frozenset[str] = frozenset()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "mods", _key_names(self.mods))
+        object.__setattr__(self, "keys", _key_names(self.keys))
 
 
 class Keyboard(Protocol):
@@ -123,8 +143,16 @@ class HotkeyDetector:
 
     def update(self, snap: KeySnapshot, now: float) -> bool:
         """True ровно в тот момент, когда комбинация сработала."""
+        if not isinstance(snap, KeySnapshot) or not isinstance(self.chord, Chord):
+            return False  # снимок/комбинация мусором: просто не сработала, а не AttributeError в finally
         try:
-            return self._update(snap, now)
+            moment = float(now)
+        except (TypeError, ValueError, OverflowError):
+            return False  # момент мусором: не стреляем вслепую
+        if not math.isfinite(moment):
+            return False
+        try:
+            return self._update(snap, moment)
         finally:
             self._prev_keys = snap.keys
 
@@ -157,6 +185,8 @@ class HotkeyDetector:
 
 def chord_held(chord: Chord, snap: KeySnapshot) -> bool:
     """Комбинация всё ещё зажата целиком (лишние модификаторы не мешают)."""
+    if not isinstance(chord, Chord) or not isinstance(snap, KeySnapshot):
+        return False
     return chord.mods <= snap.mods and (chord.key is None or chord.key in snap.keys)
 
 
@@ -169,6 +199,8 @@ class ChordRecorder:
         self._active = False
 
     def feed(self, snap: KeySnapshot) -> Chord | None:
+        if not isinstance(snap, KeySnapshot):
+            return None  # снимка нет: комбинация не собрана, а не AttributeError на mods
         if snap.mods or snap.keys:
             self._active = True
             self._mods |= snap.mods
@@ -231,6 +263,51 @@ _CORE_GRAPHICS = "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
 INPUT_MONITORING_URL = "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent"
 
 
+_activity: int | None = None  # токен «не засыпать» на Mac: живёт всю жизнь программы, без него система снова усыпит таймеры
+
+
+def keep_awake() -> None:
+    """macOS: пока окно не на виду (другое приложение на весь экран), система замедляет таймеры программы (App Nap) —
+    опрос клавиш пропускает короткое зажатие, и диктовка не стартует. Просим систему считать эту работу
+    пользовательской: таймеры идут как обычно, а спать компьютеру по-прежнему можно.
+
+    Вызов идёт в отдельном потоке с запасом по времени: обращение к системе — только удобство, запуск
+    программы не должен ждать его дольше нескольких секунд."""
+    if not IS_MAC or _activity is not None:
+        return
+    worker = threading.Thread(target=_begin_activity, name="app-nap", daemon=True)
+    worker.start()
+    worker.join(5.0)  # система не отвечает — работаем без «activity», как до этого исправления
+
+
+def _begin_activity() -> None:
+    global _activity
+    if _activity is not None:
+        return
+    try:
+        from govorilka import objc_bridge
+
+        objc = objc_bridge.runtime()
+        process_info = objc_bridge.send(objc, objc.objc_getClass(b"NSProcessInfo"), "processInfo")
+        reason = objc_bridge.send(
+            objc, objc.objc_getClass(b"NSString"), "stringWithUTF8String:",
+            ctypes.c_void_p, (ctypes.c_char_p,), (b"Govorilka hotkeys",),
+        )
+        # NSActivityUserInitiatedAllowingIdleSystemSleep: не спать и не засыпать по App Nap, но компьютеру спать можно
+        token = objc_bridge.send(
+            objc, process_info, "beginActivityWithOptions:reason:",
+            ctypes.c_void_p, (ctypes.c_uint64, ctypes.c_void_p), (0x00EFFFFF, reason),
+        )
+        if not token:
+            return
+        retain = objc.objc_retain  # токен обязан жить у нас: без ссылки система сама снимет activity
+        retain.restype = ctypes.c_void_p
+        retain.argtypes = (ctypes.c_void_p,)
+        _activity = int(retain(token))
+    except Exception:  # noqa: BLE001 — это только удобство: сбой не должен помешать запуску горячей клавиши
+        log.warning("Не получилось отключить усыпление таймеров — диктовка может не срабатывать в фоне", exc_info=True)
+
+
 def input_monitoring_status() -> bool | None:
     """macOS: разрешила ли система читать клавиатуру («Мониторинг ввода»). None — не Mac или проверить нельзя.
 
@@ -261,6 +338,8 @@ def request_input_monitoring() -> None:
 
 def format_snapshot(snap: KeySnapshot, mac: bool = IS_MAC) -> str:
     """Что сейчас нажато, словами: для живой подсказки в настройках."""
+    if not isinstance(snap, KeySnapshot):
+        return "ничего"  # снимка нет — как пустой (клавиатура недоступна), а не AttributeError
     if not snap.mods and not snap.keys:
         return "ничего"
     names = (
@@ -350,6 +429,8 @@ def windows_language_switch() -> frozenset[str] | None:
 
 def conflicts_with_language_switch(chord: Chord, switch: frozenset[str] | None) -> bool:
     """Комбинация из одних модификаторов совпадает с переключением языка: при записи сменится и раскладка."""
+    if not isinstance(chord, Chord):
+        return False
     return chord.key is None and switch is not None and chord.mods == switch
 
 
@@ -441,21 +522,22 @@ class HotkeyWatcher:
     ) -> None:
         import time
 
-        self._on_trigger = on_trigger
-        self._on_error = on_error
+        # обработчики/часы мусором: тихие заглушки и настоящие monotonic, а не TypeError из tick() до try
+        self._on_trigger = on_trigger if callable(on_trigger) else (lambda: None)
+        self._on_error = on_error if callable(on_error) else (lambda _text: None)
         # После срабатывания ждём, когда отпустят все клавиши: так работает жест кругового меню
         # «зажал → навёл мышь на сектор → отпустил».
-        self._on_release = on_release
+        self._on_release = on_release if callable(on_release) else (lambda: None)
         self._awaiting_release = False
         self._keyboard = keyboard
-        self._clock = clock or time.monotonic
+        self._clock = clock if callable(clock) else time.monotonic
         self._detector: HotkeyDetector | None = None
         # Диктовка: своя комбинация. Начало — после короткого удержания, конец — как только её отпустили
         # (а не когда отпущено всё). Если, держа её, начали печатать, это не диктовка: отменяем.
         self._dictation: HotkeyDetector | None = None
         self._dictating = False
-        self._on_dictate_start = on_dictate_start
-        self._on_dictate_stop = on_dictate_stop
+        self._on_dictate_start = on_dictate_start if callable(on_dictate_start) else (lambda: None)
+        self._on_dictate_stop = on_dictate_stop if callable(on_dictate_stop) else (lambda _cancelled: None)
         self._paused = threading.Event()  # пока в настройках записывают новую комбинацию, старая не должна срабатывать
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -469,6 +551,7 @@ class HotkeyWatcher:
         self._retry_at = 0.0
 
     def start(self) -> None:
+        keep_awake()  # Mac: без этого опрос клавиш засыпает вместе с программой, когда окно не на виду
         if not self.needs_ticks:
             self._thread.start()
 
@@ -542,13 +625,13 @@ class HotkeyWatcher:
             fired = detector.update(snap, now) if detector is not None else False
             if dictation is not None:
                 self._watch_dictation(dictation, snap, now)
-        except Exception as exc:  # noqa: BLE001 — опрос не должен умирать молча, но и не должен падать
+        except Exception:  # noqa: BLE001 — опрос не должен умирать молча, но и не должен падать
             self._failures += 1
             if self._failures == 1 or self._failures % 30 == 0:  # раз в минуту, а не каждые две секунды
                 log.exception("Не получается читать состояние клавиш (подряд сбоев: %d)", self._failures)
             if not self._reported:
                 self._reported = True
-                self._on_error(f"Горячая клавиша не работает: {exc}")
+                self._on_error("Горячая клавиша не работает: не получается читать клавиши, подробности в журнале govorilka.log")
             self._retry_at = self._clock() + 2.0
             return
         if fired:

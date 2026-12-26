@@ -37,6 +37,8 @@ class Mark:
 
 def word_spans(text: str) -> list[tuple[int, int, str]]:
     """Слова текста с их позициями: (начало, конец, слово)."""
+    if not isinstance(text, str):
+        return []  # не текст — слов нет, а не TypeError из finditer
     return [(m.start(), m.end(), m.group()) for m in _WORD.finditer(text)]
 
 
@@ -51,16 +53,24 @@ def align_tokens(raw: str, tokens: list[str] | tuple[str, ...] | None,
     Токены CTC выравниваются по тексту жадно: ищем каждый токен после позиции предыдущего.
     Не выровнялось — слова просто без оценки, хуже не станет.
     """
-    if not tokens or not logprobs or len(tokens) != len(logprobs):
-        return {}
+    if not isinstance(tokens, (list, tuple)) or not isinstance(logprobs, (list, tuple)) or len(tokens) != len(logprobs):
+        return {}  # токены/оценки не списком или разной длины — оценок нет, а не TypeError на len
     spans = word_spans(raw)
     if not spans:
         return {}
     cursor = 0
     per_word: dict[int, list[float]] = {i: [] for i in range(len(spans))}
-    lowered = raw.lower()
+    lowered = raw.lower().replace("ё", "е") if isinstance(raw, str) else ""  # токены CTC могут писать «е» вместо «ё» — позиции те же
     for token, logprob in zip(tokens, logprobs, strict=True):  # длины уже сверены выше
-        piece = token.strip("▁_ ").strip(".,!?;:()…«»\"' ").lower()
+        if not isinstance(token, str):
+            continue  # токен мусором — пару пропускаем, а не AttributeError на strip
+        try:
+            value = float(logprob)
+        except (TypeError, ValueError, OverflowError):
+            continue  # оценка мусором — слова этой пары просто без оценки
+        if not math.isfinite(value):
+            continue  # NaN/inf — сбой модели, а не оценка: слово останется без оценки, а не «уверенность 1.0»
+        piece = token.strip("▁_ ").strip(".,!?;:()…«»\"' ").lower().replace("ё", "е")
         if not piece:
             continue
         at = lowered.find(piece, cursor)
@@ -70,17 +80,20 @@ def align_tokens(raw: str, tokens: list[str] | tuple[str, ...] | None,
         cursor = end
         for i, (start, stop, _word) in enumerate(spans):
             if start < end and stop > at:  # токен пересекается со словом
-                per_word[i].append(float(logprob))
+                per_word[i].append(value)
     scores: dict[int, float] = {}
     for i, probs in per_word.items():
         if probs:
-            scores[i] = min(1.0, math.exp(sum(probs) / len(probs)))  # logprob → вероятность (и не выше 1)
+            # logprob → вероятность; среднее выше нуля (мусор/переполнение) клампим в 1.0, а не падаем в exp
+            scores[i] = math.exp(min(sum(probs) / len(probs), 0.0))
     return scores
 
 
 def assess(raw: str, clean: str, tokens: list[str] | tuple[str, ...] | None = None,
            logprobs: list[float] | tuple[float, ...] | None = None) -> tuple[Mark, ...]:
     """Сомнительные слова очищенного текста по обоим сигналам."""
+    raw = raw if isinstance(raw, str) else ""  # пустой вход — пустой разбор, а не TypeError
+    clean = clean if isinstance(clean, str) else ""
     raw_words = [_norm(w) for _s, _e, w in word_spans(raw)]
     spans = word_spans(clean)
     scores = align_tokens(raw, tokens, logprobs)

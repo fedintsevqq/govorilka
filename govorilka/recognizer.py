@@ -40,8 +40,14 @@ class Recognizer:
             self._model = onnx_asr.load_model(
                 ref.load_name, ref.local_dir, quantization=ref.quantization, providers=models.CPU
             )
+        except asr_models.ModelError as exc:  # уже по-русски и с именем недостающего файла
+            raise RecognizerError(str(exc)) from exc
         except Exception as exc:  # onnx-asr бросает свои исключения и ошибки сети
-            raise RecognizerError(f"Не загрузил модель {asr_models.display_name(model_name)}: {exc}") from exc
+            log.exception("Модель %s не загрузилась", model_name)
+            raise RecognizerError(
+                f"Не загрузил модель {asr_models.display_name(model_name)}: "
+                "не получилось прочитать её файлы. Проверьте интернет и свободное место на диске"
+            ) from exc
         # Сессии onnxruntime можно вызывать из нескольких потоков сразу (проверено: результат тот же),
         # поэтому микрофон и собеседники распознаются параллельно. Счётчик нужен только черновикам.
         self._busy = 0
@@ -55,6 +61,10 @@ class Recognizer:
 
     def transcribe_detailed(self, audio: np.ndarray, skip_if_busy: bool = False) -> Recognition | None:
         """Фраза с уверенностью модели по токенам (когда модель её отдаёт)."""
+        try:
+            audio = np.asarray(audio, dtype=np.float32).reshape(-1)
+        except (TypeError, ValueError):
+            return Recognition("")  # мусор вместо звука — как слишком короткий: пусто, а не AttributeError на size
         if audio.size < SAMPLE_RATE // 10:
             return Recognition("")
         with self._busy_lock:
@@ -71,8 +81,14 @@ class Recognizer:
                 result = detailed.recognize(audio.astype(np.float32, copy=False), sample_rate=SAMPLE_RATE)
                 text = getattr(result, "text", result)  # некоторые модели отдают просто строку
                 text = "" if text is None else str(text).strip()  # text=None — тишина, а не слово «None»
-                tokens = tuple(result.tokens) if getattr(result, "tokens", None) else None
-                logprobs = tuple(float(p) for p in result.logprobs) if getattr(result, "logprobs", None) else None
+                try:  # токены/вероятности мусором: просто текст, а не ValueError/TypeError наружу
+                    tokens = tuple(result.tokens) if getattr(result, "tokens", None) else None
+                except (TypeError, ValueError):
+                    tokens = None
+                try:
+                    logprobs = tuple(float(p) for p in result.logprobs) if getattr(result, "logprobs", None) else None
+                except (TypeError, ValueError):
+                    logprobs = None
                 if tokens is not None and logprobs is not None and len(tokens) != len(logprobs):
                     tokens = logprobs = None
                 return Recognition(text, tokens, logprobs)

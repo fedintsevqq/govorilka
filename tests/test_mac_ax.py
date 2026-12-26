@@ -10,13 +10,14 @@ from govorilka import mac_ax
 
 
 class Element:
-    def __init__(self, role="AXGroup", title="", description="", placeholder="", width=0.0, children=()):
+    def __init__(self, role="AXGroup", title="", description="", placeholder="", width=0.0, children=(), value=""):
         self.attrs = {
             "AXRole": role,
             "AXTitle": title,
             "AXDescription": description,
             "AXPlaceholderValue": placeholder,
             "AXSize": width,
+            "AXValue": value,
         }
         self.children = list(children)
 
@@ -25,6 +26,7 @@ class App:
     def __init__(self, pid, window):
         self.pid = pid
         self.window = window
+        self.windows: list = []
 
 
 class Array(list):
@@ -34,11 +36,12 @@ class Array(list):
 class FakeApi:
     """Тот же набор вызовов, что у mac_ax._Api, но без библиотек macOS."""
 
-    def __init__(self, window=None, trusted=True):
+    def __init__(self, window=None, trusted=True, windows=()):
         self.string_type, self.array_type = "string", "array"
         self.true = "CFBooleanTrue"
         self.trusted_flag = trusted
         self.window = window
+        self.windows = list(windows)
         self.released = []
         self.sets = []
         self.timeouts = []
@@ -50,7 +53,9 @@ class FakeApi:
         return self.trusted_flag
 
     def create_app(self, pid):
-        return App(pid, self.window)
+        app = App(pid, self.window)
+        app.windows = self.windows
+        return app
 
     def release(self, value):
         self.released.append(value)
@@ -60,7 +65,11 @@ class FakeApi:
 
     def attr(self, element, name):
         if isinstance(element, App):
-            return element.window if name == "AXFocusedWindow" else None
+            if name == "AXFocusedWindow":
+                return element.window
+            if name == "AXWindows":
+                return Array(element.windows) if element.windows else None
+            return None
         if name == "AXChildren":
             raw = element.attrs.get("AXChildren")
             if raw is not None:
@@ -108,8 +117,8 @@ class FakeApi:
 def mac(monkeypatch):
     """Подставляет фейковое API и «приложение впереди» с заданным окном."""
 
-    def install(window=None, trusted=True, pid=4242):
-        api = FakeApi(window, trusted)
+    def install(window=None, trusted=True, pid=4242, windows=()):
+        api = FakeApi(window, trusted, windows)
         monkeypatch.setattr(mac_ax, "_get_api", lambda: api)
         monkeypatch.setattr(mac_ax, "_frontmost_pid", lambda: pid)
         return api
@@ -437,3 +446,104 @@ def test_accessibility_libraries_are_loaded_once(monkeypatch):
     first = mac_ax._get_api()
     assert mac_ax._get_api() is first and created == [True]
     monkeypatch.setattr(mac_ax, "_api", None)  # не оставляем подмену другим тестам
+
+
+# ---------- участники созвона: надписи в окнах приложения ----------
+
+
+def participants_window():
+    """Окно созвона: заголовок встречи, кнопки и список участников текстом."""
+    return Element("AXWindow", title="Еженедельная встреча — Zoom", children=[
+        Element("AXGroup", children=[
+            Element("AXStaticText", value="Участники"),
+            Element("AXStaticText", value="Аня Орлова"),
+            Element("AXStaticText", value="Борис Ким"),
+            Element("AXButton", title="Пригласить"),
+        ]),
+    ])
+
+
+def test_window_lines_reads_only_the_text_of_the_windows(mac):
+    window = participants_window()
+    api = mac(None, windows=[window])
+    # заголовок окна и кнопки не берём: в них название встречи и надписи интерфейса, а не имена
+    assert mac_ax.window_lines(4242) == ["Участники", "Аня Орлова", "Борис Ким"]
+    assert api.timeouts  # зависшее приложение не держит чтение дольше половины секунды
+
+
+def test_window_lines_is_empty_without_windows(mac):
+    mac(None)
+    assert mac_ax.window_lines(4242) == []
+
+
+def test_window_lines_requires_accessibility_permission(mac):
+    mac(None, trusted=False)
+    with pytest.raises(mac_ax.NotTrustedError):
+        mac_ax.window_lines(4242)
+
+
+def test_window_lines_releases_what_it_borrowed(mac):
+    window = participants_window()
+    api = mac(None, windows=[window])
+    mac_ax.window_lines(4242)
+    # освобождаем массивы (окон и детей) и само приложение; сами элементы внутри массивов чужие — их не трогаем
+    assert any(isinstance(value, Array) for value in api.released)
+    assert any(isinstance(value, App) for value in api.released)
+
+
+def test_running_apps_reads_process_ids_and_names(monkeypatch):
+    from govorilka import objc_bridge
+
+    apps = Array(["zoom-app", "safari-app"])
+    pids = {"zoom-app": 11, "safari-app": 22}
+    names = {"zoom-app": "zoom.us", "safari-app": "Safari"}
+
+    def fake_send(_objc, receiver, selector, restype=None, argtypes=(), args=()):
+        if selector == "sharedWorkspace":
+            return "workspace"
+        if selector == "runningApplications":
+            return apps
+        if selector == "processIdentifier":
+            return pids[receiver]
+        if selector == "localizedName":
+            return names[receiver]
+        raise AssertionError(f"неожиданный вызов: {selector}")
+
+    class FakeRuntime:
+        def objc_getClass(self, name):
+            return name.decode()
+
+    monkeypatch.setattr(mac_ax.ctypes.cdll, "LoadLibrary", lambda _path: None)
+    monkeypatch.setattr(mac_ax, "_get_api", lambda: FakeApi())
+    monkeypatch.setattr(objc_bridge, "runtime", FakeRuntime)
+    monkeypatch.setattr(objc_bridge, "send", fake_send)
+    assert mac_ax.running_apps() == [(11, "zoom.us"), (22, "Safari")]
+
+
+def test_pick_input_survives_garbage_nodes():
+    # узлы мусором: битый пропускается, широкого поля без подписи хватает и так
+    assert mac_ax.pick_input(None) is None
+    assert mac_ax.pick_input([]) is None
+    assert mac_ax.pick_input([("el", "AXTextArea")]) is None
+    assert mac_ax.pick_input([("el", "AXTextArea", "широкая", "подпись")]) is None
+    assert mac_ax.pick_input([("el", "AXTextArea", 1000.0, None)]) == "el"
+
+
+def test_failure_for_survives_garbage_error_text():
+    # строка ошибки помощника мусором: обычная AudioError с именем устройства,
+    # а не AttributeError на startswith
+    from govorilka.audio_base import AudioError
+    from govorilka.audio_mac import failure_for
+
+    for bad in (None, 123, ["x"]):
+        err = failure_for("Микрофон", bad)
+        assert isinstance(err, AudioError)
+        assert "Микрофон" in str(err)
+
+
+def test_objc_send_survives_garbage_without_runtime():
+    from govorilka import objc_bridge
+
+    # селектор мусором и рантайма нет (не Mac): просто None, а не AttributeError на ctypes-обёртке
+    assert objc_bridge.send(None, 1, 123) is None
+    assert objc_bridge.send(None, None, "sel:") is None

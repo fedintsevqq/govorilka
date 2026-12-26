@@ -44,3 +44,9 @@ def test_excluded_from_capture_wins(monkeypatch):
 
 def test_last_error_is_int_without_windows():
     assert isinstance(capture_guard._last_error(), int)
+
+
+def test_affinity_without_windows_window_is_zero():
+    # вне Windows windll нет: значение «не исключено» (0), а не AttributeError из ctypes
+    assert capture_guard.affinity(None) == 0
+    assert capture_guard.affinity(123) == 0

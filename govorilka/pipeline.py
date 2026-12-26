@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import queue
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -56,19 +56,28 @@ class PhraseProcessor:
         diarizer: Diarizer | None = None,
         on_problem: Callable[[str], None] = lambda _: None,
         on_relabel: Callable[[str, dict[float, str]], None] = lambda _source, _labels: None,
+        glossary_terms: Iterable[str] = (),  # этап 3: термины проекта для фонетической правки (tidy)
     ) -> None:
         self.source = source
-        self._on_relabel = on_relabel  # источник, {начало прошлой фразы: новая подпись}
+        # колбэки мусором: тихие заглушки, а не TypeError из _report_failure в поток записи
+        self._on_relabel = on_relabel if callable(on_relabel) else (lambda _s, _l: None)  # источник, {начало прошлой фразы: новая подпись}
         self.speaker = speaker
         self._recognizer = recognizer
-        self._on_text = on_text
+        self._on_text = on_text if callable(on_text) else (lambda _e: None)
         self._diarizer = diarizer
-        self._on_problem = on_problem
+        self._on_problem = on_problem if callable(on_problem) else (lambda _m: None)
         self._failures = 0  # подряд не распознанных фраз
         self._diarizer_broken = False
+        self._glossary_terms = tuple(t for t in glossary_terms if isinstance(t, str)) \
+            if isinstance(glossary_terms, (list, tuple)) else ()
 
     def handle(self, event: SegmentEvent) -> None:
-        end = event.start + len(event.audio) / SAMPLE_RATE
+        if not isinstance(event, SegmentEvent):
+            return  # событие не от сегментера: одна битая фраза не должна ронять запись
+        try:
+            end = event.start + len(event.audio) / SAMPLE_RATE
+        except TypeError:
+            return  # у фразы битый звук/время: такую сегментер не присылает
         if event.kind == "discard":
             self._emit("discard", self.speaker, "", event.start, end)
             return
@@ -88,7 +97,7 @@ class PhraseProcessor:
         if event.kind == "final" and not result.text:
             self._emit("discard", self.speaker, "", event.start, end)
             return
-        text = textclean.tidy(result.text)  # и черновики показываются читаемыми: без запинок и с терминами
+        text = textclean.tidy(result.text, (), self._glossary_terms)  # и черновики показываются читаемыми: без запинок и с терминами
         if event.kind == "final" and not text:  # из «ну, э-э» ничего не осталось — пустая реплика не нужна
             self._emit("discard", self.speaker, "", event.start, end)
             return
@@ -158,12 +167,13 @@ class SourcePipeline:
         self._prepare = prepare  # например, эхоподавление микрофона до нарезки на фразы
         self.queue: queue.Queue[AudioChunk] = queue.Queue(maxsize=QUEUE_LIMIT)
         self._t0 = session_t0
-        self._on_level = on_level
+        self._on_level = on_level if callable(on_level) else (lambda *_: None)
         self._segmenter = Segmenter(detector=detector)
         self._stop = threading.Event()
         self._paused = threading.Event()
         self._flushed_for_pause = False  # недосказанную фразу закрываем один раз в начале паузы
-        self._thread = threading.Thread(target=self._run, name=f"pipeline-{processor.source}", daemon=True)
+        source = getattr(processor, "source", "?")  # процессор мусором: имя потока нейтрально, а не AttributeError
+        self._thread = threading.Thread(target=self._run, name=f"pipeline-{source}", daemon=True)
 
     def start(self) -> None:
         self._thread.start()
@@ -211,6 +221,8 @@ class SourcePipeline:
             log.exception("Ошибка при закрытии фразы перед паузой (%s)", self.processor.source)
 
     def _process(self, chunk: AudioChunk) -> None:
+        if not isinstance(chunk, AudioChunk):
+            return  # кусок не от захвата: тихо пропускаем, а не AttributeError в потоке источника
         if self._prepare is not None:
             try:
                 chunk = self._prepare(chunk)

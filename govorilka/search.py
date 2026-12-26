@@ -14,6 +14,7 @@ from pathlib import Path
 
 # Строки транскрипта в Markdown (см. transcript.format_line)
 # имя говорящего может содержать двоеточие («Марина: менеджер») — поэтому группы не жадные до конца строки
+_TRANSLATION_PREFIXES = ("> EN:", ">EN:", "> RU:", ">RU:")  # LT-1/LT-2: строки перевода под репликой
 _UTTERANCE = re.compile(r"^\*\*\[(\d{1,2}:\d{2}(?::\d{2})?)\]\s+(.+?):\*\*\s*(.*)$")
 _MARK = re.compile(r"^\*\*\[(\d{1,2}:\d{2}(?::\d{2})?)\]\s+★\s*(.*?)\*\*$")
 _NOTE = re.compile(r"^_\[(\d{1,2}:\d{2}(?::\d{2})?)\]\s+(.*?)_$")
@@ -35,6 +36,21 @@ ENDINGS = (
 
 MAX_RESULTS = 50  # больше на экране не показываем: ищем точное, а не весь архив
 
+# Смысловые сорта реплик (волна 3, Q4): по ним фильтруются поиск и лента.
+TAGS = ("decision", "deadline", "money")  # решения / сроки / суммы — в этом порядке идут теги строки
+
+_MONTHS = r"(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)"
+_WEEKDAYS = r"(?:понедельник|вторник|сред[ауе]|четверг|пятниц|суббот|воскресень)\w*"
+_NUM = r"\d{1,3}(?:[\s\u00a0]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?"
+_MAGNITUDE = r"(?:тыс\.?|млн\.?|миллион\w*|миллиард\w*)"
+_CURRENCY = r"(?:₽|руб\w*|доллар\w*|евро|[$€])"
+_MONEY = re.compile(rf"(?:{_NUM}\s*{_MAGNITUDE}(?:\s*{_CURRENCY})?|{_NUM}\s*{_CURRENCY})", re.IGNORECASE)
+_DATE_TEXT = re.compile(rf"\d{{1,2}}[.\-/]\d{{1,2}}(?:[.\-/]\d{{2,4}})?|\d{{1,2}}\s+{_MONTHS}", re.IGNORECASE)
+_WEEKDAY = re.compile(rf"\b{_WEEKDAYS}", re.IGNORECASE)
+_NUMBER = re.compile(_NUM)
+_NAME = re.compile(r"[А-ЯЁA-Z][а-яёa-z]{1,}")
+_DECISION_STEMS = ("реш", "договор", "согласов", "утверд", "одобр", "постанов", "голосован")
+
 
 @dataclass(frozen=True)
 class Match:
@@ -47,19 +63,85 @@ class Match:
     speaker: str
     text: str  # строка без Markdown-разметки
     line: int  # номер строки в файле (с единицы)
+    translation: str = ""  # перевод реплики (строка > EN:/> RU: в файле), пусто — перевода нет
+    tags: tuple[str, ...] = ()  # смысловые сорта строки (волна 3, Q4): решение / срок / сумма
+
+
+def classify(text: object) -> tuple[str, ...]:
+    """Смысловые теги реплики (волна 3, Q4): решение, срок, сумма — по словам и сущностям текста.
+
+    Решения — «решили», «договорились», «согласовали»; сроки — дата, день недели, «дедлайн», «срок»;
+    суммы — число с валютой или порядком («1,5 млн рублей», «300 тыс.»). Мусор вместо текста — тегов нет.
+    """
+    if not isinstance(text, str):
+        return ()
+    low = norm(text)
+    found: set[str] = set()
+    if any(stem_word in low for stem_word in _DECISION_STEMS):
+        found.add("decision")
+    if _DATE_TEXT.search(text) or _WEEKDAY.search(text) or "дедлайн" in low or "срок" in low:
+        found.add("deadline")
+    if _MONEY.search(text):
+        found.add("money")
+    return tuple(tag for tag in TAGS if tag in found)
+
+
+def entities(text: object) -> tuple[dict[str, object], ...]:
+    """Сущности текста для подсветки в ленте (волна 3, Q4): суммы, даты, числа и имена.
+
+    Каждая сущность — {\"start\", \"end\", \"kind\"} с позициями в исходном тексте; перекрытия убираются
+    в пользу суммы и даты перед числом, а числа — перед именем. Имя в начале фразы («Аня сказала…»)
+    сущностью не считается: это начало предложения, а не упомянутый человек.
+    """
+    if not isinstance(text, str):
+        return ()
+    candidates: list[tuple[int, int, str, int]] = []  # начало, конец, вид, приоритет (меньше — важнее)
+    for match in _MONEY.finditer(text):
+        candidates.append((match.start(), match.end(), "money", 0))
+    for match in _DATE_TEXT.finditer(text):
+        candidates.append((match.start(), match.end(), "date", 0))
+    for match in _WEEKDAY.finditer(text):
+        candidates.append((match.start(), match.end(), "date", 0))
+    for match in _NUMBER.finditer(text):
+        end = match.end() + (1 if text[match.end():match.end() + 1] == "%" else 0)
+        candidates.append((match.start(), end, "number", 1))
+    for match in _NAME.finditer(text):
+        if _is_sentence_start(text, match.start()):
+            continue
+        candidates.append((match.start(), match.end(), "name", 2))
+    taken: list[tuple[int, int]] = []
+    found: list[tuple[int, int, str]] = []
+    for start, end, kind, _prio in sorted(candidates, key=lambda item: (item[0], item[3])):
+        if any(start < taken_end and end > taken_start for taken_start, taken_end in taken):
+            continue
+        taken.append((start, end))
+        found.append((start, end, kind))
+    return tuple({"start": start, "end": end, "kind": kind} for start, end, kind in sorted(found))
+
+
+def _is_sentence_start(text: str, start: int) -> bool:
+    """Позиция — начало фразы: до неё только пробелы или конец предыдущего предложения."""
+    index = start - 1
+    while index >= 0 and text[index].isspace():
+        index -= 1
+    return index < 0 or text[index] in ".!?\n"
 
 
 def norm(word: str) -> str:
-    return word.lower().replace("ё", "е")
+    return word.lower().replace("ё", "е") if isinstance(word, str) else ""
 
 
 def words(text: str) -> list[str]:
     """Слова текста в нормализованном виде: нижний регистр, «ё» как «е», без знаков препинания."""
+    if not isinstance(text, str):
+        return []  # не текст — слов нет, а не TypeError из findall
     return [norm(word) for word in _WORD.findall(text)]
 
 
 def stem(word: str) -> str:
     """Основа слова: обрезает типовое окончание, оставляя не меньше четырёх букв."""
+    if not isinstance(word, str):
+        return ""
     for ending in ENDINGS:
         if word.endswith(ending) and len(word) - len(ending) >= 4:
             return word[: -len(ending)]
@@ -121,6 +203,8 @@ def _phrase_matches(phrase: tuple[str, ...], found: list[str]) -> bool:
 def line_matches(query: str, line: str) -> bool:
     """Строка попадает под запрос: каждое слово и каждая фраза (в любой форме) есть в ней,
     ни одного слова-исключения. Пустой запрос (только исключения) ничего не находит."""
+    if not isinstance(query, str):
+        return False  # запрос мусором — просто «не совпало», а не TypeError из re
     wanted, phrases, excluded, excluded_phrases = _parse_query(query)
     if not wanted and not phrases:
         return False
@@ -148,8 +232,18 @@ def _search_file(path: Path, text: str, query: str, budget: int,
     title = (heading.group(1).strip() if heading else "") or "Созвон"
     when = date.group(1).strip() if date else ""
     found: list[Match] = []
-    for number, line in enumerate(text.splitlines(), start=1):
-        if not line_matches(query, line):
+    lines = text.splitlines()
+    for number, line in enumerate(lines, 1):
+        if line.lstrip().startswith(_TRANSLATION_PREFIXES):
+            continue  # строка перевода — часть реплики строкой выше, а не отдельная находка
+        translation = ""
+        if number < len(lines):
+            nxt = lines[number].lstrip()
+            for prefix in _TRANSLATION_PREFIXES:  # LT-2: перевод бывает английским (EN:) и русским (RU:)
+                if nxt.startswith(prefix):
+                    translation = nxt[len(prefix):].strip()
+                    break
+        if not line_matches(query, line + " " + translation):
             continue
         stamp = speaker = ""
         body = line
@@ -159,7 +253,8 @@ def _search_file(path: Path, text: str, query: str, budget: int,
             stamp, body = match.group(1), match.group(2)
         elif match := _NOTE.match(line):
             stamp, body = match.group(1), match.group(2)
-        item = Match(file=path, title=title, when=when, stamp=stamp, speaker=speaker, text=_plain(body), line=number)
+        item = Match(file=path, title=title, when=when, stamp=stamp, speaker=speaker,
+                     text=_plain(body), line=number, translation=translation, tags=classify(body))
         if keep is not None and not keep(item):
             continue  # фильтры до лимита: иначе чужие реплики съедали бы бюджет, и свои не находились
         found.append(item)
@@ -169,19 +264,38 @@ def _search_file(path: Path, text: str, query: str, budget: int,
 
 
 def search(folder: Path | str, query: str, limit: int = MAX_RESULTS, speaker: str = "", days: int = 0,
-           now: datetime | None = None) -> list[Match]:
+           now: datetime | None = None, kind: str = "") -> list[Match]:
     """Ищет по сохранённым расшифровкам в папке. Новые созвоны идут первыми.
 
     Фильтры: speaker — реплики только этого участника (без учёта регистра);
-    days — только созвоны за последние дни (1 — сегодня, 7 — неделя, 31 — месяц).
+    days — только созвоны за последние дни (1 — сегодня, 7 — неделя, 31 — месяц);
+    kind — только реплики одного смыслового сорта (decision/deadline/money, волна 3, Q4).
     """
+    if not isinstance(query, str):  # не запрос — ничего не найдено, а не TypeError
+        return []
     wanted, phrases, _excluded, _excluded_phrases = _parse_query(query)
     if not wanted and not phrases:
         return []
-    root = Path(folder) if folder else None
+    try:
+        root = Path(folder) if folder else None
+    except (TypeError, ValueError):
+        return []  # папку мусором в путь не собрать: ничего не найдено, поиск продолжается
     if root is None or not root.is_dir():
         return []
-    speaker = speaker.strip().lower()
+    speaker = speaker.strip().lower() if isinstance(speaker, str) else ""
+    kind = kind.strip().lower() if isinstance(kind, str) else ""
+    if kind not in TAGS:
+        kind = ""  # сорт мусором или пустой — без фильтра по смыслу, а не пустой результат
+    try:
+        days = int(days)
+    except (TypeError, ValueError):
+        days = 0  # фильтр по дням мусором — без фильтра, а не TypeError из timedelta
+    try:
+        limit = int(limit)
+    except (TypeError, ValueError):
+        limit = MAX_RESULTS  # лимит мусором — обычный максимум, а не TypeError на вычитании
+    if not isinstance(now, datetime):
+        now = None  # момент мусором — как не задан (сегодня), а не AttributeError на replace
     if days == 1:
         # «сегодня» — календарный день: вчерашний вечерний созвон в 1 утра уже не сегодня
         deadline = (now or datetime.now()).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -192,13 +306,15 @@ def search(folder: Path | str, query: str, limit: int = MAX_RESULTS, speaker: st
     def keep(match: Match) -> bool:
         if speaker and not _speaker_hit(speaker, match.speaker):
             return False
+        if kind and kind not in match.tags:
+            return False
         if deadline is not None:
             when = _parse_when(match.when)
             return when is not None and when >= deadline
         return True
 
     out: list[Match] = []
-    for path in sorted(root.glob("*.md"), reverse=True):  # имя начинается с даты: новые созвоны выше
+    for path in _candidate_files(root):  # новые созвоны выше
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
@@ -207,6 +323,92 @@ def search(folder: Path | str, query: str, limit: int = MAX_RESULTS, speaker: st
         if len(out) >= limit:
             break
     return out[:limit]
+
+
+def _candidate_files(root: Path) -> list[Path]:
+    """Файлы расшифровок в обеих раскладках (плоская и папки созвонов), новые по времени файла — выше."""
+    candidates = [path for path in (*root.glob("*.md"), *root.glob("*/*.md")) if path.is_file()]
+
+    def _newest(path: Path) -> tuple[float, str]:
+        try:
+            return path.stat().st_mtime, str(path)
+        except OSError:
+            return 0.0, str(path)
+
+    return sorted(candidates, key=_newest, reverse=True)
+
+
+# Служебные слова вопроса памяти («что мы решили про бюджет в марте?»): тему несут остальные.
+_STOPWORDS = frozenset({
+    "что", "мы", "в", "во", "про", "о", "об", "на", "и", "это", "как", "когда", "где", "кто",
+    "почему", "зачем", "какой", "какая", "какие", "до", "из", "у", "по", "для", "с", "к", "от",
+    "он", "она", "они", "я", "ты", "вы", "был", "была", "было", "были", "будет", "быть", "там", "тут",
+})
+
+
+def ranked(folder: Path | str, query: str, limit: int = 30) -> list[Match]:
+    """Реплики архива по релевантности вопросу: чем больше содержательных слов вопроса в строке, тем выше.
+
+    В отличие от search() не требует всех слов сразу: естественный вопрос («что мы решили про бюджет
+    в марте?») так не находится никогда. Служебные слова вопроса отбрасываются; при равенстве
+    совпадений выше более свежие созвоны. Мусор на входе — пустой список, а не исключение.
+    """
+    if not isinstance(query, str):
+        return []
+    wanted = [word for word in words(query) if word not in _STOPWORDS]
+    if not wanted:
+        return []
+    try:
+        limit = int(limit)
+    except (TypeError, ValueError):
+        limit = 30  # лимит мусором — обычный, а не TypeError на сравнении
+    if limit <= 0:
+        return []
+    try:
+        root = Path(folder) if folder else None
+    except (TypeError, ValueError):
+        return []
+    if root is None or not root.is_dir():
+        return []
+    scored: list[tuple[int, float, int, Match]] = []
+    for path in _candidate_files(root):
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+            mtime = path.stat().st_mtime
+        except OSError:
+            continue
+        heading = _HEADING.search(text)
+        date = _DATE.search(text)
+        title = (heading.group(1).strip() if heading else "") or "Созвон"
+        when = date.group(1).strip() if date else ""
+        lines = text.splitlines()
+        for number, line in enumerate(lines, 1):
+            if line.lstrip().startswith(_TRANSLATION_PREFIXES):
+                continue  # строка перевода учтена в реплике строкой выше
+            translation = ""
+            if number < len(lines):
+                nxt = lines[number].lstrip()
+                for prefix in _TRANSLATION_PREFIXES:
+                    if nxt.startswith(prefix):
+                        translation = nxt[len(prefix):].strip()
+                        break
+            found = words(line + " " + translation)
+            hits = sum(1 for word in wanted if any(_forms_match(word, one) for one in found))
+            if not hits:
+                continue
+            stamp = speaker = ""
+            body = line
+            if match := _UTTERANCE.match(line):
+                stamp, speaker, body = match.group(1), match.group(2).strip(), match.group(3)
+            elif match := _MARK.match(line):
+                stamp, body = match.group(1), match.group(2)
+            elif match := _NOTE.match(line):
+                stamp, body = match.group(1), match.group(2)
+            item = Match(file=path, title=title, when=when, stamp=stamp, speaker=speaker,
+                         text=_plain(body), line=number, translation=translation, tags=classify(body))
+            scored.append((-hits, -mtime, number, item))
+    scored.sort(key=lambda entry: entry[:3])
+    return [item for _hits, _mtime, _number, item in scored[:limit]]
 
 
 def _speaker_hit(wanted: str, speaker: str) -> bool:
@@ -224,7 +426,7 @@ def _speaker_hit(wanted: str, speaker: str) -> bool:
 def _parse_when(when: str) -> datetime | None:
     try:
         return datetime.strptime(when, "%d.%m.%Y %H:%M")
-    except ValueError:
+    except (TypeError, ValueError):
         return None
 
 
@@ -234,11 +436,23 @@ def relevant_lines(query: str, lines: list[str], limit: int = 8) -> list[str]:
     Переиспользуется подсказками в звонке: модель отвечает с опорой на те места разговора, где
     обсуждалось то, о чём спрашивают, а не только на последние фразы.
     """
-    wanted = words(query)
-    if not wanted:
+    if not isinstance(query, str):
         return []
+    wanted = words(query)
+    try:
+        limit = int(limit)
+    except (TypeError, ValueError):
+        limit = 8  # лимит мусором — обычный, а не TypeError на сравнении
+    if not wanted or limit <= 0:
+        return []
+    if isinstance(lines, str):
+        lines = [lines]
+    elif not isinstance(lines, (list, tuple)):
+        lines = []  # строки мусором (число/None): важных реплик нет, а не TypeError на переборе
     scored: list[tuple[int, int, str]] = []
-    for index, line in enumerate(lines):
+    for index, line in enumerate(lines or []):
+        if not isinstance(line, str):
+            continue
         found = words(line)
         hits = sum(1 for wanted_word in wanted if any(_forms_match(wanted_word, word) for word in found))
         if hits:

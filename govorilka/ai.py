@@ -68,12 +68,23 @@ BLOCKED_REGIONS = {"RU", "BY", "IR", "KP", "CU", "SY", "CN", "HK", "MO"}
 PROBE_TIMEOUT_S = 4.0
 
 
+def _probe_timeout(value: float) -> float:
+    """Таймаут проверки мусором: обычный срок, а не TypeError/ValueError из urlopen."""
+    try:
+        timeout = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return PROBE_TIMEOUT_S
+    return timeout if 0 < timeout < float("inf") else PROBE_TIMEOUT_S
+
+
 def probe_country(url: str, timeout: float = PROBE_TIMEOUT_S) -> str | None:
     """Код страны, как её видит сервис (например, «SE»). None — сервис не ответил (заблокирован или нет сети).
     Запрос анонимный: без cookies, аккаунта и текста разговора."""
+    if not isinstance(url, str) or not url:
+        return None  # адреса нет: страна неизвестна, а не ValueError из urlopen мимо перехваченного OSError
     try:
         request = urllib.request.Request(url, headers={"User-Agent": "Govorilka"})
-        with urllib.request.urlopen(request, timeout=timeout, context=net.ssl_context()) as response:  # noqa: S310
+        with urllib.request.urlopen(request, timeout=_probe_timeout(timeout), context=net.ssl_context()) as response:  # noqa: S310
             body = response.read(4096).decode("ascii", "replace")
     except OSError as exc:
         log.info("Не достучался до %s: %s", url, exc)
@@ -86,9 +97,11 @@ def probe_country(url: str, timeout: float = PROBE_TIMEOUT_S) -> str | None:
 
 def reachable(url: str, timeout: float = PROBE_TIMEOUT_S) -> bool:
     """Отвечает ли сайт вообще (любым кодом). Нет — значит, его режет сеть: открывать бесполезно."""
+    if not isinstance(url, str) or not url:
+        return False  # адреса нет: сайт не отвечает, а не ValueError из urlopen
     try:
         request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "Govorilka"})
-        with urllib.request.urlopen(request, timeout=timeout, context=net.ssl_context()):  # noqa: S310
+        with urllib.request.urlopen(request, timeout=_probe_timeout(timeout), context=net.ssl_context()):  # noqa: S310
             return True
     except urllib.error.HTTPError:
         return True  # 403, 405 и прочие ответы — сайт жив
@@ -99,28 +112,33 @@ def reachable(url: str, timeout: float = PROBE_TIMEOUT_S) -> bool:
 
 def availability_problem(target: Target, country: str | None) -> str:
     """Почему сейчас нельзя открывать сервис (пустая строка — можно)."""
-    if not target.probe:
-        return ""
+    if not isinstance(target, Target) or not target.probe:
+        return ""  # цели нет: открывать можно (дальше честно подскажет сам сервис)
     if country is None:
         return f"{target.name} сейчас не отвечает"
-    if country in BLOCKED_REGIONS:
+    if isinstance(country, str) and country in BLOCKED_REGIONS:  # список вместо кода страны ронял проверку в множестве
         return f"{target.name} не работает без VPN в вашей стране, а вход без него может привести к блокировке аккаунта"
     return ""
 
 
 def availability_hint(country: str | None) -> str:
     """Что делать дальше. Без допущений про страну: человек может быть где угодно, с VPN или без."""
-    if country in BLOCKED_REGIONS:
+    if isinstance(country, str) and country in BLOCKED_REGIONS:  # нехешируемый мусор вместо кода страны — не «заблокирован»
         return "Включите VPN и нажмите ещё раз — или выберите GigaChat, Алису или DeepSeek: им VPN не нужен."
     return "Проверьте интернет (или VPN, если он нужен в вашей стране) и нажмите ещё раз — или выберите другую нейросеть."
 
 
 def resolve(choice: str) -> str:
     """Неизвестное или устаревшее значение (например, прежнее «auto») — просто скопировать."""
-    return choice if choice in TARGETS else CLIPBOARD
+    if not isinstance(choice, str):  # мусор вместо выбора — просто скопировать, а не AttributeError
+        return CLIPBOARD
+    key = choice.strip().lower()  # регистр и пробелы из ручной правки настроек не должны терять выбор
+    return key if key in TARGETS else CLIPBOARD
 
 
 def chat_text(template: str, markdown: str) -> str:
     """Текст для веб-чата: запрос, а под ним весь разговор. {file} в запросе — это и есть разговор ниже."""
+    template = template if isinstance(template, str) else ""  # битый шаблон/разговор — пустые части, а не AttributeError
+    markdown = markdown if isinstance(markdown, str) else ""
     request = template.replace("{file}", "он ниже").strip()
     return f"{request}\n\n---\n\n{markdown.strip()}\n"

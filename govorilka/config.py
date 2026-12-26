@@ -106,7 +106,23 @@ CHOICES = {
     "hotkey_action": ("menu", "record"),
     "ai_open_in": ("auto", "browser"),
     "assistant_source": ("local", "api"),
+    "translate_engine": ("local", "cloud"),  # LT-2: живой перевод локально или облаком по ключу
+    "translate_direction": ("ru-en", "en-ru"),  # LT-2: направление живого перевода
+    "summary_length": ("short", "standard", "detailed"),  # волна 3: длина итогов
+    "record_resolution": ("native", "1080", "720"),  # потолок разрешения видео (M1 шаг 2)
+    "record_keep_days": (0, 30, 90, 365),  # срок хранения видео в днях; 0 — никогда не удалять (M1 шаг 7)
 }
+
+
+def sanitize_keep_days(value: object) -> int:
+    """Срок хранения видео мусором — год по умолчанию (M1 шаг 7, AC-8.1); валидны только 0/30/90/365."""
+    if isinstance(value, bool):
+        return 365
+    try:
+        days = int(value)  # type: ignore[call-overload]  # намеренно: мусор отсекается исключением ниже
+    except (TypeError, ValueError, OverflowError):
+        return 365
+    return days if days in (0, 30, 90, 365) else 365
 
 
 @dataclass(frozen=True)
@@ -122,18 +138,36 @@ class Settings:
     capture_mic: bool = True
     capture_system: bool = True
     echo_filter: bool = True  # убирать из микрофона звук колонок
+    noise_suppression: bool = False  # шумоподавление перед распознаванием: улица, клавиатура, кафе (волна 1)
+    record_screen: bool = False  # писать экран в .mp4 рядом с транскриптом; синхронизация — в .video.json
+    record_fps: int = 30  # частота кадров видео: 5/15/30; мусор отсекается при загрузке, дальше — sanitize_fps
+    record_resolution: str = "native"  # native/1080/720: потолок разрешения видео (M1 шаг 2)
+    record_screen_always_main: bool = False  # пикер не показываем: всегда главный экран (M1 шаг 4, AC-1.4)
+    record_keep_days: int = 365  # видео старше этого срока автоудаляется при запуске/старте записи (M1 шаг 7)
+    video_cleanup_on: str = ""  # день последней автоочистки видео (ISO): не чаще раза в сутки (AC-8.2)
+    translate_enabled: bool = False  # живой перевод реплик второй строкой в ленте (LT-1/LT-2)
+    translate_engine: str = "local"  # движок живого перевода: local — модель на компьютере, cloud — провайдер по ключу (LT-2)
+    translate_direction: str = "ru-en"  # направление живого перевода: ru-en или en-ru (LT-2)
+    translate_cloud_warned: bool = False  # предупреждение «текст реплик уйдёт провайдеру» уже показывали (LT-2, FR-T7)
     split_speakers: bool = True  # различать собеседников по голосу: «Собеседник 1», «Собеседник 2»
     participants: str = ""  # имена участников созвона через запятую: реплики подписываются сразу
     hotkey_enabled: bool = True  # старт и стоп записи по комбинации клавиш, когда окно свёрнуто
     hotkey: str = DEFAULT_HOTKEY  # «ctrl+shift», «alt+cmd», «ctrl+alt+r»
     show_indicator: bool = False  # маленькая плашка «● Запись» поверх окон (видна только вам, не в демонстрации)
+    reminder_time: str = ""  # «10:00» — напоминание о записи в выбранные дни; пусто — выключено
+    reminder_days: str = "12345"  # дни напоминания: 1 — понедельник … 7 — воскресенье
     hotkey_action: str = "menu"  # menu — круговое меню у курсора, record — сразу старт/стоп записи
     dictation_enabled: bool = True  # диктовка в любое поле: зажал комбинацию, сказал, отпустил — текст у курсора
+    vox_wake_enabled: bool = False  # wake-word «Вокс»: в простое Говорилка слушает микрофон ради слова «вокс» (выключено: микрофон в фоне — только по явному согласию)
+    voice_commands_enabled: bool = False  # команды «Вокс» со слов пользователя в микрофон во время записи: отметка, задача голосом, подсказка (см. voice_commands.py; безопасный дефолт — выключено)
+    project_glossary: str = ""  # этап 3: термины проекта через запятую («Р7-Офис, TestIT, YouTrack»): фонетическая правка ASR + подсказка итогам (см. project_glossary.py)
     dictation_hotkey: str = DEFAULT_DICTATION_HOTKEY
     assistant_voice: bool = False  # озвучивать ответы подсказок голосом (Piper, см. govorilka/tts.py)
     assistant_voice_id: str = "dmitri"  # голос: dmitri (мужской) или irina (женский)
     summary_model: str = ""  # локальная модель итогов: пусто — по памяти компьютера (см. govorilka/summary.py)
+    summary_model_path: str = ""  # своя GGUF-модель итогов файлом (например, дообученная на своём архиве): важнее выбора выше; пусто — каталог
     summary_template: str = ""  # шаблон итогов: "", standup, one_on_one, client (см. govorilka/summary.py)
+    summary_length: str = "standard"  # длина итогов: short / standard / detailed (волна 3, Q6)
     summary_cloud: bool = False  # считать итоги нейросетью по ключу API: быстрее и точнее, но разговор уходит провайдеру
     # подсказки в звонке (govorilka/assistant.py): отдельная функция, выключена по умолчанию
     assistant_enabled: bool = False
@@ -152,22 +186,32 @@ class Settings:
     check_updates: bool = True  # раз в сутки спрашивать у GitHub, не вышла ли новая версия
     skipped_update: str = ""  # версию, от которой человек отказался, не предлагаем снова
     unload_after_min: int = 10  # через сколько минут без записи выгружать модели из памяти (0 — никогда)
+    preload_models: bool = True  # волна 0: выбранную модель грузить в память сразу при старте (если уже скачана)
+    hw_preset_done: bool = False  # волна 0: авто-пресет железа при первом запуске уже применён (один раз)
     tour_done: bool = False  # инструкцию при первом запуске уже прошли или пропустили
+    folders_migrated: bool = False  # плоские записи разложены по папкам созвонов (M1 шаг 3); дальше — только новые
     remember_voices: bool = False  # запоминать голоса знакомых и узнавать их (биометрия: по желанию, локально)
     settings_version: int = SETTINGS_VERSION
 
     @property
     def transcripts_path(self) -> Path:
-        return Path(self.transcripts_dir)
+        # пустая папка (битый файл настроек) — прежнее умолчание, а не текущая папка «.»
+        raw = self.transcripts_dir if isinstance(self.transcripts_dir, str) else ""
+        path = Path(raw) if raw.strip() else DEFAULT_TRANSCRIPTS_DIR
+        if path.is_file():  # папкой указан существующий файл: запись падала бы позже и непонятно где
+            return DEFAULT_TRANSCRIPTS_DIR
+        return path
 
     @property
     def participant_names(self) -> tuple[str, ...]:
         """Имена участников созвона, которые человек ввёл в настройках."""
-        return tuple(name.strip() for name in self.participants.split(",") if name.strip())
+        text = self.participants if isinstance(self.participants, str) else ""
+        return tuple(name.strip() for name in text.split(",") if name.strip())
 
     @property
     def claude_path(self) -> Path:
-        return Path(self.claude_workdir) if self.claude_workdir else self.transcripts_path
+        workdir = self.claude_workdir if isinstance(self.claude_workdir, str) else ""
+        return Path(workdir) if workdir else self.transcripts_path
 
 
 RECOVERED: list[Path] = []  # куда отложен испорченный файл настроек: окно скажет об этом при запуске
@@ -188,6 +232,10 @@ def _recover(path: Path, reason: object) -> Settings:
 
 def load_settings(path: Path = SETTINGS_FILE) -> Settings:
     """Читает настройки; битый или чужой файл не должен мешать запуску."""
+    try:
+        path = Path(path)  # путь строкой принимаем, а мусор — как отсутствующий файл
+    except (TypeError, ValueError):
+        return Settings()
     if not path.exists():
         return Settings()
     try:
@@ -242,9 +290,11 @@ def save_settings(settings: Settings, path: Path = SETTINGS_FILE) -> bool:
     """False — не сохранились (нет места, нет прав): окно должно об этом сказать."""
     from govorilka.transcript import write_atomic  # через временный файл: сбой посреди записи не портит настройки
 
+    if not isinstance(settings, Settings):
+        return False  # сохранять нечего: окно честно скажет, что настройки не записаны
     try:
         write_atomic(path, json.dumps(asdict(settings), ensure_ascii=False, indent=2))
-    except OSError as exc:
+    except (OSError, TypeError, ValueError) as exc:  # путь мусором — тот же отказ, а не TypeError наружу
         log.error("Не сохранил настройки в %s: %s", path, exc)
         return False
     return True

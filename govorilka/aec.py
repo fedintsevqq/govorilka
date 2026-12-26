@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 
@@ -57,6 +58,17 @@ class EchoCanceller:
     # ---------- звук колонок ----------
 
     def add_reference(self, samples: np.ndarray, t: float) -> None:
+        # образец мусором: тихо пропущен (как и process с мусором), а не падение аудио-потока колонок
+        if samples is None:
+            return
+        try:
+            samples = np.asarray(samples, dtype=np.float32).reshape(-1)
+        except (TypeError, ValueError):
+            return
+        try:
+            t = float(t)
+        except (TypeError, ValueError):
+            return
         with self._lock:
             start = round(t * SAMPLE_RATE)
             # время куска считается от момента колбэка и дрожит на миллисекунды; если кусок продолжает прошлый,
@@ -93,6 +105,19 @@ class EchoCanceller:
 
     def process(self, samples: np.ndarray, t: float) -> tuple[np.ndarray, float]:
         """Очищенный микрофон и время его начала. Хвост короче 10 мс ждёт следующего куска."""
+        if samples is None:
+            samples = np.zeros(0, dtype=np.float32)
+        else:
+            try:
+                samples = np.asarray(samples, dtype=np.float32).reshape(-1)
+            except (TypeError, ValueError):
+                samples = np.zeros(0, dtype=np.float32)
+        try:
+            t = float(t)
+        except (TypeError, ValueError, OverflowError):
+            t = 0.0
+        if not math.isfinite(t):
+            t = 0.0  # NaN/Inf: round() ниже падал ValueError-ом, а не начало куска
         start = round(t * SAMPLE_RATE)
         expected = self._pending_start + len(self._pending)
         if not len(self._pending) or abs(start - expected) > RESYNC_SAMPLES:
@@ -131,4 +156,7 @@ class ReferenceTee:
             except Exception:  # без образца эхоподавление просто перестанет помогать, звук не теряем
                 self._failed = True
                 log.exception("Эхоподавление: не получилось принять звук колонок")
-        self._target.put_nowait(chunk)
+        try:
+            self._target.put_nowait(chunk)
+        except (AttributeError, TypeError):  # целевая очередь сломана: кусок пропущен, поток не падаем
+            log.exception("Эхоподавление: целевая очередь не приняла звук")

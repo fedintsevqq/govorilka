@@ -8,10 +8,8 @@ macOS: LaunchAgent в ~/Library/LaunchAgents. Linux: XDG-запись в ~/.conf
 
 from __future__ import annotations
 
-import os
-import shlex
-
 import logging
+import os
 import plistlib
 import subprocess
 import sys
@@ -42,6 +40,8 @@ def launch_command() -> list[str]:
 def unstable_location(executable: str) -> bool:
     """Приложение запущено прямо из образа диска или из временной копии macOS (App Translocation): после
     перезагрузки этого пути не будет, и автозапуск сломался бы молча."""
+    if not isinstance(executable, str):
+        return False
     return "/AppTranslocation/" in executable or executable.startswith("/Volumes/")
 
 
@@ -55,11 +55,28 @@ def xdg_autostart_path() -> Path:
     return config / "autostart" / "govorilka.desktop"
 
 
+_DESKTOP_RESERVED = set(" \t\n\"'\\$`>~|&;*?#()")
+
+
+def _desktop_quote(arg: str) -> str:
+    """Аргумент строки Exec в .desktop: формат XDG понимает двойные кавычки, а не shell-одинарные,
+    и требует удваивать процент («%%») везде, включая кавычки."""
+    arg = arg.replace("%", "%%")
+    if any(char in _DESKTOP_RESERVED or char == "%" or char == "\r" for char in arg):
+        escaped = (arg.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$")
+                   .replace("`", "\\`").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t"))
+        return f'"{escaped}"'  # перевод строки внутри кавычек всё равно рвёт файл .desktop на строки
+    return arg
+
+
 def _linux_exec_line(command: list[str]) -> str:
-    return " ".join(shlex.quote(part) for part in command)
+    return " ".join(_desktop_quote(part) for part in command)
 
 
 def launch_agent_plist(command: list[str]) -> bytes:
+    # команда не списком (строкой/числом): пустые аргументы, а не TypeError и не буквы строки в plist
+    parts = command if isinstance(command, (list, tuple)) else []
+    command = [part for part in parts if isinstance(part, str)]
     return plistlib.dumps(
         {
             "Label": LAUNCH_AGENT_ID,
@@ -104,9 +121,12 @@ def registered_command(run_key: str = WINDOWS_RUN_KEY, agent_path: Path | None =
     if sys.platform == "darwin":
         path = agent_path or launch_agent_path()
         try:
-            arguments = plistlib.loads(path.read_bytes()).get("ProgramArguments", [])
+            plist = plistlib.loads(path.read_bytes())
+            arguments = plist.get("ProgramArguments", []) if isinstance(plist, dict) else []
         except (OSError, plistlib.InvalidFileException):
             return None
+        if not isinstance(arguments, list) or not arguments:
+            return None  # руками правленный LaunchAgent: строка вместо списка давала «/ b i n /…» в настройках
         return subprocess.list2cmdline([str(a) for a in arguments])
     if sys.platform.startswith("linux"):
         try:

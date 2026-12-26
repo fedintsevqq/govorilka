@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtMultimedia  // M2 шаг 2: плеер видео рядом с транскриптом
 
 // Лента транскрипта. Реплики одного говорящего идут группой: кружок с инициалом и имя только у первой.
 // Новые строки появляются коротким подъёмом с растворением; если вы прокрутили вверх, лента не дёргается,
@@ -9,6 +10,8 @@ import QtQuick.Controls
 Item {
     id: root
     property var model
+    // Бэкенд может отсутствовать (мини-окна тестов): видео-свойства тогда просто выключены, а не ошибка загрузки
+    readonly property var backendRef: typeof backend !== "undefined" ? backend : null
     property string hotkeyLabel: ""
     property bool recording: false
     signal renameRequested(string voiceId, string name, color tint)
@@ -69,7 +72,9 @@ Item {
         const inBody = row.body.mapFromItem(list, x, y)
         if (inBody.y < 0) {
             const onName = row.header.visible && row.header.contains(row.header.mapFromItem(list, x, y))
-            return { row: index, pos: 0, header: onName }
+            const onEdit = !!(row.editButton && row.editButton.visible
+                              && row.editButton.contains(row.editButton.mapFromItem(list, x, y)))
+            return { row: index, pos: 0, header: onName, edit: onEdit }
         }
         if (inBody.y > row.body.height) return { row: index, pos: row.body.length, header: false }
         return { row: index, pos: row.body.positionAt(inBody.x, inBody.y), header: false }
@@ -81,7 +86,7 @@ Item {
     Connections {   // лента начата заново (новая запись, другой файл): старое выделение не к чему привязать
         target: root.model
         ignoreUnknownSignals: true
-        function onModelReset() { root.clearSelection() }
+        function onModelReset() { root.clearSelection(); suggestPopup.visible = false }   // подсказка про старое слово иначе применится не туда
     }
 
     function initials(name) {
@@ -91,10 +96,94 @@ Item {
         return parts[0].charAt(0) + (digits.length <= 2 ? digits : "")
     }
 
+    // ---------- видео созвона (M2 шаг 2, FR-14): панель видна только когда у транскрипта есть mp4 ----------
+    function videoTime(ms) {
+        const s = Math.max(0, Math.floor((ms || 0) / 1000))
+        const m = Math.floor(s / 60)
+        return m + ":" + (s % 60 < 10 ? "0" : "") + (s % 60)
+    }
+
+    MediaPlayer {
+        id: player
+        objectName: "videoPlayer"
+        source: root.backendRef ? root.backendRef.videoSource : ""
+        videoOutput: videoOut
+        audioOutput: audioOut
+        onPositionChanged: if (root.backendRef) root.backendRef.setVideoPosition(position)
+    }
+    AudioOutput { id: audioOut }
+
+    Rectangle {
+        id: videoPanel
+        objectName: "videoPanel"
+        visible: root.backendRef ? root.backendRef.videoAvailable : false
+        anchors { top: parent.top; left: parent.left; right: parent.right }
+        anchors.leftMargin: 6; anchors.rightMargin: 6; anchors.topMargin: 6
+        height: visible ? videoColumn.implicitHeight + 8 : 0
+        radius: 12
+        color: Theme.coreRaised
+        border.color: Theme.shellLine
+        clip: true
+
+        Column {
+            id: videoColumn
+            anchors { left: parent.left; right: parent.right; top: parent.top }
+            anchors.margins: 4
+            spacing: 4
+
+            VideoOutput {
+                id: videoOut
+                width: parent.width
+                height: Math.min(width * 9 / 16, 300)
+                fillMode: VideoOutput.PreserveAspectFit
+            }
+            Row {
+                id: videoControls
+                width: parent.width
+                height: 34
+                spacing: 8
+                PillButton {
+                    id: playButton
+                    text: player.playbackState === MediaPlayer.PlayingState ? "Пауза" : "Смотреть"
+                    iconName: player.playbackState === MediaPlayer.PlayingState ? "pause" : "play"
+                    implicitHeight: 34
+                    onClicked: player.playbackState === MediaPlayer.PlayingState ? player.pause() : player.play()
+                }
+                Slider {
+                    id: seekBar
+                    objectName: "videoSeek"
+                    width: Math.max(60, parent.width - playButton.implicitWidth - timeLabel.implicitWidth - 36)
+                    y: 3
+                    from: 0
+                    to: Math.max(1, player.duration)
+                    value: player.position
+                    onMoved: player.position = Math.round(value)
+                }
+                Text {
+                    id: timeLabel
+                    y: 9
+                    text: root.videoTime(player.position) + " / " + root.videoTime(player.duration)
+                    font.pixelSize: 12
+                    color: Theme.textSecondary
+                }
+            }
+        }
+    }
+
+    Connections {
+        target: root.backendRef
+        function onVideoSeekRequested(ms) { player.position = ms; player.play() }  // клик по реплике (AC-14.1)
+        function onVideoChanged() { if (!root.backendRef.videoAvailable) player.stop() }
+        function onCurrentVideoRowChanged() {  // лента следует за видео (AC-14.2)
+            if (player.playbackState === MediaPlayer.PlayingState && root.backendRef.currentVideoRow >= 0)
+                list.positionViewAtIndex(root.backendRef.currentVideoRow, ListView.Contain)
+        }
+    }
+
     ListView {
         id: list
-        anchors.fill: parent
-        anchors.margins: 6
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; top: videoPanel.bottom }
+        anchors.leftMargin: 6; anchors.rightMargin: 6; anchors.bottomMargin: 6; anchors.topMargin: 2
         clip: true
         model: root.model
         spacing: 2
@@ -124,6 +213,11 @@ Item {
             required property bool first
             required property string voiceId
             required property var marks   // сомнительные слова реплики: [{"start", "end", "score", "reason"}]
+            required property var entities   // волна 3 (Q4): сущности реплики: [{"start", "end", "kind"}]
+            required property real start  // M2 шаг 3: секунда начала строки — момент превью кадра
+            required property string translation        // LT-1 шаг 5: живой перевод реплики, пусто — нет
+            required property string translationState   // "", pending, ready, failed
+            required property string translationLang    // LT-2 шаг 3: "ru" — подпись RU:, иначе EN:
             sourceComponent: kind === "mark" ? markRow : kind === "note" ? noteRow : speechRow
             // растворение только у живых строк: при загрузке длинного файла строки не мигают разом
             readonly property bool animate: !Theme.reduceMotion && ListView.view !== null && ListView.view.count < 40
@@ -154,7 +248,7 @@ Item {
                 root.openMenu(mouse.x, mouse.y)
                 return
             }
-            if (p && p.header) { mouse.accepted = false; return }   // нажали на имя: это кнопка «подписать»
+            if (p && (p.header || p.edit)) { mouse.accepted = false; return }   // имя или карандаш: это кнопки, не выделение
             if (p && p.mark) { pendingMark = { row: p.row, text: p.text, x: mouse.x, y: mouse.y }; root.forceActiveFocus(); return }   // отметка — как кнопка
             root.forceActiveFocus()   // забираем фокус у полей ввода, чтобы Ctrl+C достался ленте
             if (!p) { root.clearSelection(); return }
@@ -173,7 +267,8 @@ Item {
             if (root.hasSelection) { suggestPopup.visible = false; return }
             // простой щелчок по слову: сомнительное — показываем замены из словаря
             const p = root.hit(mouse.x, mouse.y)
-            if (!p || p.header || p.mark) { suggestPopup.visible = false; return }
+            if (!p || p.header || p.edit || p.mark) { suggestPopup.visible = false; return }
+            if (root.backendRef && root.backendRef.videoAvailable) { root.backendRef.seekToRow(p.row); suggestPopup.visible = false; return }  // M2 шаг 2 (AC-14.1): клик ведёт видео на реплику
             const info = backend.wordInfo(p.row, p.pos)
             const loader = list.itemAtIndex(p.row)
             const body = loader && loader.item ? loader.item.body : null
@@ -185,7 +280,7 @@ Item {
         }
         onDoubleClicked: (mouse) => {   // двойной щелчок — слово
             const p = root.hit(mouse.x, mouse.y)
-            if (!p || p.header) return
+            if (!p || p.header || p.edit) return
             const loader = list.itemAtIndex(p.row)
             const body = loader && loader.item ? loader.item.body : null
             if (!body) { root.aRow = p.row; root.aPos = 0; root.bRow = p.row; root.bPos = root.endOfRow; return }
@@ -323,17 +418,35 @@ Item {
         id: speechRow
         Item {
             id: speech
+            objectName: "speechRow"  // M2 шаг 2: строка находится по имени (подсветка видео, превью)
             readonly property bool partial: parent.kind === "partial"
+            readonly property bool videoCurrent: root.backendRef ? root.backendRef.videoAvailable && !partial && root.backendRef.currentVideoRow === parent.index : false  // M2 шаг 2 (AC-14.2)
+            readonly property bool thumbReady: thumb.status === Image.Ready  // M2 шаг 3: высота строки только за загруженным кадром
             readonly property color tint: Theme.speakerColor(parent.colorIndex)
             readonly property bool showHeader: parent.first
             readonly property bool canRename: parent.colorIndex >= 0 && !partial   // «Я» и недосказанное не переименовываем
             property alias body: body
             property alias header: header
+            property alias editButton: editBtn
             width: parent.width
             implicitHeight: body.implicitHeight + (showHeader ? header.height + 18 : 6)
+                + (translationText.visible ? translationText.implicitHeight + 6
+                   : translatingText.visible || translationFailed.visible ? 22 : 0)
+                + (speech.thumbReady ? thumb.height + 8 : 0)  // M2 шаг 3: превью кадра под репликой, перевод не перекрывает
+
+            Rectangle {   // подсветка строки под позицией видео (M2 шаг 2, AC-14.2): под содержимым, чтобы не мешать наведению
+                z: -1
+                anchors.fill: parent
+                anchors.margins: 2
+                radius: 10
+                visible: speech.videoCurrent
+                color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.14)
+                border.color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.35)
+            }
 
             HoverHandler { id: rowHover }   // правка реплики: карандаш появляется при наведении
             IconButton {
+                id: editBtn
                 visible: rowHover.hovered && !speech.partial && !root.hasSelection
                 x: speech.width - 30
                 y: 12
@@ -419,6 +532,23 @@ Item {
                 onRangeChanged: Qt.callLater(applyRange)   // не внутри привязки: select() меняет поле, и Qt видел бы петлю
                 Component.onCompleted: applyRange()
                 HoverHandler { cursorShape: Qt.IBeamCursor }
+                Repeater {   // волна 3 (Q4): мягкая подложка сущностей — сумм, дат, чисел и имён
+                    model: speech.partial ? [] : (speech.parent.entities || [])
+                    delegate: Rectangle {
+                        required property var modelData
+                        readonly property var startRect: body.positionToRectangle(modelData.start)
+                        readonly property var endRect: body.positionToRectangle(modelData.end)
+                        visible: endRect.y === startRect.y   // сущность не должна переноситься между строками
+                        x: startRect.x - 1
+                        y: startRect.y + 1
+                        width: Math.max(10, endRect.x - startRect.x + 2)
+                        height: Math.max(8, startRect.height - 1)
+                        radius: 3
+                        color: modelData.kind === "money" ? "#2E7D32" : modelData.kind === "date" ? "#1565C0"
+                             : modelData.kind === "name" ? "#6A1B9A" : "#EF6C00"
+                        opacity: 0.16
+                    }
+                }
                 Repeater {   // подчёркивание сомнительных слов: где модель сомневалась или слова нет в словаре
                     model: speech.partial ? [] : (speech.parent.marks || [])
                     delegate: Rectangle {
@@ -447,6 +577,72 @@ Item {
                         NumberAnimation { to: 0.15; duration: 520 }
                         NumberAnimation { to: 1; duration: 520 }
                     }
+                }
+            }
+            // LT-1 шаг 5: живой перевод второй строкой под репликой
+            Text {
+                id: translationText
+                readonly property string state: speech.parent.translationState || ""
+                visible: state === "ready" && (speech.parent.translation || "") !== ""
+                x: 60
+                y: body.y + body.implicitHeight + 4
+                width: body.width
+                text: (speech.parent.translationLang === "ru" ? "RU: " : "EN: ") + (speech.parent.translation || "")  // LT-2: подпись по языку перевода
+                wrapMode: Text.Wrap
+                font.pixelSize: Theme.fontBody - 1
+                font.italic: true
+                color: Theme.textSecondary
+                Accessible.name: "Перевод: " + text
+            }
+            Text {
+                id: translatingText
+                visible: translationText.state === "pending"
+                x: 60
+                y: body.y + body.implicitHeight + 4
+                text: "перевожу…"
+                font.pixelSize: Theme.fontMeta
+                color: Theme.textTertiary
+            }
+            Row {
+                id: translationFailed
+                visible: translationText.state === "failed"
+                x: 60
+                y: body.y + body.implicitHeight + 4
+                spacing: 10
+                Text {
+                    text: "Перевод не удался"
+                    font.pixelSize: Theme.fontMeta
+                    color: Theme.danger
+                }
+                Text {
+                    text: "повторить"
+                    font.pixelSize: Theme.fontMeta
+                    font.underline: true
+                    color: Theme.accent
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: backend.retryTranslation(speech.parent.index)
+                    }
+                }
+            }
+            // M2 шаг 3 (FR-15): превью кадра экрана на момент реплики; без видео — ничего (пустой источник)
+            Rectangle {
+                x: 60
+                y: body.y + body.implicitHeight + (translationText.visible ? translationText.implicitHeight + 4 : translatingText.visible || translationFailed.visible ? 22 : 0) + 8
+                width: 182; height: speech.thumbReady ? 104 : 0  // невидимая обёртка не даёт картинке грузиться — высоту держит это поле
+                radius: 8
+                color: Theme.coreRaised
+                border.color: Theme.shellLine
+                Image {
+                    id: thumb
+                    objectName: "thumb"
+                    anchors.fill: parent
+                    anchors.margins: 2
+                    fillMode: Image.PreserveAspectCrop
+                    asynchronous: true
+                    source: (!speech.partial && root.backendRef && root.backendRef.videoAvailable && speech.parent.start >= 0)
+                            ? "image://thumbs/" + (speech.parent.start + root.backendRef.videoOffset).toFixed(2) : ""
                 }
             }
         }

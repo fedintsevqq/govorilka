@@ -16,7 +16,32 @@ from govorilka import assistant
     ("Почему вы ушли с прошлой работы", True),
     ("Привет всем, начинаем.", False),
     ("Как бы то ни было, переходим дальше.", False),
+    ("Как бы то ни было, переходим дальше", False),
     ("Что?", False),
+    # вопрос без знака в конце и с точкой вместо него — замечаем оба
+    ("Когда дедлайн", True),
+    ("Когда дедлайн.", True),
+    ("Сколько стоит", True),
+    # просьба и разёрнутый вопрос в середине фразы — тоже вопрос
+    ("По поводу сметы подскажите, пожалуйста, итог", True),
+    ("Хочу узнать, когда дедлайн.", True),
+    ("Который час", True),
+    ("Можно ли перенести встречу", True),
+    ("Нельзя ли перенести встречу", True),
+    ("Возможно ли это сделать сегодня", True),
+    ("Следует ли нам торопиться", True),
+    ("Стоит ли брать этот проект", True),
+    ("А если мы перенесём на пятницу", True),
+    ("Давай обсудим сроки", True),
+    ("Приветствую всех, который час", True),
+    ("Вы не могли бы уточнить сроки", True),
+    ("Что значит ретеншн", True),
+    # обычные фразы вопросом не считаем
+    ("Как классно прошло.", False),
+    ("Мы решили, когда закончим.", False),
+    ("Не знаю, что он имел в виду", False),
+    ("Спасибо большое", False),
+    ("Мы обсудили это в понедельник", False),
 ])
 def test_questions_are_recognised_without_false_alarms(text, expected):
     assert assistant.is_question(text) is expected
@@ -72,6 +97,17 @@ def test_assistant_answers_questions_from_the_other_side_only(sse_server):
     helper.stop()
     assert ("question", "Когда релиз?") in events and ("done", "Срок — пятница.") in events
     assert not any(k == "question" and t == "Как дела у команды?" for k, t in events)
+
+
+def test_retract_removes_a_line_from_the_context():
+    # реплика-эхо сначала попала в контекст как своя, потом её убрали из транскрипта —
+    # из разговора подсказок она тоже должна исчезнуть
+    helper = assistant.CallAssistant(lambda _cancelled: assistant.ChatEndpoint("http://127.0.0.1:1/v1", "m"), "",
+                                     lambda _kind, _text: None)
+    helper.feed("Я", "Когда релиз?", from_other=False)
+    helper.feed("Собеседник 1", "В пятницу.", from_other=True)
+    helper.retract("Я", "Когда релиз?")
+    assert list(helper._context) == ["Собеседник 1: В пятницу."]
 
 
 def test_profile_and_context_reach_the_model():
@@ -255,3 +291,79 @@ def test_request_and_leading_words_are_recognized_as_questions():
     assert not is_question("Ну всё, тогда до пятницы")
     assert not is_question("Как бы то ни было, продолжаем.")
     assert not is_question("Давай до пятницы")
+
+
+def test_question_and_thinking_survive_non_string():
+    # None/число вместо реплики — «не вопрос» и пустой текст, а не AttributeError/TypeError на strip/re
+    assert assistant.is_question(None) is False
+    assert assistant.is_question(123) is False
+    assert assistant.strip_thinking(None) == ""
+    assert assistant.strip_thinking(123) == ""
+
+
+def test_build_messages_survives_garbage_context():
+    # контекст=None, None внутри и профиль=None — сообщения всё равно собираются, а не падают
+    messages = assistant.build_messages("вопрос", None, None)
+    assert messages[1]["role"] == "user"
+    messages = assistant.build_messages("вопрос", [None, "реплика"], "")
+    assert "реплика" in messages[1]["content"]
+
+
+def test_assistant_queue_bounded_and_stop_never_hangs_when_worker_dead():
+    # поток умер на подключении: вопросы не копятся без предела, а stop() не висит на полной очереди
+    def dead_connect(_cancelled):
+        raise assistant.AssistantError("нет ключа")
+
+    helper = assistant.CallAssistant(dead_connect, "", lambda _kind, _text: None)
+    helper.start()
+    helper._worker.join(timeout=5)  # поток умер от ошибки подключения
+    for i in range(50):
+        helper.feed("Собеседник 1", f"Вопрос номер {i}?", from_other=True)
+    assert helper._questions.qsize() <= 8
+
+    stopped = threading.Event()
+
+    def do_stop():
+        helper.stop()
+        stopped.set()
+
+    t = threading.Thread(target=do_stop, daemon=True)
+    t.start()
+    assert stopped.wait(timeout=5)
+
+
+def test_call_assistant_feed_and_retract_survive_garbage():
+    # фраза не строкой: реплику пропускаем, а не падаем на strip() посреди созвона
+    assistant_obj = assistant.CallAssistant(lambda cancelled: assistant.ChatEndpoint("http://127.0.0.1:9/v1", "m"),
+                                            "", lambda *a: None)
+    assistant_obj.feed(None, None, False)
+    assistant_obj.feed("Гость", None, True)
+    assistant_obj.feed("Гость", 123, True)
+    assistant_obj.retract(None, None)
+    assistant_obj.retract("Гость", None)
+    assistant_obj.feed("Гость", "как дела?", True)
+    assert assistant_obj.answer_last() is True
+    assistant_obj.stop()
+
+
+def test_build_messages_and_ctor_survive_garbage():
+    # контекст мусором: пустой, а не TypeError на переборе; профиль мусором — просто без него
+    messages = assistant.build_messages("Когда дедлайн?", 123, None)
+    assert [m["role"] for m in messages] == ["system", "user"]
+    # помощник с мусором в настройках: профиль пуст, обработчик событий — тихий, а не падение в рабочем потоке
+    helper = assistant.CallAssistant(connect=123, profile=123, on_event=123)
+    assert helper._profile == ""
+    helper._on_event("status", "текст")  # не вызывает «123» как функцию
+
+
+def test_api_chat_rejects_garbage_endpoint():
+    # адрес мусором: русский AssistantError сразу, а не AttributeError на is_local
+    with pytest.raises(assistant.AssistantError):
+        assistant.ApiChat(123).chat("s", "u")
+    with pytest.raises(assistant.AssistantError):
+        assistant.ApiChat(None).chat(None, None)
+    # адрес строкового типа, но само значение мусором: тот же отказ, а не AttributeError на startswith
+    with pytest.raises(assistant.AssistantError):
+        assistant.ApiChat(assistant.ChatEndpoint(123, "m")).chat("s", "u")
+    with pytest.raises(assistant.AssistantError):
+        assistant.ApiChat(assistant.ChatEndpoint(None, None)).chat("s", "u")
