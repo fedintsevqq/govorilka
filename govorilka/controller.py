@@ -27,7 +27,7 @@ from govorilka.audio import AudioError
 from govorilka.audio_base import PermissionDeniedError
 from urllib.parse import quote
 
-from govorilka import ai, assistant, brief, desktop_apps, docx_export, export, exporters, features, glossary, hwpreset, memory, models, search, screenrec, secrets_store, summary, textclean, tts, updates, version, voice_commands, vox, words
+from govorilka import ai, assistant, brief, desktop_apps, docx_export, export, exporters, features, glossary, hwpreset, memory, models, rag_index, search, screenrec, secrets_store, summary, textclean, tts, updates, version, voice_commands, vox, words
 from govorilka.claude_bridge import ClaudeNotFoundError, build_prompt, open_in_claude
 from govorilka.dictation import Dictation, SpeechGate
 from govorilka.wakeword import WakeCapture
@@ -1269,13 +1269,31 @@ class Controller:
 
     def memory_ask(self, question: str, on_status: Callable[[str], None],
                    cancelled: Callable[[], bool] = lambda: False) -> memory.MemoryAnswer:
-        """Вопрос по памяти прошлых созвонов (волна 4, Q4): выдержки архива — в модель, ответ — человеку.
+        """Вопрос по памяти прошлых созвонов: выдержки архива — в модель, ответ — человеку.
 
-        Способ ответа тот же, что у итогов: облако по ключу, если включено в настройках, иначе модель
-        на этом компьютере. SummaryError — с понятным текстом, как у make_summary.
+        Этап 4: сначала локальный RAG-индекс (rag_index.RagIndex — SQLite BM25 по всему архиву,
+        топ-5 фрагментов, ответ со ссылками [1], [2]); индекс синхронизируется инкрементально
+        прямо перед вопросом. Любая проблема индекса — честный откат на прежний ranked-поиск
+        (memory.ask), человек разницы не заметит. Способ ответа тот же, что у итогов: облако
+        по ключу, если включено, иначе модель на этом компьютере.
         """
         with self._llm_chat(on_status, cancelled) as chat:
-            return memory.ask(question, self.settings.transcripts_path, chat)
+            try:
+                index = self._rag_index()
+                index.sync(self.settings.transcripts_path)
+                result = index.ask(question, chat, limit=5)
+                return memory.MemoryAnswer(result.answer, result.sources)  # type: ignore[arg-type]
+            except Exception:  # noqa: BLE001 — индекс недоступен: прежний путь памяти надёжнее падения
+                log.warning("RAG-индекс не ответил, память переходит на обычный поиск", exc_info=True)
+                return memory.ask(question, self.settings.transcripts_path, chat)
+
+    def _rag_index(self) -> rag_index.RagIndex:
+        """Индекс созвонов на все случаи жизни контроллера (создаётся один раз, лениво)."""
+        index = getattr(self, "_rag", None)
+        if index is None:
+            index = rag_index.RagIndex(rag_index.default_db_path())
+            self._rag = index
+        return index
 
     def call_brief(self, title: str, notes: str, when: str, on_status: Callable[[str], None],
                    cancelled: Callable[[], bool] = lambda: False) -> brief.BriefAnswer:
