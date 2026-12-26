@@ -118,6 +118,22 @@ def test_finished_job_reaches_the_tray_when_the_window_is_hidden(backend, tmp_pa
     backend.setTrayMode(False)
 
 
+def test_error_reaches_the_tray_when_the_window_is_hidden(backend):
+    # фоновые ошибки (не началась запись с горячей клавиши, файл не сохранился при остановке,
+    # диктовка не распозналась) при спрятанном окне показывались только плашкой в невидимом окне
+    notices: list[tuple[str, str]] = []
+    backend.trayNotice.connect(lambda title, text: notices.append((title, text)))
+    backend._on_error("Не удалось начать запись: подробности в журнале")
+    assert notices == []  # окно на виду — ошибку покажет плашка
+    backend.setTrayMode(True)
+    backend._on_error("Не удалось начать запись: подробности в журнале")
+    assert notices == [("Ошибка", "Не удалось начать запись: подробности в журнале")]
+    # длинный текст ошибки в уведомлении обрезается, а не уходит в трей целиком
+    backend._on_error("ш" * 300)
+    assert notices[-1][0] == "Ошибка" and len(notices[-1][1]) <= 250 and notices[-1][1].endswith("…")
+    backend.setTrayMode(False)
+
+
 def test_calendar_slot_saves_edits_and_deletes(backend):
     assert backend.saveEvent({"title": "Планёрка", "date": "21.12.2026", "startTime": "15:00", "endTime": "16:00"}) == ""
     events = backend.calendarEvents

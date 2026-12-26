@@ -3343,6 +3343,13 @@ class Backend(QObject):
     def _on_error(self, text: str) -> None:
         self._set_status(text)
         self.toast.emit(text, "error")
+        if self._window_hidden:
+            # окно спрятано: плашку никто не увидит, а ошибки сюда приходят фоновые (старт и стоп
+            # записи, расшифровка файла, диктовка) — о причине сообщаем в трей, длинную обрезаем
+            note = text.strip()
+            if len(note) > 250:
+                note = note[:249] + "…"
+            self.trayNotice.emit("Ошибка", note)
 
     def _on_permission(self, error: PermissionDeniedError) -> None:
         self._set_status(str(error))
