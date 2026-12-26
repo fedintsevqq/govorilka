@@ -3269,7 +3269,7 @@ class Backend(QObject):
         self._status = text
         self.statusChanged.emit()
         if _is_screen_permission_failure(text):  # FR-11: уведомление с действием — лист разрешений экрана
-            self.permissionRequested.emit(text, "ScreenCapture", permissions.can_reset())
+            self._ask_permission(text, "ScreenCapture", permissions.can_reset())
 
     liveTextChanged = Signal()  # noqa: N815
     liveText = Property(str, lambda self: self._live_text, notify=liveTextChanged)  # noqa: N815 — последняя недосказанная фраза
@@ -3351,9 +3351,21 @@ class Backend(QObject):
                 note = note[:249] + "…"
             self.trayNotice.emit("Ошибка", note)
 
+    def _ask_permission(self, text: str, service: str, can_reset: bool) -> None:
+        """Лист разрешений в окне — и уведомление в трей, если окно спрятано.
+
+        Лист «Нужен доступ» живёт Popup-ом в главном окне: спрятано окно — отказ в разрешении
+        (запись не началась из-за микрофона или записи экрана) не виден вообще."""
+        self.permissionRequested.emit(text, service, can_reset)
+        if self._window_hidden:
+            note = text.strip()
+            if len(note) > 250:
+                note = note[:249] + "…"
+            self.trayNotice.emit("Нужен доступ", note)
+
     def _on_permission(self, error: PermissionDeniedError) -> None:
         self._set_status(str(error))
-        self.permissionRequested.emit(str(error), error.service, self.controller.can_reset_permission())
+        self._ask_permission(str(error), error.service, self.controller.can_reset_permission())
 
     def _on_hotkey(self) -> None:
         if self.controller.settings.hotkey_action == "record" and not self._tour_active:

@@ -134,6 +134,26 @@ def test_error_reaches_the_tray_when_the_window_is_hidden(backend):
     backend.setTrayMode(False)
 
 
+def test_permission_request_reaches_the_tray_when_the_window_is_hidden(backend):
+    # лист «Нужен доступ» — Popup в главном окне: окно спрятано в трей — отказ в разрешении
+    # не виден вообще, хотя запись с горячей клавиши при этом не началась
+    from govorilka.audio_base import PermissionDeniedError
+
+    notices: list[tuple[str, str]] = []
+    backend.trayNotice.connect(lambda title, text: notices.append((title, text)))
+    backend._on_permission(PermissionDeniedError("Microphone", "Нет доступа к микрофону"))
+    assert notices == []  # окно на виду — откроется лист разрешений
+    backend.setTrayMode(True)
+    backend._on_permission(PermissionDeniedError("Microphone", "Нет доступа к микрофону"))
+    assert notices == [("Нужен доступ", "Нет доступа к микрофону")]
+    # второй путь сюда же: статус отказа записи экрана тоже открывает лист — в трей дублируем его
+    backend._set_status("Запись экрана не началась: Нет доступа к записи экрана — разрешите доступ в настройках")
+    assert notices[-1][0] == "Нужен доступ"
+    backend.setTrayMode(False)
+    backend._set_status("Запись экрана не началась: Нет доступа к записи экрана — разрешите доступ в настройках")
+    assert len(notices) == 2
+
+
 def test_calendar_slot_saves_edits_and_deletes(backend):
     assert backend.saveEvent({"title": "Планёрка", "date": "21.12.2026", "startTime": "15:00", "endTime": "16:00"}) == ""
     events = backend.calendarEvents
