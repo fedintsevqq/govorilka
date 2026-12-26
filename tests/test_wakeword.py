@@ -315,6 +315,31 @@ def test_wake_capture_restarts_after_stop():
         capture.stop()
 
 
+def test_wake_capture_events_queue_is_bounded():
+    # очередь событий — как очередь перевода (аудит A-06): ридер сегментирует речь быстрее,
+    # чем процессор распознаёт; без границы события с аудио копятся в памяти, а wake
+    # срабатывает от давно сказанного
+    capture = WakeCapture(FakeEngines(FakeRecognizer(lambda n: "болтовня")), audio=FakeAudio([]))
+    parts = []
+    for _ in range(30):
+        parts += [("speech", 0.5), ("silence", 0.6)]
+    script = speech_script(*parts)
+    t = 0.0
+    for chunk in script:
+        capture._queue.put(AudioChunk(chunk, t))
+        t += len(chunk) / 16_000
+    reader = threading.Thread(target=capture._read, daemon=True)
+    reader.start()
+    try:
+        assert wait_for(lambda: capture._queue.empty())
+        assert wait_for(lambda: capture._events.qsize() > 0)
+    finally:
+        capture._stop.set()
+        reader.join(timeout=2)
+    assert capture._events.maxsize == 16
+    assert capture._events.qsize() <= 16
+
+
 # ---------- контроллер: гейтинг по состоянию ----------
 
 class FakeWake:

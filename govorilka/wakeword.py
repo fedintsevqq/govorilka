@@ -31,6 +31,7 @@ WAKE_TOKENS = frozenset({"вокс", "vox"})
 _LEAD_INS = frozenset({"эй", "ок", "okay", "ok"})  # ведущие паразиты — как у парсера Vox: «эй вокс», «ok vox»
 _HEAD_WORDS = WAKE_TOKENS | _LEAD_INS
 COMMAND_TIMEOUT_S = 20.0  # после «вокс» ждём команду не дольше этого — потом снова тишина скана
+EVENTS_LIMIT = 16  # очередь событий ридер→процессор: при отставании распознавания свежее важнее полного разбора
 
 
 def _head_wake_index(toks: list[str]) -> int | None:
@@ -122,7 +123,7 @@ class WakeCapture:
         self._audio: AudioSystem | None = None
         self._capture: Capture | None = None
         self._queue: queue.Queue[AudioChunk] = queue.Queue(maxsize=QUEUE_LIMIT)
-        self._events: queue.Queue[SegmentEvent] = queue.Queue()
+        self._events: queue.Queue[SegmentEvent] = queue.Queue(maxsize=EVENTS_LIMIT)
         self._make_detector = make_detector
         self._segmenter = Segmenter(detector=make_detector())
         self._spotter = WakeSpotter()
@@ -173,6 +174,22 @@ class WakeCapture:
 
     # ---------- внутри ----------
 
+    def _push_event(self, event: SegmentEvent) -> None:
+        """Очередь полна — вытесняем самое старое событие: болтовню процессор всё равно
+        не разберёт вовремя, а протухший partial ещё и будит от давно сказанного.
+        Финалы при этом не теряются чаще partials: вытесняется голова очереди."""
+        try:
+            self._events.put_nowait(event)
+        except queue.Full:
+            try:
+                self._events.get_nowait()
+            except queue.Empty:
+                pass
+            try:
+                self._events.put_nowait(event)
+            except queue.Full:
+                pass  # процессор успел подложить ещё: это событие уже не свежее
+
     def _drain_events(self) -> None:
         """События прошлой жизни захвата не относятся к новому старту."""
         while True:
@@ -190,7 +207,7 @@ class WakeCapture:
             if not isinstance(chunk, AudioChunk):
                 continue  # кусок мусором: как у диктовки, тихо пропускаем
             for event in self._segmenter.feed(chunk.samples, chunk.t):
-                self._events.put(event)
+                self._push_event(event)
 
     def _process(self) -> None:
         while not self._stop.is_set():
