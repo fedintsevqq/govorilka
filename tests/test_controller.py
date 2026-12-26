@@ -64,8 +64,9 @@ class FakeSession:
     gate = threading.Event()  # пока не открыт, запись «ещё стартует»
 
     def __init__(self, settings, engines, title, on_text, on_level, on_notice, on_translation=None,
-                 screen_source=None, disk_low_dialog=None, translator_factory=None):
+                 screen_source=None, disk_low_dialog=None, translator_factory=None, on_voice_command=None):
         self.translator_factory = translator_factory  # LT-2 шаг 2: фабрика движка перевода от контроллера
+        self.on_voice_command = on_voice_command  # этап 1: команды «Вокс» из микрофона
         self.screen_source = screen_source
         self.disk_low_dialog = disk_low_dialog
         self.transcript = Transcript(datetime(2026, 1, 1), title)
@@ -74,6 +75,8 @@ class FakeSession:
         self.marks = 0
         self.screen_calls = []
         self.noise_calls = []  # волна 1: вызовы set_noise_suppression (живой тумблер шумоподавления)
+        self.voice_calls = []  # этап 1: вызовы set_voice_commands (живой тумблер команд «Вокс»)
+        self.notes: list[str] = []
         self.stopped = threading.Event()
         FakeSession.created.append(self)
 
@@ -92,6 +95,12 @@ class FakeSession:
 
     def set_noise_suppression(self, enabled):
         self.noise_calls.append(enabled)
+
+    def set_voice_commands(self, enabled):
+        self.voice_calls.append(enabled)
+
+    def add_note(self, text):
+        self.notes.append(text)
 
     def pause(self):
         self.paused = True

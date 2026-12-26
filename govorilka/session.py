@@ -33,6 +33,7 @@ from govorilka.screenrec import RecordingInfo, ScreenError, ScreenRecorder, auto
 from govorilka.speakers import Diarizer
 from govorilka.transcript import AutoSaver, Transcript, Utterance
 from govorilka import windownames
+from govorilka.voice_commands import VoiceCommand, detect as detect_voice_command
 
 log = logging.getLogger(__name__)
 
@@ -134,6 +135,7 @@ class Session:
         translator: object = None,  # движок живого перевода (LT-1); None — фабрика или локальная модель при первом переводе
         translator_factory: Callable[[], object] | None = None,  # LT-2: фабрика движка от контроллера (облако); None — локально
         on_translation: Callable[[Utterance], None] = lambda _: None,  # реплика получила перевод: обновить ленту
+        on_voice_command: Callable[[VoiceCommand, TextEvent], None] | None = None,  # «Вокс, …» из микрофона: фраза не становится репликой, её разбирает контроллер
     ) -> None:
         # настройки мусором: нет ни одного источника — тот же понятный отказ, а не AttributeError
         if not (getattr(settings, "capture_mic", False) or getattr(settings, "capture_system", False)):
@@ -168,6 +170,10 @@ class Session:
         self._noise_on = threading.Event()  # шумоподавление: снимок настройки, дальше — set_noise_suppression на лету
         if bool(getattr(settings, "noise_suppression", False)):
             self._noise_on.set()
+        self._on_voice_command = on_voice_command if callable(on_voice_command) else None
+        self._voice_on = threading.Event()  # команды «Вокс» из микрофона: снимок настройки, дальше — set_voice_commands на лету
+        if bool(getattr(settings, "voice_commands_enabled", False)) and self._on_voice_command is not None:
+            self._voice_on.set()
         self._translator = translator
         self._translator_factory = translator_factory if callable(translator_factory) else None
         self._on_translation = on_translation if callable(on_translation) else (lambda _u: None)
@@ -414,6 +420,19 @@ class Session:
         if event.kind != "final":
             self._on_text(event)
             return
+        # этап 1: «Вокс, …» из своего микрофона — служебная фраза, а не реплика: не кладём
+        # её в транскрипт, не показываем в ленте и не скармливаем подсказкам. Слушаем только
+        # микрофон «Я»: собеседник, позвавший свой «вокс», — просто разговор.
+        voice_on = getattr(self, "_voice_on", None)
+        voice_handler = getattr(self, "_on_voice_command", None)
+        if voice_on is not None and voice_handler is not None and voice_on.is_set() and event.source == SOURCE_MIC:
+            command = detect_voice_command(event.text)
+            if command is not None:
+                try:
+                    voice_handler(command, event)
+                except Exception:  # noqa: BLE001 — команда не должна ронять запись разговора
+                    log.exception("Голосовая команда «Вокс» не исполнилась")
+                return
         utterance = Utterance(event.speaker, event.start, event.text, event.end, event.source, event.speaker,
                               marks=event.marks)
         echoes: list[Utterance] = []  # старые реплики микрофона, оказавшиеся эхом этой фразы
@@ -532,6 +551,10 @@ class Session:
     def add_mark(self, text: str = "Отметка") -> None:
         """Отметка момента: «тут обсуждали баг». В транскрипте и в запросе к Claude видна как ★."""
         self._add_note(SOURCE_MARK, text)
+
+    def add_note(self, text: str) -> None:
+        """Служебная строка в транскрипт (этап 1: задача голосом видна в ленте, но не реплика человека)."""
+        self._add_note(SOURCE_NOTE, text if isinstance(text, str) else "")
 
     def _add_note(self, source: str, text: str) -> None:
         now = self.elapsed()
@@ -793,6 +816,17 @@ class Session:
             self._noise_on.set()
         elif enabled is False:
             self._noise_on.clear()
+
+    def set_voice_commands(self, enabled: object) -> None:
+        """Команды «Вокс» на лету (этап 1): тумблер в настройках во время записи — без перезапуска.
+
+        Только настоящие True/False переключают; работает лишь когда сессия получила
+        обработчик команд от контроллера (без него перехватывать некому и нечего).
+        """
+        if enabled is True and self._on_voice_command is not None:
+            self._voice_on.set()
+        elif enabled is False:
+            self._voice_on.clear()
 
     def set_screen_enabled(self, enabled: object) -> None:
         """Переключение записи экрана на лету (M1 шаг 6, AC-13.2; решает OQ-1).

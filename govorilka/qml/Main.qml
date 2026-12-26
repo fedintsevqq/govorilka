@@ -190,6 +190,39 @@ ApplicationWindow {
                 }
             }
 
+            // этап 1: индикатор голосовых команд «Вокс» — виден, пока функция включена; клик открывает настройки
+            Rectangle {
+                visible: window.opts.voice_commands_enabled === true
+                implicitHeight: 34
+                implicitWidth: voxPillRow.implicitWidth + 24
+                radius: 17
+                color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, Theme.dark ? 0.16 : 0.10)
+                border.color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.5)
+                Accessible.name: "Голосовые команды «Вокс» включены"
+                Row {
+                    id: voxPillRow
+                    anchors.centerIn: parent
+                    spacing: 7
+                    Rectangle {
+                        width: 7; height: 7; radius: 3.5
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: window.live ? Theme.success : Theme.textSecondary
+                    }
+                    Text { text: "Вокс слушает"; font.pixelSize: 13; color: Theme.text; anchors.verticalCenter: parent.verticalCenter }
+                }
+                MouseArea {
+                    id: voxMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: settingsWindow.openAt("dictation")
+                }
+                Tip {
+                    shown: voxMouse.hovered === true
+                    text: "Голосовые команды «Вокс» включены: скажите «Вокс, отметка», «Вокс, запиши задачу: …» или «Вокс, что решили?» своему микрофону. Служебные фразы в транскрипт не попадают"
+                }
+            }
+
             // подсказки в звонке — своя кнопка в шапке: включаются и во время записи, видно, готова ли модель
             AbstractButton {
                 id: hintsButton

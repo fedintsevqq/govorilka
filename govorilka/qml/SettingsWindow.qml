@@ -267,6 +267,7 @@ Window {
         open()
         if (section === "summary") Qt.callLater(() => { scroll.contentItem.contentY = Math.max(0, summarySection.y - 12) })
         if (section === "assistant") Qt.callLater(() => { scroll.contentItem.contentY = Math.max(0, assistantSection.y - 12) })
+        if (section === "dictation") Qt.callLater(() => { scroll.contentItem.contentY = Math.max(0, dictationSection.y - 12) })
     }
     function showAssistant() { scroll.contentItem.contentY = Math.max(0, assistantSection.y - 12) }   // для снимков
     function showUpdates() { scroll.contentItem.contentY = Math.max(0, updatesSection.y - 12) }   // для снимков интерфейса
@@ -349,6 +350,7 @@ Window {
             }
 
             Section {
+                id: dictationSection
                 heading: "Диктовка"
                 ToggleRow {
                     title: "Диктовка в любое поле"
@@ -361,6 +363,12 @@ Window {
                     hint: "В простое Говорилка слушает микрофон и ждёт слово «Вокс»: услышала — спросит команду («останови запись», «подведи итоги»). Распознавание — только на этом компьютере, разговор никуда не уходит. Во время записи и диктовки прослушка выключена."
                     checked: win.draft.vox_wake_enabled === true
                     onToggled: (v) => win.setValue("vox_wake_enabled", v)
+                }
+                ToggleRow {
+                    title: "Команды «Вокс» во время записи"
+                    hint: "Скажите в микрофон «Вокс, отметка», «Вокс, запиши задачу: …» или «Вокс, что решили?» — Говорилка поставит ★, запишет задачу в итоги или ответит подсказкой. Слушается только ваш микрофон, не собеседники; служебные фразы в транскрипт не попадают. Всё обрабатывается на этом компьютере."
+                    checked: win.draft.voice_commands_enabled === true
+                    onToggled: (v) => win.setValue("voice_commands_enabled", v)
                 }
                 RowLayout {
                     Layout.fillWidth: true

@@ -27,11 +27,11 @@ from govorilka.audio import AudioError
 from govorilka.audio_base import PermissionDeniedError
 from urllib.parse import quote
 
-from govorilka import ai, assistant, brief, desktop_apps, docx_export, export, features, glossary, hwpreset, memory, models, search, screenrec, secrets_store, summary, textclean, tts, updates, version, vox, words
+from govorilka import ai, assistant, brief, desktop_apps, docx_export, export, features, glossary, hwpreset, memory, models, search, screenrec, secrets_store, summary, textclean, tts, updates, version, voice_commands, vox, words
 from govorilka.claude_bridge import ClaudeNotFoundError, build_prompt, open_in_claude
 from govorilka.dictation import Dictation, SpeechGate
 from govorilka.wakeword import WakeCapture
-from govorilka.config import FROZEN, DATA_DIR, SOURCE_MIC, SOURCE_SYSTEM, SPEAKER_FILE, SPEAKER_OTHERS, Settings, load_settings, save_settings
+from govorilka.config import FROZEN, DATA_DIR, SOURCE_MARK, SOURCE_MIC, SOURCE_NOTE, SOURCE_SYSTEM, SPEAKER_FILE, SPEAKER_OTHERS, Settings, load_settings, save_settings
 from govorilka.engines import Engines, load_engines
 from govorilka.filejob import CANCELLED, FileJob
 from govorilka.hotkeys import (
@@ -190,6 +190,8 @@ class Controller:
         self.recognition_latency_s = -1.0  # волна 0 шаг 3 / LT-1 шаг 0: медиана окна замеров «сказал → текст»; -1 — ещё неизвестно
         self._latency_samples: list[float] = []  # последние честные задержки этой записи (окно медианы)
         self._assistant: assistant.CallAssistant | None = None
+        self._voice_tasks: list[str] = []  # этап 1: задачи, надиктованные «Вокс, запиши задачу: …» в этой записи
+        self._voice_tasks_lock = threading.Lock()
         self._dictation_lock = threading.Lock()
         self._wake_lock = threading.Lock()  # фоновая прослушка «Вокс» (wakeword.WakeCapture): живёт только в простое
         self._wake: WakeCapture | None = None
@@ -605,6 +607,7 @@ class Controller:
                 on_notice=self.listener.on_status,
                 screen_source=self._take_screen_source(),
                 disk_low_dialog=self._disk_low_dialog,
+                on_voice_command=self._session_voice_command,
             )
             session.start()
         except PermissionDeniedError as exc:
@@ -623,6 +626,8 @@ class Controller:
             return
         self.session = session
         self.transcript = session.transcript
+        with self._voice_tasks_lock:  # этап 1: голосовые задачи — на эту запись, прошлые не тянутся
+            self._voice_tasks = []
         self.last_file = session.path
         self.listener.on_transcript(session.transcript, session.path)
         self._set_state(AppState.RECORDING)
@@ -802,6 +807,91 @@ class Controller:
         self.session.add_mark()
         self.listener.on_status("Момент отмечен ★")
         return True
+
+    # ---------- голосовые команды «Вокс» в микрофоне (этап 1) ----------
+
+    @property
+    def voice_tasks(self) -> list[str]:
+        """Задачи, надиктованные голосом в этой записи (копия: список живёт под замком)."""
+        with self._voice_tasks_lock:
+            return list(self._voice_tasks)
+
+    def _session_voice_command(self, command: voice_commands.VoiceCommand, event: object) -> None:
+        """Обработчик сессии: исполнить команду и показать подтверждение человеку.
+
+        Приходит из потока распознавания: короткая фраза в статус — визуальное подтверждение,
+        что «Вокс» услышан (голосом те же слова произносит кнопочный путь Vox).
+        """
+        self.listener.on_status(self.handle_voice_command(command))
+
+    def handle_voice_command(self, command: voice_commands.VoiceCommand) -> str:
+        """Исполнить голосовую команду «Вокс»: отметка, задача голосом, подсказка по 2 минутам.
+
+        Возвращает короткую фразу человеку. Служебная фраза в транскрипт не попадает
+        (сессия перехватила её раньше), задача видна служебной строкой и уходит в итоги.
+        """
+        if not isinstance(command, voice_commands.VoiceCommand):
+            return voice_commands.HELP_TEXT
+        session = self.session
+        if command.action == "mark":
+            if session is None:
+                return "Отметка ставится во время записи."
+            session.add_mark(command.arg or "Отметка")
+            return "Отметил ★"
+        if command.action == "task":
+            task = command.arg.strip()
+            if not task:
+                return "Не расслышал задачу: скажите «Вокс, запиши задачу: …»."
+            with self._voice_tasks_lock:
+                self._voice_tasks.append(task)
+            if session is not None:
+                session.add_note(f"Задача голосом: {task}")
+            return "Записал задачу."
+        if command.action == "hint":
+            return self.ask_hint()
+        if command.action == "wake":
+            return "Слушаю."
+        return voice_commands.HELP_TEXT
+
+    def ask_hint(self) -> str:
+        """«Вокс, подскажи»: последние две минуты разговора — в движок подсказок, ответ — в его окно.
+
+        Работает и при выключенных автоподсказках: помощник на время записи уже запущен
+        настройкой assistant_enabled, а вопрос здесь задаёт сам пользователь.
+        """
+        helper = self._assistant
+        if helper is None:
+            return ("Подсказки выключены: включите их, и «Вокс, подскажи» станет отвечать "
+                    "по последним двум минутам разговора.")
+        lines = self._recent_lines(120.0)
+        helper.ask_context("Что решили, о чём договорились в последние две минуты? Ответь коротко.", lines)
+        return "Подсказка — в окне подсказок."
+
+    def _recent_lines(self, window_s: float) -> list[str]:
+        """Реплики последних window_s секунд записи («Кто: текст»): контекст голосовой подсказки."""
+        transcript = self.transcript
+        if transcript is None:
+            return []
+        utterances = transcript.utterances
+        if not utterances:
+            return []
+        now = max(u.end if u.end >= 0 else u.start for u in utterances)
+        return [f"{u.speaker}: {u.text}" for u in utterances
+                if u.text and u.source not in (SOURCE_MARK, SOURCE_NOTE) and (u.end if u.end >= 0 else u.start) >= now - window_s]
+
+    def with_voice_tasks(self, summary_text: str) -> str:
+        """Итоги + голосовые задачи разделом «Задачи»: в итоговый Markdown и в чек-лист.
+
+        Без голосовых задач текст как есть; уже вплетённые (пометка «создано голосом»)
+        второй раз не добавляются.
+        """
+        if not isinstance(summary_text, str):
+            return summary_text
+        tasks = self.voice_tasks
+        if not tasks or "создано голосом" in summary_text:
+            return summary_text
+        section = "## Задачи\n\n" + "\n".join(f"- [ ] {task} (создано голосом)" for task in tasks)
+        return summary_text.rstrip() + "\n\n" + section + "\n"
 
     def edit_mark(self, utterance: object, text: str | None) -> tuple[bool, bool]:
         """Подписать отметку своими словами («обсуждали баг по оплате») или убрать её (text=None).
@@ -1020,6 +1110,8 @@ class Controller:
             target = Path(target)  # путь строкой от окна — нормальный; мусором — русская ошибка ниже
         except (TypeError, ValueError) as exc:
             raise ValueError("Не указан файл для сохранения") from exc
+        if target.suffix.lower() != ".txt":  # этап 1: голосовые задачи едут в итоговый Markdown (и Word/пакет)
+            self.transcript.summary = self.with_voice_tasks(self.transcript.summary)
         if target.suffix.lower() == ".docx":  # Word: zip с XML внутри, обычной записью текста тут не обойтись
             docx_export.write(target, self.transcript.to_markdown())
             return f"Сохранено: {target}"
@@ -1077,7 +1169,7 @@ class Controller:
             raise summary.SummaryError("Отменено")
         if not result:
             raise summary.SummaryError("Модель вернула пустой ответ. Попробуйте ещё раз или выберите другую модель")
-        transcript.summary = result
+        transcript.summary = self.with_voice_tasks(result)
         if path is not None:
             try:
                 write_atomic(path, transcript.to_markdown())
@@ -1245,6 +1337,13 @@ class Controller:
         запись, пауза, отметка, итоги и память созвонов. Длинные ответы (итоги, память) показываются
         в окне; голосом их читает бэкенд.
         """
+        # этап 1: новые голосовые команды (задача/подсказка) разбирает строгий разбор voice_commands;
+        # кнопочная фраза уже без разбудителя, полная — с ним: пробуем оба входа, остальное — vox.parse
+        spoken = voice_commands.detect(text) or voice_commands.parse_rest(text)
+        if spoken is not None and spoken.action in ("task", "hint"):
+            return self.handle_voice_command(spoken)
+        if spoken is not None and spoken.action == "mark" and spoken.arg:
+            return self.handle_voice_command(spoken)
         cmd = vox.parse(text)
         if cmd.action == "record_start":
             if self.state in (AppState.RECORDING, AppState.PAUSED):
@@ -1445,6 +1544,14 @@ class Controller:
                         apply_noise(settings.noise_suppression)
                     except Exception:  # noqa: BLE001 — переключение шумодава не должно ронять запись разговора
                         log.exception("Не применил переключение шумоподавления на лету")
+            if before.voice_commands_enabled != settings.voice_commands_enabled and self.session is not None:
+                # этап 1: команды «Вокс» включаются/выключаются на лету, запись не прерывается
+                apply_voice = getattr(self.session, "set_voice_commands", None)
+                if callable(apply_voice):
+                    try:
+                        apply_voice(settings.voice_commands_enabled)
+                    except Exception:  # noqa: BLE001 — переключение команд не должно ронять запись разговора
+                        log.exception("Не применил переключение голосовых команд на лету")
             if before.record_screen != settings.record_screen and self.session is not None:
                 # M1 шаг 6 (AC-13.2): чип/трей/настройки едины; выключение видео — сразу, включение — со следующей записи
                 apply_screen = getattr(self.session, "set_screen_enabled", None)

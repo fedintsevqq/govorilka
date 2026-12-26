@@ -319,6 +319,7 @@ class CallAssistant:
         self._stop_server = stop_server
         self._endpoint: ChatEndpoint | None = None
         self._context: deque[str] = deque(maxlen=MAX_CONTEXT_LINES)  # помним весь разговор: реплики подбираются по теме
+        self._pending_context: list[str] | None = None  # контекст одного вопроса («Вокс, что решили?»); None — обычный
         self._last_other = ""
         self._questions: queue.Queue[str | None] = queue.Queue(maxsize=8)  # свежих вопросов много не бывает
         self._generation = 0  # номер текущего вопроса: новый вопрос обрывает ответ на старый
@@ -361,6 +362,17 @@ class CallAssistant:
             return False
         self._ask(last)
         return True
+
+    def ask_context(self, question: str, context: list[str]) -> None:
+        """Вопрос по заданному контексту (этап 1: «Вокс, что решили?» — последние две минуты).
+
+        Контекст разговора целиком не нужен: контроллер сам нарезал последние реплики.
+        Берётся только на этот вопрос; следующий пойдёт по обычному контексту звонка.
+        """
+        pending = [line for line in context if isinstance(line, str)] if isinstance(context, (list, tuple)) else []
+        with self._lock:
+            self._pending_context = pending or None
+        self._ask(question if isinstance(question, str) else "")
 
     def _ask(self, question: str) -> None:
         with self._lock:
@@ -419,7 +431,8 @@ class CallAssistant:
     def _answer(self, question: str) -> None:
         with self._lock:
             generation = self._generation
-            context = list(self._context)
+            context = self._pending_context if self._pending_context is not None else list(self._context)
+            self._pending_context = None  # заданный контекст — только на этот вопрос
         stale = lambda: self._generation != generation or self._closed.is_set()  # noqa: E731
         self._on_event("question", question)
         try:
