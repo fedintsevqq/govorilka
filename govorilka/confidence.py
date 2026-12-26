@@ -66,8 +66,10 @@ def align_tokens(raw: str, tokens: list[str] | tuple[str, ...] | None,
             continue  # токен мусором — пару пропускаем, а не AttributeError на strip
         try:
             value = float(logprob)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue  # оценка мусором — слова этой пары просто без оценки
+        if not math.isfinite(value):
+            continue  # NaN/inf — сбой модели, а не оценка: слово останется без оценки, а не «уверенность 1.0»
         piece = token.strip("▁_ ").strip(".,!?;:()…«»\"' ").lower().replace("ё", "е")
         if not piece:
             continue
@@ -82,7 +84,8 @@ def align_tokens(raw: str, tokens: list[str] | tuple[str, ...] | None,
     scores: dict[int, float] = {}
     for i, probs in per_word.items():
         if probs:
-            scores[i] = min(1.0, math.exp(sum(probs) / len(probs)))  # logprob → вероятность (и не выше 1)
+            # logprob → вероятность; среднее выше нуля (мусор/переполнение) клампим в 1.0, а не падаем в exp
+            scores[i] = math.exp(min(sum(probs) / len(probs), 0.0))
     return scores
 
 

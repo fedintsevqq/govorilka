@@ -25,6 +25,21 @@ def test_align_tokens_mismatched_input_is_empty():
     assert confidence.align_tokens("текст", None, None) == {}
 
 
+def test_align_tokens_ignores_non_finite_and_huge_logprobs():
+    # мусорная оценка не отравляет слово: NaN раньше превращался в «уверенность 1.0»
+    # (слово никогда не подсвечивалось, и соседняя честная оценка терялась),
+    # а огромные значения роняли exp OverflowError-ом прямо в assess
+    assert confidence.align_tokens("привет", ["привет"], [float("nan")]) == {}
+    assert confidence.align_tokens("привет", ["привет"], [float("inf")]) == {}
+    assert confidence.align_tokens("привет", ["привет"], [float("-inf")]) == {}
+    assert confidence.align_tokens("привет", ["привет"], [10**400]) == {}
+    assert confidence.align_tokens("привет", ["привет"], [1e6]) == {0: 1.0}  # конечная огромная — максимум уверенности, без падения
+    scores = confidence.align_tokens("привет мир", ["привет", "мир"], [float("nan"), math.log(0.2)])
+    assert 0 not in scores and abs(scores[1] - 0.2) < 1e-6
+    scores = confidence.align_tokens("привет", ["при", "вет"], [float("nan"), math.log(0.2)])
+    assert abs(scores[0] - 0.2) < 1e-6  # честная низкая оценка NaN-ом не стирается
+
+
 def test_align_tokens_accepts_e_instead_of_io(monkeypatch):
     # токены CTC могут писать «елка» там, где текст распознавания — «ёлка»: оценка не должна теряться
     monkeypatch.setattr(confidence.words, "known", lambda w: True)
