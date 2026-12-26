@@ -26,7 +26,7 @@ import numpy as np
 from PySide6.QtCore import Property, QMimeData, QObject, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QCursor, QDesktopServices, QGuiApplication, QWindow
 
-from govorilka import actions, confidence, words
+from govorilka import actions, confidence, exporters, words
 from govorilka.audio_base import PermissionDeniedError
 from govorilka.config import CHOICES, DATA_DIR, MODELS_DIR, SAMPLE_RATE, SOURCE_MIC, SOURCE_SYSTEM, Settings
 from govorilka.controller import AppState, ClaudeResult, Controller, Listener
@@ -1222,6 +1222,56 @@ class Backend(QObject):
             return
         QGuiApplication.clipboard().setText(actions.to_markdown(items))
         self.toast.emit("Задачи скопированы чек-листом", "success")
+
+    def _actions_context(self) -> tuple[str, str, str]:
+        """Контекст созвона для экспорта задач: заголовок, описание и ссылка на протокол."""
+        transcript = self._transcript
+        title = transcript.title if transcript is not None else ""
+        started = transcript.started_at if transcript is not None else None
+        heading = f"«{title}» {started:%d.%m.%Y}" if title and started else (title or "Созвон")
+        notes = f"Задача из итогов созвона «{title}» ({started:%d.%m.%Y})" if title and started else "Задача из итогов созвона"
+        protocol_file = self.controller.last_file
+        protocol = str(protocol_file.name) if protocol_file is not None else ""
+        return heading, notes, protocol
+
+    @Slot(str)
+    @safe_slot
+    def exportActionsIcs(self, url: str) -> None:  # noqa: N802
+        """Этап 2: все задачи итогов — в календарный файл .ics (RFC 5545, по VTODO на задачу)."""
+        items = self._actions_list()
+        if not items:
+            self.toast.emit("В итогах нет задач", "info")
+            return
+        heading, notes, _protocol = self._actions_context()
+        seed = ""
+        if self._transcript is not None:
+            seed = f"{self._transcript.started_at.isoformat()}|{self._transcript.title}"
+        text = exporters.tasks_to_ics(items, title=heading, context=notes, uid_seed=seed)
+        try:
+            path = to_path(url)
+            if path.suffix.lower() != ".ics":
+                path = path.with_suffix(".ics")
+            from govorilka.transcript import write_atomic
+
+            write_atomic(path, text)
+        except (OSError, ValueError) as exc:
+            log.warning("Не сохранился файл задач .ics: %s", exc)
+            self.toast.emit("Не сохранил календарный файл: проверьте место на диске и выбранную папку", "error")
+            return
+        self.toast.emit(f"Задачи сохранены в {path.name}: {len(items)} шт.", "success")
+
+    @Slot()
+    @safe_slot
+    def copyActionsTracker(self) -> None:  # noqa: N802
+        """Этап 2: невыполненные задачи — списком для трекера (YouTrack/Jira) с контекстом и ссылкой на протокол."""
+        items = self._actions_list()
+        heading, _notes, protocol = self._actions_context()
+        text = exporters.tracker_text(items, heading=heading, protocol=protocol)
+        if not text:
+            self.toast.emit("Невыполненных задач нет", "info")
+            return
+        QGuiApplication.clipboard().setText(text)
+        self.toast.emit("Задачи для трекера скопированы", "success")
 
     @Slot(str)
     @safe_slot
