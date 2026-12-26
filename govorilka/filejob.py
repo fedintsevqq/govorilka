@@ -21,6 +21,7 @@ import numpy as np
 from govorilka.chapters import boundaries as chapter_boundaries
 from govorilka.config import DATA_DIR, SAMPLE_RATE, SOURCE_FILE, SPEAKER_FILE, Settings
 from govorilka.engines import Engines
+from govorilka import project_glossary
 from govorilka.pipeline import PhraseProcessor, TextEvent
 from govorilka.segmenter import Segmenter
 from govorilka.speakers import Diarizer
@@ -126,6 +127,8 @@ class FileJob:
         self.saver = AutoSaver(self.transcript, getattr(settings, "transcripts_path", None) or DATA_DIR)
         self._engines = engines
         self._diarize = bool(getattr(settings, "split_speakers", False))
+        # этап 3: термины проекта из настроек — та же фонетическая правка, что в живой записи
+        self._glossary_terms = project_glossary.parse_terms(getattr(settings, "project_glossary", ""))
         self._on_text = on_text
         self._on_progress = on_progress
         self._on_done = on_done
@@ -182,7 +185,7 @@ class FileJob:
         self.diarizer = diarizer
         processor = PhraseProcessor(
             SOURCE_FILE, SPEAKER_FILE, self._engines.recognizer, self._collect, diarizer,
-            on_relabel=self.transcript.relabel,
+            on_relabel=self.transcript.relabel, glossary_terms=self._glossary_terms,
         )
         segmenter = Segmenter(detector=self._engines.vad.detector())
         reported = -1.0

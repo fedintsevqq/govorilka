@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import queue
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -56,6 +56,7 @@ class PhraseProcessor:
         diarizer: Diarizer | None = None,
         on_problem: Callable[[str], None] = lambda _: None,
         on_relabel: Callable[[str, dict[float, str]], None] = lambda _source, _labels: None,
+        glossary_terms: Iterable[str] = (),  # этап 3: термины проекта для фонетической правки (tidy)
     ) -> None:
         self.source = source
         # колбэки мусором: тихие заглушки, а не TypeError из _report_failure в поток записи
@@ -67,6 +68,8 @@ class PhraseProcessor:
         self._on_problem = on_problem if callable(on_problem) else (lambda _m: None)
         self._failures = 0  # подряд не распознанных фраз
         self._diarizer_broken = False
+        self._glossary_terms = tuple(t for t in glossary_terms if isinstance(t, str)) \
+            if isinstance(glossary_terms, (list, tuple)) else ()
 
     def handle(self, event: SegmentEvent) -> None:
         if not isinstance(event, SegmentEvent):
@@ -94,7 +97,7 @@ class PhraseProcessor:
         if event.kind == "final" and not result.text:
             self._emit("discard", self.speaker, "", event.start, end)
             return
-        text = textclean.tidy(result.text)  # и черновики показываются читаемыми: без запинок и с терминами
+        text = textclean.tidy(result.text, (), self._glossary_terms)  # и черновики показываются читаемыми: без запинок и с терминами
         if event.kind == "final" and not text:  # из «ну, э-э» ничего не осталось — пустая реплика не нужна
             self._emit("discard", self.speaker, "", event.start, end)
             return

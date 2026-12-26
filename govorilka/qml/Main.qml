@@ -529,6 +529,34 @@ ApplicationWindow {
                         ChipToggle { enabled: window.idle || window.live; text: "Экран"; iconName: "window"; checked: window.opts.record_screen; onToggled: backend.setOption("record_screen", checked); tip: "Писать экран в видео рядом с расшифровкой. Во время записи выключение остановит видео сразу, включение подействует со следующей записи" }
                     }
 
+                    // этап 3: быстрый доступ к терминам проекта перед звонком (Enter применяет; действует со следующей записи)
+                    Rectangle {
+                        visible: window.idle
+                        Layout.fillWidth: true
+                        Layout.topMargin: 8
+                        implicitHeight: 36
+                        radius: 12
+                        color: Theme.core
+                        border.color: glossaryQuick.activeFocus ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.6) : Theme.shellLine
+                        TextField {
+                            id: glossaryQuick
+                            anchors.fill: parent
+                            leftPadding: 12
+                            color: Theme.text
+                            placeholderText: "Термины проекта через запятую: Р7-Офис, YouTrack…"
+                            placeholderTextColor: Theme.textTertiary
+                            font.pixelSize: 12
+                            selectByMouse: true
+                            background: Item {}
+                            text: window.opts.project_glossary || ""
+                            onAccepted: backend.setOption("project_glossary", text)
+                        }
+                        Tip {
+                            shown: glossaryQuick.activeFocus === true
+                            text: "Говорилка будет править услышанные варианты в эти написания сама («ютрек» → «YouTrack») и подскажет их модели итогов. Enter — применить; действует со следующей записи"
+                        }
+                    }
+
                     Item { Layout.fillHeight: true }
 
                     Text {
@@ -826,7 +854,7 @@ ApplicationWindow {
         title: "Сохранить транскрипт"
         fileMode: FileDialog.SaveFile
         defaultSuffix: "md"
-        nameFilters: ["Markdown (*.md)", "Markdown для Obsidian и Notion (*.md)", "Текст (*.txt)", "Word (*.docx)", "PDF (*.pdf)", "Пакет созвона (*.zip)"]
+        nameFilters: ["Markdown (*.md)", "Markdown для Obsidian и Notion (*.md)", "Текст (*.txt)", "Word (*.docx)", "PDF (*.pdf)", "Пакет созвона (*.zip)", "Субтитры SRT (*.srt)", "Субтитры WebVTT (*.vtt)"]
         // расширение приводит программа к выбранному формату: «Word» без точки в имени — файл будет .docx
         onAccepted: backend.saveAs(selectedFile, selectedNameFilter)
     }

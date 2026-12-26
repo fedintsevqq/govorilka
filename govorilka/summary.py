@@ -898,11 +898,20 @@ TEMPLATE_SYSTEMS: dict[str, str] = {
 }
 
 
-def template_system(template: object) -> str:
-    """Системный промпт под шаблон: общий SYSTEM плюс специализация типа встречи; мусор — общий."""
-    if not isinstance(template, str):
-        return SYSTEM
-    return SYSTEM + TEMPLATE_SYSTEMS.get(template, "")
+def template_system(template: object, glossary: object = "") -> str:
+    """Системный промпт под шаблон: общий SYSTEM плюс тип встречи и термины проекта (этап 3).
+
+    Термины проекта модель пишет именно так, как перечислил человек, — иначе «ютрек»
+    в её ответе останется «ютреком». Список обрезается: системный промпт не резиновый.
+    """
+    text = SYSTEM + (TEMPLATE_SYSTEMS.get(template, "") if isinstance(template, str) else "")
+    if isinstance(glossary, str) and glossary.strip():
+        from govorilka import project_glossary
+
+        terms = project_glossary.parse_terms(glossary)
+        if terms:
+            text += f" Термины проекта пиши именно так: {', '.join(terms[:12])}."
+    return text
 
 
 def clean_answer(text: str) -> str:
@@ -1034,7 +1043,8 @@ def split_transcript(text: str, limit: int = CHUNK_CHARS) -> list[str]:
 
 
 def summarize(server: LlamaServer, transcript: str, on_status: Callable[[str], None] = lambda _: None,
-              cancelled: Callable[[], bool] = lambda: False, template: str = "", length: str = "standard") -> str:
+              cancelled: Callable[[], bool] = lambda: False, template: str = "", length: str = "standard",
+              glossary: str = "") -> str:
     """Итоги разговора. Длинный разговор сначала сжимается по частям в заметки, потом из заметок — итоги.
 
     template — шаблон итогов («», standup, one_on_one, client, team, deal): какой разбор вести.
@@ -1049,7 +1059,7 @@ def summarize(server: LlamaServer, transcript: str, on_status: Callable[[str], N
     on_status = on_status if callable(on_status) else (lambda _s: None)
     cancelled = cancelled if callable(cancelled) else (lambda: False)
     fmt = template_format(template) + length_instruction(length)
-    system = template_system(template)  # финальная сборка — системным промптом выбранного шаблона
+    system = template_system(template, glossary)  # финальная сборка — системным промптом выбранного шаблона
     chunks = split_transcript(transcript)
     if len(chunks) == 1:
         on_status("Составляю итоги…")

@@ -160,6 +160,7 @@ class Settings:
     dictation_enabled: bool = True  # диктовка в любое поле: зажал комбинацию, сказал, отпустил — текст у курсора
     vox_wake_enabled: bool = False  # wake-word «Вокс»: в простое Говорилка слушает микрофон ради слова «вокс» (выключено: микрофон в фоне — только по явному согласию)
     voice_commands_enabled: bool = False  # команды «Вокс» со слов пользователя в микрофон во время записи: отметка, задача голосом, подсказка (см. voice_commands.py; безопасный дефолт — выключено)
+    project_glossary: str = ""  # этап 3: термины проекта через запятую («Р7-Офис, TestIT, YouTrack»): фонетическая правка ASR + подсказка итогам (см. project_glossary.py)
     dictation_hotkey: str = DEFAULT_DICTATION_HOTKEY
     assistant_voice: bool = False  # озвучивать ответы подсказок голосом (Piper, см. govorilka/tts.py)
     assistant_voice_id: str = "dmitri"  # голос: dmitri (мужской) или irina (женский)

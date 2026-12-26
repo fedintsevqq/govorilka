@@ -32,7 +32,7 @@ from govorilka.screen_backends import ScreenTarget, default_screen_source
 from govorilka.screenrec import RecordingInfo, ScreenError, ScreenRecorder, auto_preset, sanitize_fps, sanitize_resolution, video_path_for, write_sidecar
 from govorilka.speakers import Diarizer
 from govorilka.transcript import AutoSaver, Transcript, Utterance
-from govorilka import windownames
+from govorilka import project_glossary, windownames
 from govorilka.voice_commands import VoiceCommand, detect as detect_voice_command
 
 log = logging.getLogger(__name__)
@@ -174,6 +174,8 @@ class Session:
         self._voice_on = threading.Event()  # команды «Вокс» из микрофона: снимок настройки, дальше — set_voice_commands на лету
         if bool(getattr(settings, "voice_commands_enabled", False)) and self._on_voice_command is not None:
             self._voice_on.set()
+        # этап 3: термины проекта — снимок настройки на запись (как _translate_on выше)
+        self._glossary_terms = project_glossary.parse_terms(getattr(settings, "project_glossary", ""))
         self._translator = translator
         self._translator_factory = translator_factory if callable(translator_factory) else None
         self._on_translation = on_translation if callable(on_translation) else (lambda _u: None)
@@ -250,7 +252,7 @@ class Session:
             self._diarizers[name] = diarizer
         processor = PhraseProcessor(
             name, speaker, recognizer, self._handle_text, diarizer, on_problem=self._notify,
-            on_relabel=self._relabel,
+            on_relabel=self._relabel, glossary_terms=self._glossary_terms,
         )
         canceller = self._canceller
         denoiser = self._denoisers.get(name)  # источник вне словаря — без шумодава, как раньше

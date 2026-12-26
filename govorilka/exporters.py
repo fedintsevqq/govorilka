@@ -15,7 +15,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from govorilka import actions
 from govorilka.caldav import _fold_line
 
-__all__ = ["next_business_day", "tasks_to_ics", "tracker_text"]
+__all__ = ["next_business_day", "tasks_to_ics", "to_srt", "to_vtt", "tracker_text"]
 
 
 def next_business_day(today: date) -> date:
@@ -149,3 +149,105 @@ def tracker_text(items: object, *, heading: str = "", protocol: str = "", style:
         lines.append("")
         lines.append(f"Протокол: {ref}")
     return "\n".join(lines) + "\n"
+
+
+# ---------- субтитры (этап 3): SRT / WebVTT из реплик записи ----------
+
+SUBTITLE_MAX_CHARS = 90  # длиннее — реплика режется на блоки с пропорциональной интерполяцией времени
+
+
+def _seconds(value: object, default: float = 0.0) -> float:
+    try:
+        return float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _stamp_subtitle(seconds: float, separator: str) -> str:
+    """Секунды — в таймкод HH:MM:SS<sep>mmm (SRT: запятая, VTT: точка)."""
+    total_ms = max(0, int(round(seconds * 1000)))
+    hours, rem = divmod(total_ms, 3_600_000)
+    minutes, rem = divmod(rem, 60_000)
+    secs, ms = divmod(rem, 1000)
+    return f"{hours:02d}:{minutes:02d}:{secs:02d}{separator}{ms:03d}"
+
+
+def _split_words(text: str, limit: int = SUBTITLE_MAX_CHARS) -> list[str]:
+    """Реплика — в куски не длиннее limit по словам; одно сверхдлинное слово режется по символам."""
+    pieces: list[str] = []
+    current = ""
+    for raw_word in text.split():
+        word = raw_word
+        while len(word) > limit:  # слово длиннее блока: режем жёстко, ничего не теряя
+            if current:
+                pieces.append(current)
+                current = ""
+            pieces.append(word[:limit])
+            word = word[limit:]
+        candidate = f"{current} {word}".strip() if current else word
+        if len(candidate) <= limit:
+            current = candidate
+        else:
+            pieces.append(current)
+            current = word
+    if current:
+        pieces.append(current)
+    return pieces
+
+
+def subtitle_blocks(utterances: object) -> list[tuple[float, float, str]]:
+    """Реплики — в блоки субтитров (начало, конец, текст с именем спикера).
+
+    Длинные реплики (>90 символов) режутся на блоки по словам; время делится
+    пропорционально длине кусков. Служебные строки (отметки, паузы) в субтитрах не нужны.
+    """
+    from govorilka.transcript import SOURCE_MARK, SOURCE_NOTE
+
+    blocks: list[tuple[float, float, str]] = []
+    for utterance in utterances if isinstance(utterances, (list, tuple)) else []:
+        if utterance is None or not hasattr(utterance, "text"):
+            continue
+        text = getattr(utterance, "text", "")
+        if not isinstance(text, str) or not text.strip():
+            continue
+        if getattr(utterance, "source", "") in (SOURCE_MARK, SOURCE_NOTE):
+            continue
+        start = max(0.0, _seconds(getattr(utterance, "start", 0.0)))
+        end = _seconds(getattr(utterance, "end", -1.0), -1.0)
+        if end <= start:  # конец неизвестен (-1) или битый: даём реплике секунду
+            end = start + 1.0
+        speaker = getattr(utterance, "speaker", "")
+        prefix = f"[{speaker.strip()}]: " if isinstance(speaker, str) and speaker.strip() else ""
+        plain = " ".join(text.split())
+        pieces = _split_words(plain)
+        total = sum(len(piece) for piece in pieces) or 1
+        cursor = start
+        for index, piece in enumerate(pieces):
+            if index == len(pieces) - 1:
+                piece_end = end
+            else:
+                piece_end = cursor + (end - start) * (len(piece) / total)
+                piece_end = min(max(piece_end, cursor), end)
+            blocks.append((cursor, piece_end, prefix + piece))
+            cursor = piece_end
+    return blocks
+
+
+def to_srt(utterances: object) -> str:
+    """Реплики — в файл SubRip (.srt): таймкоды HH:MM:SS,mmm, нумерация с единицы."""
+    blocks = subtitle_blocks(utterances)
+    if not blocks:
+        return ""
+    parts = []
+    for number, (start, end, text) in enumerate(blocks, 1):
+        parts.append(f"{number}\n{_stamp_subtitle(start, ',')} --> {_stamp_subtitle(end, ',')}\n{text}\n")
+    return "\n".join(parts) + "\n"
+
+
+def to_vtt(utterances: object) -> str:
+    """Реплики — в WebVTT (.vtt): заголовок WEBVTT, таймкоды HH:MM:SS.mmm."""
+    blocks = subtitle_blocks(utterances)
+    parts = ["WEBVTT", ""]
+    for start, end, text in blocks:
+        parts.append(f"{_stamp_subtitle(start, '.')} --> {_stamp_subtitle(end, '.')}\n{text}\n")
+    return "\n".join(parts) + ("\n" if blocks else "")

@@ -335,15 +335,18 @@ def clean(text: str) -> str:
     return caps(numbers(dates(remove_fillers(text))))
 
 
-def tidy(text: str, names: Iterable[str] = ()) -> str:
+def tidy(text: str, names: Iterable[str] = (), terms: Iterable[str] = ()) -> str:
     """Текст сразу в читаемом виде: все слои чистки по порядку.
 
-    Запинки и цифры, имена (по известным), термины из словаря написаний, осечки распознавания
-    по словарю русского языка. Один и тот же порядок — в транскрипте, диктовке и черновиках.
+    Запинки и цифры, имена (по известным), термины из словаря написаний, термины проекта
+    фонетически (этап 3), осечки распознавания по словарю русского языка. Один и тот же
+    порядок — в транскрипте, диктовке и черновиках.
     """
-    from govorilka import glossary, lexicon, words  # отложенные импорты: словари грузятся по требованию
+    from govorilka import glossary, lexicon, project_glossary, words  # отложенные импорты: словари грузятся по требованию
 
     text = clean(text)
     text = lexicon.correct(text, names)
     text = glossary.correct(text)
-    return words.correct(text)
+    text = words.correct(text)
+    # этап 3: термины проекта — последним слоем: человек перечислил их явно, словарь слов их не правит
+    return project_glossary.correct(text, terms)

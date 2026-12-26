@@ -27,7 +27,7 @@ from govorilka.audio import AudioError
 from govorilka.audio_base import PermissionDeniedError
 from urllib.parse import quote
 
-from govorilka import ai, assistant, brief, desktop_apps, docx_export, export, features, glossary, hwpreset, memory, models, search, screenrec, secrets_store, summary, textclean, tts, updates, version, voice_commands, vox, words
+from govorilka import ai, assistant, brief, desktop_apps, docx_export, export, exporters, features, glossary, hwpreset, memory, models, search, screenrec, secrets_store, summary, textclean, tts, updates, version, voice_commands, vox, words
 from govorilka.claude_bridge import ClaudeNotFoundError, build_prompt, open_in_claude
 from govorilka.dictation import Dictation, SpeechGate
 from govorilka.wakeword import WakeCapture
@@ -1110,8 +1110,14 @@ class Controller:
             target = Path(target)  # путь строкой от окна — нормальный; мусором — русская ошибка ниже
         except (TypeError, ValueError) as exc:
             raise ValueError("Не указан файл для сохранения") from exc
-        if target.suffix.lower() != ".txt":  # этап 1: голосовые задачи едут в итоговый Markdown (и Word/пакет)
+        if target.suffix.lower() not in (".txt", ".srt", ".vtt"):  # этап 1: голосовые задачи — в итоговый Markdown
             self.transcript.summary = self.with_voice_tasks(self.transcript.summary)
+        if target.suffix.lower() == ".srt":  # этап 3: субтитры из тех же реплик с таймкодами
+            write_atomic(target, exporters.to_srt(self.transcript.utterances))
+            return f"Сохранено: {target}"
+        if target.suffix.lower() == ".vtt":
+            write_atomic(target, exporters.to_vtt(self.transcript.utterances))
+            return f"Сохранено: {target}"
         if target.suffix.lower() == ".docx":  # Word: zip с XML внутри, обычной записью текста тут не обойтись
             docx_export.write(target, self.transcript.to_markdown())
             return f"Сохранено: {target}"
@@ -1205,7 +1211,8 @@ class Controller:
         on_status("Спрашиваю нейросеть…")
         try:
             return summary.summarize(assistant.ApiChat(endpoint, cancelled), text, on_status, cancelled,
-                                     template=self.settings.summary_template, length=self.settings.summary_length)
+                                     template=self.settings.summary_template, length=self.settings.summary_length,
+                                     glossary=self.settings.project_glossary)
         except assistant.AssistantError as exc:
             if cancelled():
                 raise summary.SummaryError("Отменено") from None
@@ -1233,7 +1240,7 @@ class Controller:
         threading.Thread(target=stop_on_cancel, name="summary-cancel", daemon=True).start()
         try:
             return summary.summarize(server, text, on_status, cancelled, template=self.settings.summary_template,
-                                     length=self.settings.summary_length)
+                                     length=self.settings.summary_length, glossary=self.settings.project_glossary)
         except summary.SummaryError:
             if cancelled():
                 raise summary.SummaryError("Отменено") from None

@@ -26,7 +26,7 @@ import numpy as np
 from PySide6.QtCore import Property, QMimeData, QObject, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QCursor, QDesktopServices, QGuiApplication, QWindow
 
-from govorilka import actions, confidence, exporters, words
+from govorilka import actions, confidence, exporters, project_glossary, words
 from govorilka.audio_base import PermissionDeniedError
 from govorilka.config import CHOICES, DATA_DIR, MODELS_DIR, SAMPLE_RATE, SOURCE_MIC, SOURCE_SYSTEM, Settings
 from govorilka.controller import AppState, ClaudeResult, Controller, Listener
@@ -1272,6 +1272,28 @@ class Backend(QObject):
             return
         QGuiApplication.clipboard().setText(text)
         self.toast.emit("Задачи для трекера скопированы", "success")
+
+    @Slot(str)
+    @safe_slot
+    def importGlossary(self, url: str) -> None:  # noqa: N802
+        """Этап 3: термины проекта из файла (.txt: по одному на строку или через запятую) — в настройку."""
+        try:
+            raw = to_path(url).read_text(encoding="utf-8-sig")
+        except (OSError, ValueError) as exc:
+            log.warning("Не прочитался файл терминов: %s", exc)
+            self.toast.emit("Не прочитал файл терминов: проверьте, что он существует", "error")
+            return
+        fresh = project_glossary.parse_terms(raw)
+        current = project_glossary.parse_terms(self.controller.settings.project_glossary)
+        merged = current + [term for term in fresh if term.casefold() not in {t.casefold() for t in current}]
+        if len(merged) == len(current):
+            self.toast.emit("Новых терминов в файле нет", "info")
+            return
+        settings = map_to_settings(self.controller.settings, {"project_glossary": ", ".join(merged)})
+        self.controller.update_settings(settings)
+        self.settingsChanged.emit()
+        added = len(merged) - len(current)
+        self.toast.emit(f"Терминов проекта теперь {len(merged)} (добавлено {added})", "success")
 
     @Slot(str)
     @safe_slot
@@ -2665,6 +2687,10 @@ class Backend(QObject):
                 suffix, obsidian, pdf = ".docx", False, False
             elif "*.zip" in chosen:  # пакет созвона: собирает контроллер по расширению
                 suffix, obsidian, pdf = ".zip", False, False
+            elif "*.srt" in chosen:  # этап 3: субтитры SubRip — контроллер по расширению
+                suffix, obsidian, pdf = ".srt", False, False
+            elif "*.vtt" in chosen:  # этап 3: субтитры WebVTT
+                suffix, obsidian, pdf = ".vtt", False, False
             elif "*.txt" in chosen:
                 suffix, obsidian, pdf = ".txt", False, False
             elif "obsidian" in chosen or "notion" in chosen:  # Markdown для баз знаний: тот же .md, другая начинка

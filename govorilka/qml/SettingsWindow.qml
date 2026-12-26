@@ -370,6 +370,52 @@ Window {
                     checked: win.draft.voice_commands_enabled === true
                     onToggled: (v) => win.setValue("voice_commands_enabled", v)
                 }
+                Label { text: "Термины проекта" }
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: 42
+                    radius: 14
+                    color: Theme.core
+                    border.color: glossaryField.activeFocus ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.6) : Theme.shellLine
+                    TextField {
+                        id: glossaryField
+                        anchors.fill: parent
+                        leftPadding: 14
+                        color: Theme.text
+                        placeholderText: "Р7-Офис, TestIT, YouTrack, GigaAM, Кубернетес"
+                        placeholderTextColor: Theme.textTertiary
+                        font.pixelSize: 13
+                        selectByMouse: true
+                        background: Item {}
+                        text: win.draft.project_glossary || ""
+                        onEditingFinished: win.setValue("project_glossary", text)
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+                    Text {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: "Говорилка сама исправит услышанные варианты в эти написания («ютрек» → «YouTrack», «горилка» → «Говорилка»), а модель итогов будет писать термины так же. Разделители: запятая, точка с запятой или новая строка; составят глоссарий и быстрым полем на главном окне перед звонком."
+                        font.pixelSize: 12
+                        lineHeight: 1.2
+                        color: Theme.textTertiary
+                    }
+                    PillButton {
+                        text: "Импорт из файла…"
+                        iconName: "folder"
+                        tip: "Текстовый файл: термины по одному на строку или через запятую"
+                        onClicked: glossaryDialog.open()
+                    }
+                }
+                FileDialog {
+                    id: glossaryDialog
+                    title: "Импорт терминов проекта"
+                    fileMode: FileDialog.OpenFile
+                    nameFilters: ["Текстовые файлы (*.txt)", "Все файлы (*)"]
+                    onAccepted: backend.importGlossary(selectedFile)
+                }
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 10
