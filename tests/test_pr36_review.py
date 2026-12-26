@@ -285,3 +285,53 @@ def test_summarize_empty_talk_is_refused_without_model_call():
     with pytest.raises(summary.SummaryError, match="Пуст"):
         summary.summarize(fake, "   \n  ", lambda _s: None, lambda: False)
     assert fake.calls == 0  # модель не выдумывает итоги из пустоты
+
+
+# ---------- пятый проход: загрузка переводчика не держит замок сессии ----------
+
+def test_translator_load_does_not_hold_session_lock(tmp_path):
+    import threading
+    import time
+    from types import SimpleNamespace
+
+    from govorilka.pipeline import TextEvent
+    from govorilka.session import Session
+
+    class SlowTranslator:
+        lang = "en"
+
+        def translate(self, text):
+            return "EN: " + text
+
+    def slow_factory():
+        time.sleep(0.6)  # первая загрузка локальной модели перевода
+        return SlowTranslator()
+
+    settings = SimpleNamespace(
+        capture_mic=True, capture_system=False, participant_names=(),
+        transcripts_path=tmp_path, echo_filter=False, translate_enabled=True,
+    )
+    session = Session(settings, object(), "тест", lambda e: None, lambda *a: None,
+                      translator_factory=slow_factory)
+    worker = threading.Thread(
+        target=session._handle_text,
+        args=(TextEvent("mic", "Я", "final", "hello world", 0.0, 1.0),), daemon=True)
+    try:
+        worker.start()
+        time.sleep(0.25)  # фабрика уже спит внутри загрузки
+        acquired = session._lock.acquire(timeout=0.3)
+        try:
+            assert acquired, "замок сессии захвачен на время загрузки переводчика: UI ждёт"
+        finally:
+            if acquired:
+                session._lock.release()
+        worker.join(timeout=5.0)
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            utterances = session.transcript.utterances
+            if utterances and utterances[0].translation:
+                break
+            time.sleep(0.05)
+        assert utterances and utterances[0].translation  # перевод в итоге применён
+    finally:
+        session.stop()

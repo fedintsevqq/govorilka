@@ -3267,6 +3267,28 @@ def test_ask_memory_answers_with_sources(backend, qapp, tmp_path):
     assert backend.metaObject().indexOfMethod("askMemory(QString)") >= 0
 
 
+def test_ask_memory_superseded_question_is_cancelled(backend, qapp):
+    # второй вопрос отменяет первый по поколению: устаревший запрос не должен
+    # дорабатывать до конца и занимать локальную модель вхолостую
+    from govorilka.memory import MemoryAnswer
+
+    cancelled_seen = []
+    release = threading.Event()
+
+    def fake_ask(question, on_status, cancelled=lambda: False):
+        cancelled_seen.append(cancelled)
+        release.wait(timeout=5.0)
+        return MemoryAnswer("ответ", ())
+
+    backend.controller.memory_ask = fake_ask  # type: ignore[method-assign]
+    backend.askMemory("первый вопрос")
+    assert pump(qapp, lambda: bool(cancelled_seen))
+    backend.askMemory("второй вопрос")
+    assert cancelled_seen[0]() is True
+    release.set()
+    assert pump(qapp, lambda: not backend.memoryAsking)
+
+
 def test_vox_command_flow(backend, qapp, tmp_path):
     # волна 2 (Q5): кнопка «Вокс» слушает, распознанная фраза уходит команде, ответ — в voxAnswer
     calls = []

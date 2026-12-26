@@ -2342,8 +2342,11 @@ class Backend(QObject):
 
         def work() -> None:
             try:
+                # устаревший вопрос (следующий уже задан или память очистили) отменяем по поколению:
+                # иначе он дорабатывает синк индекса и ответ модели вхолостую, занимая локальную модель
                 result = self.controller.memory_ask(
-                    question.strip() if isinstance(question, str) else "", lambda _text: None)
+                    question.strip() if isinstance(question, str) else "", lambda _text: None,
+                    cancelled=lambda: generation != self._memory_generation)
                 payload = {
                     "answer": result.answer,
                     "sources": [

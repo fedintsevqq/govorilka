@@ -184,6 +184,7 @@ class Session:
         self._translate_direction = _direction if _direction in ("ru-en", "en-ru") else "ru-en"
         self._translation_queue: queue.Queue = queue.Queue(maxsize=TRANSLATION_QUEUE_LIMIT)
         self._translation_thread: threading.Thread | None = None
+        self._translation_load_lock = threading.Lock()  # первая загрузка движка — только под ним, не под замком сессии
         self._translation_stop = threading.Event()
         self._translation_failed: dict[int, Utterance] = {}
         self._translation_pending: set[int] = set()  # id реплик в очереди/работе перевода: лента рисует «перевожу…» (шаг 5)
@@ -457,7 +458,8 @@ class Session:
                 if heard:
                     self._notify(f"Узнал по разговору: {', '.join(heard)}. Если ошибся — нажмите на имя в ленте")
             self.saver.save()
-            self._enqueue_translation(stored)
+        # перевод в очередь — после замка: первая загрузка его движка не должна держать _lock (клик отметки в UI ждал бы её)
+        self._enqueue_translation(stored)
         for old in echoes:
             # лента и подсказки уже видели эту реплику: отзываем её явно, иначе в окне останется эхо
             self._on_text(TextEvent(old.source, old.speaker, "discard", old.text, old.start, old.end))
@@ -599,8 +601,28 @@ class Session:
             return False
         return True
 
+    def _ensure_translation_thread(self) -> bool:
+        """Поток перевода жив? Первая загрузка движка идёт здесь — без замка сессии.
+
+        Звать с горячего пути и из UI-повтора: раньше загрузка локальной модели перевода
+        происходила под _lock на первой же реплике, и клик отметки в окне ждал её конца.
+        """
+        thread = self._translation_thread
+        if thread is not None and thread.is_alive():
+            return True
+        with self._translation_load_lock:
+            thread = self._translation_thread
+            if thread is not None and thread.is_alive():
+                return True
+            if not self._ensure_translator():
+                return False
+            self._translation_stop.clear()
+            self._translation_thread = threading.Thread(target=self._translation_loop, name="translation", daemon=True)
+            self._translation_thread.start()
+            return True
+
     def _enqueue_translation(self, utterance: Utterance | None) -> None:
-        """Ставит финальную реплику в очередь перевода. Зовётся под замком сессии из _handle_text.
+        """Ставит финальную реплику в очередь перевода. Зовётся уже вне замка сессии из _handle_text.
 
         Только реплики людей с текстом: служебные и пустые перевод не получают (FR-T2).
         Очередь с пределом (аудит A-06), put_nowait: горячий путь распознавания ничего не ждёт
@@ -612,11 +634,9 @@ class Session:
                 or utterance.source in (SOURCE_MARK, SOURCE_NOTE)):
             return
         if self._translation_thread is None or not self._translation_thread.is_alive():
-            if not self._ensure_translator():
+            if not self._ensure_translation_thread():
+                self._translation_failed[id(utterance)] = utterance  # кнопка повтора в ленте дожмёт позже
                 return
-            self._translation_stop.clear()
-            self._translation_thread = threading.Thread(target=self._translation_loop, name="translation", daemon=True)
-            self._translation_thread.start()
         item = (utterance, utterance.text, time.monotonic())
         try:
             self._translation_queue.put_nowait(item)
@@ -706,7 +726,7 @@ class Session:
                 return False
             self._translation_failed.pop(id(utterance), None)
             self._translation_failed.pop(id(current), None)
-            self._enqueue_translation(current)
+        self._enqueue_translation(current)  # вне замка: поток/движок могут подниматься с загрузкой модели
         return True
 
     # ---------- запись экрана (дополнение к звуку) ----------
