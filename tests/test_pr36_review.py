@@ -264,3 +264,24 @@ def test_assistant_pending_context_stays_with_its_question(monkeypatch):
     blob = "\n".join(message.get("content", "") for message in seen)
     assert "МАРКЕР_ДВУХ_МИНУТ" not in blob  # контекст «Вокс» не прилип к чужому вопросу
     assert "общий контекст всего звонка" in blob  # обычный вопрос идёт по полному контексту
+
+
+# ---------- четвёртый проход: пустой разговор в summarize ----------
+
+def test_summarize_empty_talk_is_refused_without_model_call():
+    import pytest
+
+    from govorilka import summary
+
+    class FakeServer:
+        def __init__(self):
+            self.calls = 0
+
+        def chat(self, system, prompt, max_tokens=1000):
+            self.calls += 1
+            return "### Кратко\nВыдуманный итог"
+
+    fake = FakeServer()
+    with pytest.raises(summary.SummaryError, match="Пуст"):
+        summary.summarize(fake, "   \n  ", lambda _s: None, lambda: False)
+    assert fake.calls == 0  # модель не выдумывает итоги из пустоты

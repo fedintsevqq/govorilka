@@ -1081,6 +1081,8 @@ def summarize(server: LlamaServer, transcript: str, on_status: Callable[[str], N
         raise SummaryError("Сервер итогов недоступен: не получилось составить итоги")
     if not isinstance(transcript, str):
         transcript = ""
+    if not transcript.strip():
+        raise SummaryError("Пустой разговор: нечего подводить итоги")  # иначе модель выдумает итоги из пустоты
     on_status = on_status if callable(on_status) else (lambda _s: None)
     cancelled = cancelled if callable(cancelled) else (lambda: False)
     fmt = template_format(template) + length_instruction(length)
