@@ -323,6 +323,62 @@ ApplicationWindow {
                      : "Вокс — голосовой ассистент: «начни запись», «сделай итоги», «что мы решили про…»"
                 onClicked: backend.toggleVox()
             }
+            // этап 3: быстрый доступ к терминам проекта перед звонком — кнопка в шапке (высота пульта не растёт)
+            IconButton {
+                visible: window.idle
+                iconName: "edit"
+                Accessible.name: "Термины проекта"
+                tip: "Термины проекта: Говорилка будет править услышанные варианты в эти написания сама («ютрек» → «YouTrack») и подскажет их модели итогов"
+                onClicked: glossaryPopup.open()
+                Popup {
+                    id: glossaryPopup
+                    y: parent.height + 8
+                    x: parent.width - width
+                    width: 330
+                    padding: 12
+                    modal: false
+                    onOpened: glossaryQuick.text = window.opts.project_glossary || ""
+                    background: Rectangle { radius: 14; color: Theme.shell; border.color: Theme.shellLine }
+                    contentItem: ColumnLayout {
+                        spacing: 10
+                        Text {
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            text: "Термины проекта через запятую. Действуют со следующей записи; подробный импорт из файла — в настройках, раздел «Диктовка»."
+                            font.pixelSize: 12
+                            color: Theme.textSecondary
+                        }
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: 38
+                            radius: 12
+                            color: Theme.core
+                            border.color: glossaryQuick.activeFocus ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.6) : Theme.shellLine
+                            TextField {
+                                id: glossaryQuick
+                                anchors.fill: parent
+                                leftPadding: 12
+                                color: Theme.text
+                                placeholderText: "Р7-Офис, TestIT, YouTrack…"
+                                placeholderTextColor: Theme.textTertiary
+                                font.pixelSize: 13
+                                selectByMouse: true
+                                background: Item {}
+                                onAccepted: { backend.setOption("project_glossary", text); glossaryPopup.close() }
+                            }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Item { Layout.fillWidth: true }
+                            PillButton { text: "Отмена"; onClicked: glossaryPopup.close() }
+                            PillButton {
+                                text: "Применить"; iconName: "check"; variant: "primary"
+                                onClicked: { backend.setOption("project_glossary", glossaryQuick.text); glossaryPopup.close() }
+                            }
+                        }
+                    }
+                }
+            }
             IconButton { iconName: "open"; tip: "Расшифровать аудио или видео"; onClicked: openDialog.open(); enabled: window.idle }
             IconButton { iconName: "folder"; tip: "Папка с транскриптами"; onClicked: backend.openFolder() }
             IconButton { iconName: "settings"; tip: "Настройки"; onClicked: settingsWindow.open() }
@@ -527,34 +583,6 @@ ApplicationWindow {
                         ChipToggle { enabled: window.idle; text: "Голоса"; iconName: "people"; checked: window.opts.split_speakers; onToggled: backend.setOption("split_speakers", checked); tip: "Различать собеседников по голосу: «Собеседник 1», «Собеседник 2»…" }
                         ChipToggle { enabled: window.idle; text: "Перевод"; iconName: "translate"; checked: window.opts.translate_enabled; onToggled: backend.setOption("translate_enabled", checked); tip: "Живой перевод реплик второй строкой в ленте. Направление и движок (на компьютере или облачно по ключу) — в настройках" }
                         ChipToggle { enabled: window.idle || window.live; text: "Экран"; iconName: "window"; checked: window.opts.record_screen; onToggled: backend.setOption("record_screen", checked); tip: "Писать экран в видео рядом с расшифровкой. Во время записи выключение остановит видео сразу, включение подействует со следующей записи" }
-                    }
-
-                    // этап 3: быстрый доступ к терминам проекта перед звонком (Enter применяет; действует со следующей записи)
-                    Rectangle {
-                        visible: window.idle
-                        Layout.fillWidth: true
-                        Layout.topMargin: 8
-                        implicitHeight: 36
-                        radius: 12
-                        color: Theme.core
-                        border.color: glossaryQuick.activeFocus ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.6) : Theme.shellLine
-                        TextField {
-                            id: glossaryQuick
-                            anchors.fill: parent
-                            leftPadding: 12
-                            color: Theme.text
-                            placeholderText: "Термины проекта через запятую: Р7-Офис, YouTrack…"
-                            placeholderTextColor: Theme.textTertiary
-                            font.pixelSize: 12
-                            selectByMouse: true
-                            background: Item {}
-                            text: window.opts.project_glossary || ""
-                            onAccepted: backend.setOption("project_glossary", text)
-                        }
-                        Tip {
-                            shown: glossaryQuick.activeFocus === true
-                            text: "Говорилка будет править услышанные варианты в эти написания сама («ютрек» → «YouTrack») и подскажет их модели итогов. Enter — применить; действует со следующей записи"
-                        }
                     }
 
                     Item { Layout.fillHeight: true }
