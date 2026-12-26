@@ -319,9 +319,10 @@ class CallAssistant:
         self._stop_server = stop_server
         self._endpoint: ChatEndpoint | None = None
         self._context: deque[str] = deque(maxlen=MAX_CONTEXT_LINES)  # помним весь разговор: реплики подбираются по теме
-        self._pending_context: list[str] | None = None  # контекст одного вопроса («Вокс, что решили?»); None — обычный
         self._last_other = ""
-        self._questions: queue.Queue[str | None] = queue.Queue(maxsize=8)  # свежих вопросов много не бывает
+        # вопрос и его контекст — одна запись: контекст одного вопроса («Вокс, что решили?»)
+        # не прилипает к следующему, когда воркер берёт самый свежий из очереди
+        self._questions: queue.Queue[tuple[str, list[str] | None] | None] = queue.Queue(maxsize=8)
         self._generation = 0  # номер текущего вопроса: новый вопрос обрывает ответ на старый
         self._lock = threading.Lock()
         self._closed = threading.Event()
@@ -370,22 +371,21 @@ class CallAssistant:
         Берётся только на этот вопрос; следующий пойдёт по обычному контексту звонка.
         """
         pending = [line for line in context if isinstance(line, str)] if isinstance(context, (list, tuple)) else []
-        with self._lock:
-            self._pending_context = pending or None
-        self._ask(question if isinstance(question, str) else "")
+        self._ask(question if isinstance(question, str) else "", pending or None)
 
-    def _ask(self, question: str) -> None:
+    def _ask(self, question: str, context: list[str] | None = None) -> None:
+        item = (question, context)
         with self._lock:
             self._generation += 1
         try:
-            self._questions.put_nowait(question)
+            self._questions.put_nowait(item)
         except queue.Full:  # свежий вопрос важнее старых в очереди: самый старый вытесняется
             try:
                 self._questions.get_nowait()
             except queue.Empty:
                 pass
             try:
-                self._questions.put_nowait(question)
+                self._questions.put_nowait(item)
             except queue.Full:
                 pass  # очередь разобрали быстрее, чем успели положить: вопрос потерян, не падаем
 
@@ -411,15 +411,16 @@ class CallAssistant:
                 return
             self._on_event("ready", "")
             while not self._closed.is_set():
-                question = self._questions.get()
-                if question is None:
+                item = self._questions.get()
+                if item is None:
                     break
+                question, context = item
                 while not self._questions.empty():  # пока отвечали, пришли новые: берём самый свежий
                     newer = self._questions.get_nowait()
                     if newer is None:
                         return
-                    question = newer
-                self._answer(question)
+                    question, context = newer
+                self._answer(question, context)
         except Exception as exc:  # noqa: BLE001 — модель не запустилась, нет ключа: человек должен узнать
             if self._closed.is_set():  # подсказки выключили, пока модель готовилась: это не ошибка
                 return
@@ -428,15 +429,14 @@ class CallAssistant:
         finally:
             self._stop_server()
 
-    def _answer(self, question: str) -> None:
+    def _answer(self, question: str, context: list[str] | None = None) -> None:
         with self._lock:
             generation = self._generation
-            context = self._pending_context if self._pending_context is not None else list(self._context)
-            self._pending_context = None  # заданный контекст — только на этот вопрос
+            lines = list(context) if context is not None else list(self._context)
         stale = lambda: self._generation != generation or self._closed.is_set()  # noqa: E731
         self._on_event("question", question)
         try:
-            text = stream_chat(self._endpoint, build_messages(question, context, self._profile),  # type: ignore[arg-type]
+            text = stream_chat(self._endpoint, build_messages(question, lines, self._profile),  # type: ignore[arg-type]
                                lambda partial: None if stale() else self._on_event("answer", strip_thinking(partial)),
                                stale)
         except AssistantError as exc:

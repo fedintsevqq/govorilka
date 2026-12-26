@@ -848,23 +848,27 @@ class Controller:
                 session.add_note(f"Задача голосом: {task}")
             return "Записал задачу."
         if command.action == "hint":
-            return self.ask_hint()
+            return self.ask_hint(command.arg)
         if command.action == "wake":
             return "Слушаю."
         return voice_commands.HELP_TEXT
 
-    def ask_hint(self) -> str:
+    def ask_hint(self, question: object = "") -> str:
         """«Вокс, подскажи»: последние две минуты разговора — в движок подсказок, ответ — в его окно.
 
-        Работает и при выключенных автоподсказках: помощник на время записи уже запущен
-        настройкой assistant_enabled, а вопрос здесь задаёт сам пользователь.
+        Тема из фразы («Вокс, что решили про бюджет?») не выбрасывается: модель получает
+        именно её вместе с выдержками. Работает и при выключенных автоподсказках: помощник
+        на время записи уже запущен настройкой assistant_enabled, а вопрос задаёт сам пользователь.
         """
         helper = self._assistant
         if helper is None:
             return ("Подсказки выключены: включите их, и «Вокс, подскажи» станет отвечать "
                     "по последним двум минутам разговора.")
         lines = self._recent_lines(120.0)
-        helper.ask_context("Что решили, о чём договорились в последние две минуты? Ответь коротко.", lines)
+        topic = question.strip() if isinstance(question, str) else ""
+        prompt = (f"Вопрос по последним двум минутам разговора: {topic}. Отвечай коротко и только по выдержкам."
+                  if topic else "Что решили, о чём договорились в последние две минуты? Ответь коротко.")
+        helper.ask_context(prompt, lines)
         return "Подсказка — в окне подсказок."
 
     def _recent_lines(self, window_s: float) -> list[str]:

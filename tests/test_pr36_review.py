@@ -193,3 +193,74 @@ def test_train_whisper_empty_manifest_stops_early(tmp_path):
     empty.write_text("\n", encoding="utf-8")
     with pytest.raises(SystemExit, match="пуст"):
         tool.main(["--data", str(empty)])
+
+
+# ---------- третий проход: подсказка «Вокс» ----------
+
+def test_vox_hint_question_reaches_assistant(tmp_path, monkeypatch):
+    from govorilka import controller as controller_module
+    from govorilka.controller import Controller
+    from govorilka.transcript import Transcript, Utterance
+    from govorilka.voice_commands import VoiceCommand
+
+    class Listener:
+        def __getattr__(self, name):
+            return lambda *a, **k: None
+
+    class FakeHotkeys:
+        def set_chord(self, chord):
+            pass
+
+        def start(self):
+            pass
+
+        def stop(self):
+            pass
+
+    class FakeAssistant:
+        def __init__(self):
+            self.calls = []
+
+        def ask_context(self, question, context):
+            self.calls.append((question, list(context)))
+
+    monkeypatch.setattr(controller_module, "save_settings", lambda s: True)
+    from govorilka.config import SOURCE_SYSTEM, Settings
+
+    ctl = Controller(Listener(), Settings(transcripts_dir=str(tmp_path)), hotkeys=FakeHotkeys())
+    ctl.transcript = Transcript(__import__("datetime").datetime(2026, 1, 12, 10, 0))
+    ctl.transcript.add(Utterance("Анна", 100.0, "Обсудили бюджет и ценник", 130.0, SOURCE_SYSTEM))
+    fake = FakeAssistant()
+    ctl._assistant = fake
+    ctl.handle_voice_command(VoiceCommand("hint", "про бюджет"))
+    assert fake.calls and "бюджет" in fake.calls[0][0]  # тема из команды не выбрасывается
+
+
+def test_assistant_pending_context_stays_with_its_question(monkeypatch):
+    import threading
+
+    from govorilka import assistant as assistant_module
+    from govorilka.assistant import CallAssistant, ChatEndpoint
+
+    seen = []
+    called = threading.Event()
+
+    def fake_stream(endpoint, messages, on_delta, cancelled=lambda: False, max_tokens=0):
+        seen.extend(messages)
+        called.set()
+        return "ответ"
+
+    monkeypatch.setattr(assistant_module, "stream_chat", fake_stream)
+    helper = CallAssistant(
+        lambda cancelled: ChatEndpoint("http://127.0.0.1:9/v1", "m"), "", lambda *_a: None, auto=False)
+    try:
+        helper.feed("Анна", "общий контекст всего звонка", True)
+        helper.ask_context("что решили?", ["МАРКЕР_ДВУХ_МИНУТ про бюджет"])
+        assert helper.answer_last()  # обычный вопрос — самый свежий, воркер возьмёт его
+        helper.start()
+        assert called.wait(timeout=5.0)
+    finally:
+        helper.stop()
+    blob = "\n".join(message.get("content", "") for message in seen)
+    assert "МАРКЕР_ДВУХ_МИНУТ" not in blob  # контекст «Вокс» не прилип к чужому вопросу
+    assert "общий контекст всего звонка" in blob  # обычный вопрос идёт по полному контексту
